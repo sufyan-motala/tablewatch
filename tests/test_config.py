@@ -1,0 +1,93 @@
+"""Config loading: values people actually type in YAML, and readable errors for mistakes."""
+from datetime import date, time
+
+import pytest
+
+from tablewatch.config import load_config
+
+TARGET = "{name: a, url: https://www.opentable.com/r/x, party_size: 2"
+
+
+def _load(tmp_path, text):
+    p = tmp_path / "c.yaml"
+    p.write_text(text)
+    return load_config(p)
+
+
+def _one(tmp_path, extra, settings=""):
+    return _load(tmp_path, f"settings: {{{settings}}}\ntargets: [{TARGET}, {extra}}}]\n").targets[0]
+
+
+def test_example_and_test_configs_load(monkeypatch):
+    monkeypatch.delenv("TABLEWATCH_MODE", raising=False)
+    for path in ("config.example.yaml", "config.test.yaml"):
+        cfg = load_config(path)
+        assert cfg.settings.mode == "rehearse"  # the shipped configs never book
+        assert cfg.targets
+
+
+def test_default_mode_is_rehearse(tmp_path, monkeypatch):
+    monkeypatch.delenv("TABLEWATCH_MODE", raising=False)
+    assert _load(tmp_path, f"targets: [{TARGET}, next_days: 1}}]\n").settings.mode == "rehearse"
+
+
+def test_single_values_are_accepted_where_lists_are_expected(tmp_path):
+    t = _one(tmp_path, "next_days: 1, seating: Bar, weekdays: fri, dates: 2026-12-24")
+    assert t.seating == ["bar"]  # not ["b", "a", "r"]
+    assert t.weekdays == {4}
+    assert t.dates == [date(2026, 12, 24)]
+
+
+def test_preferred_defaults_to_the_middle_quarter_hour(tmp_path):
+    assert _one(tmp_path, "next_days: 1, earliest: '18:00', latest: '21:30'").preferred == time(19, 45)
+
+
+@pytest.mark.parametrize("extra, match", [
+    ("next_days: 1, party_size: 0", "party_size"),
+    ("next_days: -1", "next_days"),
+    ("date_range: {start: 2026-12-20, end: 2026-12-01}", "date_range"),
+    ("date_range: {start: 2026-12-01}", "date_range"),
+    ("dates: ['24/12/2026']", "bad date"),
+    ("next_days: 1, earliest: '22:00', latest: '18:00'", "earliest is after latest"),
+    ("release: {days_ahead: 60, at: '09:00', retry_seconds: 5}", "retry_seconds"),
+    ("release: {at: '09:00'}", "days_ahead"),
+])
+def test_bad_target_values_are_readable(tmp_path, extra, match):
+    with pytest.raises(ValueError, match=match):
+        _one(tmp_path, extra)
+
+
+@pytest.mark.parametrize("target, match", [
+    ("{url: https://www.opentable.com/r/x, party_size: 2, next_days: 1}", "missing 'name'"),
+    ("{name: a, party_size: 2, next_days: 1}", "missing 'url'"),
+    ("{name: a, url: https://www.opentable.com/r/x, next_days: 1}", "missing 'party_size'"),
+])
+def test_missing_target_keys_name_the_key(tmp_path, target, match):
+    with pytest.raises(ValueError, match=match):
+        _load(tmp_path, f"targets: [{target}]\n")
+
+
+@pytest.mark.parametrize("settings, match", [
+    ("timezone: Mars/Olympus", "timezone"),
+    ("jitter_seconds: -5", "jitter_seconds"),
+    ("poll_interval_seconds: 10", "poll_interval_seconds"),
+    ("mode: yolo", "settings.mode"),
+])
+def test_bad_settings_are_readable(tmp_path, settings, match, monkeypatch):
+    monkeypatch.delenv("TABLEWATCH_MODE", raising=False)
+    with pytest.raises(ValueError, match=match):
+        _one(tmp_path, "next_days: 1", settings)
+
+
+def test_duplicate_names_and_no_targets(tmp_path):
+    with pytest.raises(ValueError, match="unique"):
+        _load(tmp_path, f"targets: [{TARGET}, next_days: 1}}, {TARGET}, next_days: 2}}]\n")
+    with pytest.raises(ValueError, match="no targets"):
+        _load(tmp_path, "settings: {}\n")
+
+
+def test_env_overrides_for_topic_and_token(tmp_path, monkeypatch):
+    monkeypatch.setenv("NTFY_TOPIC", "env-topic")
+    monkeypatch.setenv("NTFY_TOKEN", "env-token")
+    cfg = _load(tmp_path, f"settings: {{ntfy_topic: file-topic}}\ntargets: [{TARGET}, next_days: 1}}]\n")
+    assert (cfg.settings.ntfy_topic, cfg.settings.ntfy_token) == ("env-topic", "env-token")
