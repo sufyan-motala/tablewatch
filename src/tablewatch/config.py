@@ -5,7 +5,7 @@ import os
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
-from zoneinfo import ZoneInfo
+from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
@@ -28,7 +28,25 @@ def _parse_time(value) -> time:
 
 
 def _parse_date(value) -> date:
-    return value if isinstance(value, date) else date.fromisoformat(str(value))
+    if isinstance(value, date):
+        return value
+    try:
+        return date.fromisoformat(str(value))
+    except ValueError:
+        raise ValueError(f"bad date {value!r}, expected YYYY-MM-DD") from None
+
+
+def _as_list(value) -> list:
+    """YAML lets people write `seating: bar` for `seating: [bar]`; treat a single value as a list."""
+    if value is None:
+        return []
+    return list(value) if isinstance(value, (list, tuple, set)) else [value]
+
+
+def _require(raw: dict, key: str, where: str):
+    if raw.get(key) is None:
+        raise ValueError(f"{where}: missing {key!r}")
+    return raw[key]
 
 
 def _parse_weekday(value) -> int:
@@ -119,7 +137,12 @@ class Config:
     targets: list[Target]
 
 
-def _parse_target(raw: dict) -> Target:
+def _parse_target(raw: dict, where: str = "target") -> Target:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: expected a mapping of target settings, got {raw!r}")
+    name = str(_require(raw, "name", where))
+    where = f"target {name!r}"
+    url, party_size = str(_require(raw, "url", where)), int(_require(raw, "party_size", where))
     earliest = _parse_time(raw.get("earliest", "17:00"))
     latest = _parse_time(raw.get("latest", "21:30"))
     if "preferred" in raw:
@@ -128,33 +151,43 @@ def _parse_target(raw: dict) -> Target:
         mid = (earliest.hour * 60 + earliest.minute + latest.hour * 60 + latest.minute) // 2
         preferred = time(mid // 60, mid % 60 // 15 * 15)
     dr = raw.get("date_range")
+    if dr is not None and not (isinstance(dr, dict) and dr.get("start") and dr.get("end")):
+        raise ValueError(f"{where}: date_range needs both start and end")
     t = Target(
-        name=raw["name"],
-        url=raw["url"].split("?")[0],
-        party_size=int(raw["party_size"]),
+        name=name,
+        url=url.split("?")[0],
+        party_size=party_size,
         earliest=earliest,
         latest=latest,
         preferred=preferred,
-        dates=[_parse_date(d) for d in raw.get("dates", [])],
+        dates=[_parse_date(d) for d in _as_list(raw.get("dates"))],
         date_range=(_parse_date(dr["start"]), _parse_date(dr["end"])) if dr else None,
-        next_days=raw.get("next_days"),
+        next_days=None if raw.get("next_days") is None else int(raw["next_days"]),
         next_days_from=int(raw.get("next_days_from", 0)),
-        weekdays={_parse_weekday(w) for w in raw["weekdays"]} if "weekdays" in raw else None,
-        seating=[str(x).lower() for x in raw.get("seating", ["standard"])],
-        release=_parse_release(raw["release"]) if raw.get("release") else None,
+        weekdays={_parse_weekday(w) for w in _as_list(raw["weekdays"])} if "weekdays" in raw else None,
+        seating=[str(x).lower() for x in _as_list(raw.get("seating", ["standard"]))],
+        release=_parse_release(raw["release"], where) if raw.get("release") else None,
     )
     t.site  # noqa: B018 - raises for a URL no site adapter handles
     if not (t.dates or t.date_range or t.next_days or t.release):
         raise ValueError(f"target {t.name!r}: set at least one of dates / date_range / next_days / release")
     if earliest > latest:
         raise ValueError(f"target {t.name!r}: earliest is after latest")
+    if t.party_size < 1:
+        raise ValueError(f"target {t.name!r}: party_size must be at least 1")
+    if (t.next_days is not None and t.next_days < 0) or t.next_days_from < 0:
+        raise ValueError(f"target {t.name!r}: next_days and next_days_from can't be negative")
+    if t.date_range and t.date_range[0] > t.date_range[1]:
+        raise ValueError(f"target {t.name!r}: date_range start is after its end")
     return t
 
 
-def _parse_release(raw: dict) -> Release:
+def _parse_release(raw: dict, where: str = "target") -> Release:
+    if not isinstance(raw, dict):
+        raise ValueError(f"{where}: release must be a mapping, got {raw!r}")
     r = Release(
-        days_ahead=int(raw["days_ahead"]),
-        at=_parse_time(raw["at"]),
+        days_ahead=int(_require(raw, "days_ahead", f"{where} release")),
+        at=_parse_time(_require(raw, "at", f"{where} release")),
         retry_seconds=int(raw.get("retry_seconds", Release.retry_seconds)),
         for_minutes=int(raw.get("for_minutes", Release.for_minutes)),
         delay_seconds=int(raw.get("delay_seconds", Release.delay_seconds)),
@@ -194,9 +227,16 @@ def load_config(path: str | Path) -> Config:
     )
     if settings.mode not in MODES:
         raise ValueError(f"settings.mode must be one of {MODES}, got {settings.mode!r}")
+    try:
+        settings.tz  # noqa: B018 - fail at startup, not on the first plan
+    except (ZoneInfoNotFoundError, ValueError):
+        raise ValueError(f"settings.timezone: unknown timezone {settings.timezone!r}, "
+                         "expected e.g. America/New_York") from None
+    if settings.jitter_seconds < 0:
+        raise ValueError("settings.jitter_seconds can't be negative")
     if settings.poll_interval_seconds < 30:
         raise ValueError("poll_interval_seconds < 30 tends to get you blocked")
-    targets = [_parse_target(t) for t in raw.get("targets", [])]
+    targets = [_parse_target(t, f"target #{i}") for i, t in enumerate(raw.get("targets") or [], 1)]
     if not targets:
         raise ValueError("config has no targets")
     names = [t.name for t in targets]
