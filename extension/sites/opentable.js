@@ -1,0 +1,288 @@
+// OpenTable adapter (opentable.com, .ca, .co.uk, ...). The interface is described in lib.js.
+//
+// Approach adapted from Nohren/Open-Table-Bot (ISC): use OpenTable's data-test hooks, back off on its
+// "busy" page (cdn.otstatic.com). Booking goes restaurant page -> slot -> [seating options] ->
+// /booking/details (the form with "Complete reservation") -> confirmation.
+
+(() => {
+  const SEL_SLOTS = "[data-test='time-slots']";
+  const SEL_COMPLETE = "[data-test='complete-reservation-button']";
+  const SEL_CARD = "iframe[src*='spreedly' i], iframe[title*='card' i], [data-test*='credit-card' i], " +
+                   "input[autocomplete='cc-number']";
+  const FORM_PATH = "/booking/details";
+  const SEATING_PATH = "/booking/seating-options";
+  const BUTTON_WAIT_MS = 20000;
+  const CONFIRM_WAIT_MS = 25000;
+
+  // ---------------------------------------------------------------- restaurant page
+  const pagePath = () => location.pathname.replace(/\/$/, "");
+
+  function slotTime(el, date) {
+    // Prefer the datetime in a booking link; fall back to the visible text / aria-label.
+    const href = el.getAttribute("href");
+    if (href) {
+      try {
+        const u = new URL(href, location.origin);
+        const dt = u.searchParams.get("datetime") || u.searchParams.get("dateTime");
+        if (dt) return dt.slice(0, 16);
+      } catch { /* not a URL */ }
+    }
+    return TW.parseTime(`${el.innerText || ""} ${el.getAttribute("aria-label") || ""}`, date);
+  }
+
+  // Every clickable, enabled element in the box that carries a time, deduped by time
+  // (an <a> wrapping a <button> would otherwise count twice).
+  function slotsIn(box, date) {
+    const seen = new Map();
+    for (const el of box.querySelectorAll("a, button, [role='button'], [role='link']")) {
+      if (TW.isDisabled(el)) continue;
+      const when = slotTime(el, date);
+      if (when && !seen.has(when)) seen.set(when, el);
+    }
+    return [...seen].map(([when, el]) => ({ when, el, href: el.href || null }));
+  }
+
+  // Restaurant pages also show "Restaurants you may also like" cards with the same times-box markup.
+  // A box is this restaurant's only if BOTH:
+  //  - its card doesn't link to another restaurant (a same-site link that isn't this page or /booking),
+  //  - the nearest block holding the "Make a reservation" widget (heading or party-size picker) holds
+  //    no other times box, i.e. it's the widget's own, not a card next to it.
+  function foreignLink(box) {
+    let card = box;
+    for (let i = 0; i < 6; i++) {
+      const up = card.parentElement;
+      if (!up || up === document.body || up.querySelectorAll(SEL_SLOTS).length > 1) break;
+      card = up;
+    }
+    for (const a of card.querySelectorAll("a[href]")) {
+      let u;
+      try { u = new URL(a.href, location.origin); } catch { continue; }
+      if (u.origin !== location.origin) continue;
+      const path = u.pathname.replace(/\/$/, "");
+      if (path && !path.startsWith(pagePath()) && !/^\/booking\b/.test(path)) return path;
+    }
+    return null;
+  }
+  const RE_WIDGET = /make a reservation|faire une réservation|réserver/i;
+  const isWidget = (el) => RE_WIDGET.test(el.innerText || "") ||
+    !!el.querySelector("select, [data-test*='party' i], [data-testid*='party' i]");
+  function inOwnWidget(box) {
+    for (let el = box.parentElement; el && el !== document.body; el = el.parentElement) {
+      if (isWidget(el)) return el.querySelectorAll(SEL_SLOTS).length === 1;
+    }
+    return false;
+  }
+  // Every times box on the page, and why it was used or ignored (logged, for debugging).
+  const slotBoxes = () => [...document.querySelectorAll(SEL_SLOTS)].map((el) => {
+    const foreign = foreignLink(el);
+    const own = !foreign && inOwnWidget(el);
+    return { el, own, why: foreign ? `card links to ${foreign}` : own ? "own widget" : "not in the booking widget" };
+  });
+
+  // Name candidates, checked against the booking page before completing: the heading, the <title>
+  // ("Some Restaurant - Toronto, ON | OpenTable") and the URL slug ("some-restaurant-toronto").
+  function restaurantNames() {
+    const title = document.title.split(/ [-|–] /)[0];
+    const names = [(document.querySelector("h1") || {}).innerText, title,
+                   title.replace(/\b(restaurant|bar|ristorante)\b/gi, ""), pagePath().split("/").pop().replace(/-/g, " ")];
+    return [...new Set(names.map(TW.norm).filter((n) => n.length >= 3))];
+  }
+
+  // Signed out, the header shows a "Sign in" button.
+  const RE_SIGN_IN = /^(sign in|log in|sign in \/ sign up|sign in or sign up|se connecter|connexion)$/i;
+  const signInButton = () => [...document.querySelectorAll("a, button, [role='button']")].find((el) =>
+    !TW.inBar(el) && TW.visible(el) && RE_SIGN_IN.test((el.innerText || el.getAttribute("aria-label") || "").trim()));
+
+  // ---------------------------------------------------------------- booking
+  const findCompleteButton = () => document.querySelector(SEL_COMPLETE) ||
+    [...document.querySelectorAll("button")].find((b) => /complete reservation/i.test(b.innerText || ""));
+
+  const confirmed = () => /confirm|\/booking\/view/i.test(location.pathname) ||
+    /you['’]re all set|reservation (is )?confirmed|booking confirmed/i.test(document.body.innerText || "");
+
+  // Does the booking page name the same restaurant? Its headings hold the name
+  // ("You're almost done! / Some Restaurant").
+  function bookingPageMatches(names) {
+    if (!names || !names.length) return false;  // can't verify -> don't book
+    const heads = [...document.querySelectorAll("h1, h2, h3, h4")].map((h) => TW.norm(h.innerText))
+      .filter((h) => h.length >= 3 && !/almost done|terms|note from|diner details|reservation details|credit card|regulars/.test(h));
+    return heads.some((h) => names.some((n) => h === n || h.includes(n) || n.includes(h) ||
+      // slug "some restaurant toronto" vs heading "some restaurant": first word must match
+      (n.split(" ")[0].length >= 4 && h.split(" ")[0] === n.split(" ")[0])));
+  }
+
+  // Some restaurants add a required "I agree to the restaurant's terms" checkbox. Tick only agreement
+  // boxes, never marketing opt-ins ("Sign me up for offers and news...").
+  const RE_AGREE = /\b(agree|accept|acknowledge|terms|policy|policies|conditions)\b/i;
+  const RE_OPT_IN = /sign me up|offers|news|newsletter|marketing|promotion|subscribe|receive .*(email|text|sms)/i;
+  const checkboxLabel = (el) => (
+    (el.labels && el.labels[0] && el.labels[0].innerText) || (el.closest("label") || {}).innerText ||
+    el.getAttribute("aria-label") ||
+    (document.getElementById(el.getAttribute("aria-labelledby") || "") || {}).innerText ||
+    (el.parentElement || {}).innerText || "").trim();
+  const isChecked = (el) => el.checked === true || el.getAttribute("aria-checked") === "true";
+
+  async function agreeToRequiredBoxes() {
+    const results = [];
+    for (const box of document.querySelectorAll("input[type='checkbox'], [role='checkbox']")) {
+      const label = checkboxLabel(box);
+      if (!RE_AGREE.test(label) || RE_OPT_IN.test(label)) continue;
+      if (!isChecked(box)) {
+        box.click();
+        await TW.sleep(300);
+        // a visually hidden input may ignore clicks; its label usually works
+        if (!isChecked(box) && box.labels && box.labels[0]) { box.labels[0].click(); await TW.sleep(300); }
+      }
+      results.push({ label: label.slice(0, 120), checked: isChecked(box) });
+    }
+    return results;
+  }
+
+  // The restaurant's own terms (cancellation fees etc.), so the alert says what you agreed to.
+  function restaurantTerms() {
+    const h = [...document.querySelectorAll("h1, h2, h3, h4, h5, strong")]
+      .find((el) => /terms and conditions|cancellation policy/i.test(el.innerText || ""));
+    if (!h || !h.parentElement) return null;
+    return h.parentElement.innerText.replace(h.innerText, "").trim().replace(/\s+/g, " ").slice(0, 300) || null;
+  }
+
+  // OpenTable often moves between booking steps without a full page load (client-side routing), so
+  // the script isn't re-run. Wait for the path to change, then route as if it were a new page. (If it
+  // *is* a full page load, this context dies and the fresh script routes instead.)
+  async function followNavigation(bot, fromPath, failMessage) {
+    const moved = await TW.waitFor(() => location.pathname !== fromPath || findCompleteButton(), 15000);
+    if (!moved) return bot.failed(failMessage);
+    await TW.sleep(1000);  // let the new view render
+    // The booking form can appear without the URL changing; go straight to it.
+    if (bot.pending && !bot.pending.clicked && findCompleteButton()) return completeBooking(bot);
+    return bot.route();
+  }
+
+  async function completeBooking(bot) {
+    const p = bot.pending;
+    bot.ui(`booking page ${p.target} ${p.slot}...`, "#ffd700");
+    const button = await TW.waitFor(findCompleteButton, BUTTON_WAIT_MS);
+    const agreed = button ? await agreeToRequiredBoxes() : [];
+    p.terms = restaurantTerms(); bot.save();
+    await bot.event({
+      type: "booking_page", target: p.target, slot: p.slot, href: p.href, title: document.title,
+      button: !!button, button_text: button ? button.innerText.trim() : null,
+      button_disabled: button ? !!button.disabled : null, needs_card: !!document.querySelector(SEL_CARD),
+      agreed, terms: p.terms,
+    });
+    if (!button) {
+      const broken = bot.brokenPage(true);
+      if (broken) return bot.handleBroken(broken);
+      return bot.failed("booking form didn't load / Complete button missing (slot taken?)");
+    }
+    const stuck = agreed.filter((a) => !a.checked);
+    if (stuck.length) return bot.failed(`couldn't tick required checkbox: "${stuck[0].label}"`);
+
+    // Never complete a booking for a different restaurant than the one we were watching.
+    if (!bookingPageMatches(p.restaurants)) {
+      const heads = [...document.querySelectorAll("h1, h2, h3")].map((h) => h.innerText.trim()).filter(Boolean);
+      await bot.event({ type: "warn", target: p.target, slot: p.slot,
+                        message: `WRONG RESTAURANT? booking page headings ${JSON.stringify(heads.slice(0, 5))} ` +
+                                 `don't match ${JSON.stringify(p.restaurants)} - not booking, skipping` });
+      return bot.skip();
+    }
+    if (bot.mode === "rehearse") return bot.rehearsed();
+
+    if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
+    p.clicked = true;
+    await bot.save();  // must be stored before clicking: never click Complete twice for one slot
+    const formPath = location.pathname;
+    button.click();
+    // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
+    const done = await TW.waitFor(() => location.pathname !== formPath || confirmed(), CONFIRM_WAIT_MS);
+    if (done) { await TW.sleep(1000); return afterClick(bot); }
+    return bot.failed("clicked Complete but still on form - needs card/checkbox/login?");
+  }
+
+  // Some restaurants show "Available seating options: Standard [Select] / Bar [Select]" between the
+  // slot and the booking form. Pick the first option the target accepts.
+  async function chooseSeating(bot) {
+    const p = bot.pending;
+    bot.ui(`choosing seating for ${p.target} ${p.slot}...`, "#ffd700");
+    const findOptions = () => {
+      const opts = [];
+      for (const b of document.querySelectorAll("button, a, [role='button']")) {
+        if (!/^\s*select\s*$/i.test(b.innerText || "") || TW.isDisabled(b)) continue;
+        // walk up until the row has a label besides the button itself
+        let row = b.parentElement;
+        while (row && row !== document.body &&
+               !(row.innerText || "").replace(b.innerText, "").trim()) row = row.parentElement;
+        const label = (row ? row.innerText.replace(b.innerText, "") : "").trim().split("\n")[0].trim();
+        if (label) opts.push({ label, button: b });
+      }
+      return opts.length ? opts : null;
+    };
+    const opts = (await TW.waitFor(findOptions, BUTTON_WAIT_MS)) || [];
+    const wanted = (bot.check && bot.check.seating) || ["standard"];
+    let pick = null;
+    for (const w of wanted) {
+      pick = w === "any" ? opts[0] : opts.find((o) => o.label.toLowerCase().includes(w));
+      if (pick) break;
+    }
+    await bot.event({ type: "seating", target: p.target, slot: p.slot, options: opts.map((o) => o.label),
+                      wanted, picked: pick ? pick.label : null });
+    if (!pick) {
+      return bot.failed(opts.length ? `no acceptable seating (offered: ${opts.map((o) => o.label).join(", ")})`
+                                    : "seating page had no Select buttons");
+    }
+    p.seated = true;
+    await bot.save();
+    pick.button.click();
+    return followNavigation(bot, location.pathname, "selected seating but no booking form opened");
+  }
+
+  async function afterClick(bot) {
+    if (confirmed()) return bot.booked(location.href);
+    const login = /authenticate|login|sign-?in/i.test(location.pathname);
+    return bot.failed(login ? "OpenTable asked you to sign in / verify before booking - sign in again in the " +
+                              "bot tab (it was NOT booked unless you get a confirmation email)"
+                            : `unclear result (landed on ${location.pathname}) - check your reservations`);
+  }
+
+  // ---------------------------------------------------------------- adapter
+  TW.register({
+    name: "opentable",
+    label: "OpenTable",
+    home: "https://www.opentable.com",
+    matches: (loc) => /(^|\.)opentable\./.test(loc.hostname) || loc.hostname === "cdn.otstatic.com",
+    isBusyPage: (loc) => loc.hostname === "cdn.otstatic.com",
+
+    readSlots(check) {
+      const boxes = slotBoxes();
+      const own = boxes.find((b) => b.own);
+      const slots = own ? slotsIn(own.el, check.date) : [];
+      return { found: !!own, slots, boxes: boxes.map((b) => b.why),
+               // nothing readable: send the markup so the selectors can be fixed from the logs
+               html: own && !slots.length ? own.el.outerHTML.slice(0, 3000) : undefined };
+    },
+    signedOut: () => !!signInButton(),
+    restaurantNames,
+
+    async openSlot(slot, bot) {
+      if (slot.href) return bot.go(slot.href);
+      // A button rather than a link: click it and expect OpenTable to navigate to the booking page.
+      await bot.save();
+      const from = location.pathname;
+      slot.el.click();
+      return followNavigation(bot, from, `clicked the ${slot.when.slice(11)} slot but no booking page opened`);
+    },
+
+    routeBooking(bot) {
+      const p = bot.pending;
+      const path = location.pathname;
+      if (p.clicked && path !== FORM_PATH) return afterClick(bot);
+      if (path === FORM_PATH) {  // never click Complete twice for one slot
+        return p.clicked ? bot.failed("still on booking form after submitting") : completeBooking(bot);
+      }
+      if (path === SEATING_PATH) {
+        return p.seated ? bot.failed("back on seating options after choosing one") : chooseSeating(bot);
+      }
+      return bot.failed(`unexpected redirect to ${path}`);
+    },
+  });
+})();

@@ -1,0 +1,32 @@
+{
+  "manifest_version": 3,
+  "name": "tablewatch",
+  "version": "0.9.0",
+  "description": "Watches restaurant booking sites for open tables in a tab, alerts on openings, optionally books. Talks to the tablewatch server on 127.0.0.1:8765.",
+  "permissions": ["alarms", "browsingData", "storage", "tabs"],
+  "host_permissions": ["http://127.0.0.1:8765/*"],
+  "background": { "service_worker": "background.js" },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.opentable.com/*",
+        "https://www.opentable.ca/*",
+        "https://www.opentable.co.uk/*",
+        "https://www.opentable.com.au/*",
+        "https://www.opentable.ie/*",
+        "https://www.opentable.de/*",
+        "https://www.opentable.nl/*",
+        "https://www.opentable.es/*",
+        "https://www.opentable.it/*",
+        "https://www.opentable.jp/*",
+        "https://www.opentable.com.mx/*",
+        "https://www.opentable.hk/*",
+        "https://www.opentable.sg/*",
+        "https://www.opentable.ae/*",
+        "https://cdn.otstatic.com/maintenance/busy/*"
+      ],
+      "js": ["lib.js", "sites/opentable.js", "content.js"],
+      "run_at": "document_end"
+    }
+  ]
+}

@@ -1,0 +1,248 @@
+# tablewatch
+
+Watches restaurant booking sites for tables that open up (cancellations, newly released dates) and books
+the best one for you, or sends you an alert with the link.
+
+- **Runs in a real browser.** Booking sites block automated and headless browsers, so tablewatch runs as
+  a Chrome extension inside an ordinary, signed-in Chromium. It never uses a site's private API and
+  doesn't automate the browser from outside.
+- **Self-contained.** `docker compose up` starts the server and a Chromium you use from any web browser
+  at <http://localhost:6080>.
+- **Safe by default.** It starts in `rehearse` mode, which goes as far as the final booking button
+  without pressing it. It books a target once, then stops watching it.
+- **Tells you what's happening.** Every step is logged, and phone alerts (via [ntfy](https://ntfy.sh),
+  Slack or Discord) cover openings, bookings, failures, being signed out and the bot getting stuck.
+- **Extensible.** Each booking site is an adapter. **Supported: OpenTable.** Adding a site:
+  [docs/adding-a-site.md](docs/adding-a-site.md).
+
+> Use it for your own reservations and at a polite pace (the defaults). Automating a site may be
+> against its terms of service; you're responsible for how you use this.
+
+## How it works
+
+```text
+ Docker: browser (Chromium + extension)        Docker: server (localhost:8765)
+ ┌──────────────────────────────┐   GET /plan   ┌─────────────────────────────────┐
+ │ tablewatch extension         │ ────────────▶ │ config.yaml: targets, windows   │
+ │  - loads each restaurant page│               │ booked.json: never double-book  │
+ │  - reads the time slots      │  POST /event  │ logs every step                 │
+ │  - opens the slot, books it  │ ────────────▶ │ ntfy / Slack / Discord alerts   │
+ └──────────────────────────────┘               └─────────────────────────────────┘
+   you see and use it at http://localhost:6080
+```
+
+The server decides what to check and when; the extension, in one dedicated "bot tab", loads each
+(restaurant × date) page with a random 8–20 s gap between pages, then waits 60–120 s before the next
+round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
+picks the one closest to `preferred`. What happens next depends on `mode`:
+
+| mode                 | with the best slot                                                                             |
+| -------------------- | ---------------------------------------------------------------------------------------------- |
+| `alert`              | sends you the booking link                                                                     |
+| `rehearse` (default) | opens the booking form, checks the final button is there, **doesn't press it**, alerts you     |
+| `book`               | presses it; the confirmation records the target in `data/booked.json` and it's no longer watched |
+
+If booking fails (card required, slot gone, ...), you get the link to finish by hand.
+
+## Quick start (rehearsal: never books)
+
+You need Docker (Docker Desktop on a Mac) and an account on the booking site.
+
+1. **Settings.** `cp .env.example .env` and set `TZ` to your timezone (the browser reports it to sites,
+   and a mismatch with your location looks bot-like) and `TABLEWATCH_START_URL` to the booking site
+   the browser opens on, e.g. `https://www.opentable.ca`.
+2. **Start** with the test config, which watches a big, easy-to-book Toronto steakhouse in `rehearse`
+   mode (a commented-out NYC alternative is in the file):
+
+   ```bash
+   TABLEWATCH_CONFIG_FILE=config.test.yaml docker compose up -d --build
+   docker compose logs -f server   # leave this running
+   ```
+
+   You should see `mode=rehearse`, the target with its dates, and `waiting for the browser`.
+3. **Sign in.** Open <http://localhost:6080>. You'll see Chromium on the booking site with a
+   grey **🤖 tablewatch: idle** bar on top. Sign in to each site your targets use. The login is kept in a Docker volume,
+   so you do this once.
+4. **Start.** Click **Start watching in this tab**. The bar turns green and the tab goes through the
+   restaurant's dates. You can close the localhost:6080 page; the browser keeps running.
+5. **Watch the logs:**
+
+   ```text
+   INFO  tablewatch.browser browser connected: extension v0.9.0, tab https://www.opentable.ca/
+   INFO  tablewatch.browser round start: 3 checks, mode=rehearse
+   INFO  tablewatch.browser rehearsal-keg-esplanade 2026-11-11: 9 slots shown [17:00, ...], 9 in window [...] -> picked 19:00
+   INFO  tablewatch.browser rehearsal-keg-esplanade 2026-11-11 19:00: booking form reached, confirm button FOUND, ...
+   INFO  tablewatch.browser rehearsal-keg-esplanade 2026-11-11 19:00: REHEARSAL OK - stopped before confirming
+   ```
+
+   **Nothing is booked.** If tonight is full, a `0 in window` line for today is normal. When you've seen
+   `REHEARSAL OK`, press **Stop** and run `docker compose down`.
+
+## Watching your restaurants
+
+1. `cp config.example.yaml config.yaml` and set your targets. A target's `url` is the restaurant's page
+   on the booking site, up to (not including) the `?`; the site is recognized from it.
+2. Phone alerts: see [Notifications](#notifications).
+3. Rehearse: `TABLEWATCH_MODE=rehearse docker compose up -d --build`, then **Start** at
+   <http://localhost:6080>.
+4. When rehearsals look right, set `mode: book` in `config.yaml` and `docker compose up -d`. When it books,
+   you get a "Booked" alert and it moves on to your other targets.
+5. Keep the computer awake and plugged in (on a Mac, `caffeinate -dis` in a terminal): Docker pauses when
+   it sleeps. If the browser or Docker restarts while watching, the bot carries on by itself.
+
+To book a target again, delete its entry from `data/booked.json` and restart.
+
+### Config
+
+All in [`config.example.yaml`](config.example.yaml). Per target:
+
+- **Dates:** `next_days` (rolling window from today, good for last-minute cancellations;
+  `next_days_from: 1` starts at tomorrow), `dates`, `date_range`, optionally filtered by `weekdays`.
+- **Times:** `earliest`, `latest`, `preferred` (default: the middle of the window), restaurant-local
+  (`settings.timezone`).
+- **Seating:** if a restaurant asks to pick one (Standard / Bar / Patio ...), the first listed in
+  `seating` (default `[standard]`; `[standard, any]` prefers Standard but takes anything).
+- **Release-time booking:** a `release` block, see [below](#release-time-booking).
+
+`poll_interval_seconds` must be at least 30: faster checking gets you blocked.
+
+### Using your own Chrome
+
+Run only the server (`docker compose up -d server`), then in Chrome: `chrome://extensions` → turn on
+**Developer mode** → **Load unpacked** → pick this repo's `extension/` folder. Sign in to the booking
+site, open a **new window** on it (background tabs are throttled) and press **Start watching in this
+tab**. After changing `extension/`, click its reload ↻ icon and reload the bot tab. Don't press Start in
+two browsers at once.
+
+## Notifications
+
+[ntfy](https://ntfy.sh) pushes alerts to your phone with no account: anyone who knows a topic name can
+read it, so the name is the password.
+
+1. Install the ntfy app ([iOS](https://apps.apple.com/app/ntfy/id1625396347) /
+   [Android](https://play.google.com/store/apps/details?id=io.heckel.ntfy)).
+2. Pick a hard-to-guess topic (`tablewatch-$(openssl rand -hex 6)`) and set `NTFY_TOPIC=` in `.env`
+   (or `ntfy_topic` in `config.yaml`).
+3. In the app: **+** → the topic → Subscribe. To let urgent alerts through Do Not Disturb, allow
+   time-sensitive notifications for ntfy.
+4. `docker compose up -d`, then send a sample of every alert:
+   `docker compose exec server tablewatch notify-test --all`
+
+Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`). Slack or Discord:
+`webhook_url`.
+
+| Alert                                       | When                                                                         | Priority   |
+| ------------------------------------------- | ---------------------------------------------------------------------------- | ---------- |
+| 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now                                  | high       |
+| 🎉 **Booked …!**                            | booking confirmed; the target is no longer watched                           | high       |
+| ⚠️ **Book … manually!**                     | a slot is open but booking failed (card, checkbox, slot taken, ...)          | **urgent** |
+| 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
+| ✅ Rehearsal OK (`rehearse`)                | reached the booking form without booking                                     | low        |
+| ⏳ tablewatch paused                        | the site showed its busy page (at most hourly)                               | default    |
+| 🔑 **Sign in to …!**                        | the bot tab is signed out (rehearse/book); paused until you sign in, repeats every 30 min | **urgent** |
+| ✅ tablewatch signed in                     | you signed in; checking again                                                | low        |
+| 🧹 tablewatch blocked: cleared data         | a [broken page](#broken-pages); data cleared, retrying in 2 / 5 min          | high       |
+| 🚨 **tablewatch still blocked!**            | the 3rd broken page in a row, then every 4th (about every 2 h)               | **urgent** |
+| ✅ tablewatch unblocked                     | a page loaded normally again after a reset                                   | low        |
+| 💤 tablewatch stopped checking              | no activity from the bot tab for 10 min (not after Stop)                     | high       |
+| 🧹 tablewatch cleared data & restarted      | the extension [restarted the tab](#auto-recovery)                            | high       |
+| ✅ tablewatch running again                 | the bot tab checked in after a restart                                       | low        |
+| 🚨 **tablewatch didn't restart!**           | still nothing 3 min after the restart                                        | **urgent** |
+| 🚨 **tablewatch can't restart itself!**     | 5 min after "stopped checking", no restart (browser closed, extension off, computer asleep, or it already tried in the last 30 min) | **urgent** |
+
+Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
+time and party size, in case the link expired) buttons. Each slot alerts once.
+
+## What it does when things go wrong
+
+### Signed out
+
+In `rehearse` and `book` mode, every restaurant page is checked for a visible "Sign in" button. If it's
+there, the bot pauses (red bar, "Sign in to …!" alert) until you sign in in the bot tab, then carries on
+within about 10 seconds. `alert` mode doesn't need a login.
+
+### Broken pages
+
+On an "Access Denied" or bot-challenge page, a site error page, a page still blank after 15 s, or the
+site's busy page twice in a row, the bot clears the **last hour** of browsing data and waits **2, 5, 15,
+then every 30 min** while pages stay broken (one good page resets that). If resets keep failing, the
+site is probably objecting to the pace: raise `poll_interval_seconds` / `page_gap_seconds`. Clearing
+cookies can sign you out, which the signed-out check then reports.
+
+### Auto-recovery
+
+If the bot tab goes quiet for 10 minutes without Stop (hung, closed, computer asleep), the extension
+clears the last hour of browsing data (cookies and site data, cache, downloads, autofill; history,
+settings and Google sign-in are kept) and reloads the tab, or opens a new window. It then waits at least
+30 minutes before doing that again. A half-done booking is dropped; the next round finds the slot again if
+it's still open. If the whole browser restarts while watching, the bot resumes within seconds.
+
+## Release-time booking
+
+Many restaurants open new dates at a fixed time ("Bookings open 60 days in advance at 9:00 a.m."):
+
+```yaml
+    release:
+      days_ahead: 60     # at 09:00 today, the date 60 days from today opens
+      at: "09:00"        # restaurant-local time
+      retry_seconds: 30  # retry every 30 s (>= 20)...
+      for_minutes: 5     # ...for 5 minutes
+```
+
+5 minutes before `at`, regular checks pause. At `at` + 2 s the bot loads the new date and books the best
+slot; if nothing shows yet it retries every `retry_seconds` until `for_minutes` is up (about 10 page
+loads), then goes back to regular checks. A target can have only `release`, or also dates to catch
+cancellations. The server logs the next window at startup.
+
+To check `days_ahead`: before the release, the furthest bookable date should be `days_ahead - 1` days
+out. If it's already `days_ahead` out, use `days_ahead + 1`. A saved card on your account helps: release
+tables at popular restaurants usually need one. In your own Chrome, keep the bot window visible (hidden
+tabs can run a minute late); the Docker browser is never throttled.
+
+## Troubleshooting
+
+| You see                                                  | Likely cause / fix                                                                         |
+| -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
+| localhost:6080 doesn't load                              | `docker compose ps`, `docker compose logs browser`. Port in use? Change the left side of `127.0.0.1:6080:6080` |
+| No tablewatch bar on the page                            | Extension not loaded, the tab was open before it was, or the site's domain isn't in `extension/manifest.json` |
+| `tablewatch extension unavailable ... reload this tab`   | The extension was reloaded after the page opened: reload the tab, press Start              |
+| `can't reach http://127.0.0.1:8765`                      | The server isn't running (`docker compose ps`)                                             |
+| `no time slots on page` on a normal-looking page         | Fully booked, or the site changed its markup: fix its adapter in `extension/sites/`        |
+| `0 slots shown` but the page shows times                 | Slot markup changed; the log line includes the markup                                      |
+| `seating options [...] -> none acceptable`               | Add the offered seating to the target's `seating`                                          |
+| `WRONG RESTAURANT? ...`                                  | It opened another restaurant's slot (a "you may also like" card) and skipped it without booking |
+| `confirm button MISSING`                                 | Slot taken while loading, or the site changed its booking form                             |
+| `NOT SIGNED IN` but you are                              | Something on the page reads "Sign in"; adjust the adapter's sign-in check                  |
+| `script error ...` with a stack trace                    | A bug in the extension; the tab retries after 1 min                                        |
+| Recovery didn't happen                                   | The worker's console: `chrome://extensions` → Developer mode → tablewatch → **service worker** |
+
+- `LOG_LEVEL=DEBUG docker compose up -d` also logs every HTTP request.
+- `curl -s -H 'X-Tablewatch: 1' 127.0.0.1:8765/status`: mode, bookings, last browser activity.
+- `docker compose run --rm server tablewatch plan`: the current round of checks.
+
+## Development
+
+```bash
+uv sync                  # Python 3.12+, creates .venv from uv.lock
+uv run pytest -q
+uv run tablewatch plan --config config.yaml --data-dir data
+uv run tablewatch serve --config config.yaml --data-dir data   # the server without Docker
+```
+
+| Path                    | What                                                                          |
+| ----------------------- | ----------------------------------------------------------------------------- |
+| `src/tablewatch/`       | the server: config, plan, events → logs/alerts, ledger, HTTP                  |
+| `src/tablewatch/sites.py` | server side of each site: URL → site, restaurant page links                 |
+| `extension/content.js`  | the site-neutral bot: rotation, timers, broken pages, sign-in pauses          |
+| `extension/sites/*.js`  | one adapter per booking site: reading slots, the booking flow                 |
+| `extension/lib.js`      | adapter registry, the adapter interface, shared helpers                       |
+| `extension/background.js` | bot-tab tracking, server relay, recovery, resume after restarts             |
+| `browser/`              | the Docker browser: Xvfb + openbox + x11vnc + noVNC + Chromium               |
+
+`extension/` is mounted into the Docker browser: `docker compose restart browser` loads your changes.
+Contributions welcome, especially new sites: [docs/adding-a-site.md](docs/adding-a-site.md).
+
+## Credits and license
+
+The in-browser approach is adapted from [Nohren/Open-Table-Bot](https://github.com/Nohren/Open-Table-Bot)
+(ISC). tablewatch is MIT licensed, see [LICENSE](LICENSE).

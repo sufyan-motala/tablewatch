@@ -1,0 +1,341 @@
+// tablewatch extension, page side: the site-neutral bot. Runs on every page of a supported site, but
+// only acts in the bot tab (where you pressed Start; background.js remembers which one). Each site's
+// specifics live in its adapter (sites/*.js, interface in lib.js).
+//
+// Every step is reported to the tablewatch server -> `docker compose logs -f server`.
+
+(async function () {
+  "use strict";
+
+  const VERSION = chrome.runtime.getManifest().version;
+  const site = TW.siteFor(location);
+  const BUSY_BACKOFF_MS = 5 * 60 * 1000;
+  const SLOTS_WAIT_MS = 15000;
+  // After a broken page: clear the last hour of browsing data, then wait this long before retrying.
+  // Each further broken page in a row (no good page in between) waits longer.
+  const RESET_BACKOFF_MIN = [2, 5, 15, 30];
+  const LOGIN_POLL_MS = 10000;
+  const LOGIN_REMINDER_EVERY = 30;  // polls (~5 min): keeps the server from thinking the tab died
+  const log = TW.log;
+  const onBusyPage = () => !!(site && site.isBusyPage && site.isBusyPage(location));
+
+  // ---------------------------------------------------------------- background
+  async function send(msg) {
+    try {
+      return await chrome.runtime.sendMessage(msg);
+    } catch (e) {
+      // Happens after the extension is reloaded: this page still runs the old copy.
+      throw new Error(`tablewatch extension unavailable (${e.message}) - reload this tab`);
+    }
+  }
+  async function api(path, body) {  // POST if there's a body
+    const r = await send({ op: "api", path, body });
+    if (!r.ok) throw new Error(r.error);
+    return r.data;
+  }
+  function event(ev) {
+    log(ev.type, ev);
+    return api("/event", { url: location.href, ...ev }).catch((e) => log("event failed:", e.message));
+  }
+
+  // ---------------------------------------------------------------- state
+  // `st` is the rotation state of the bot tab, kept by background.js across page loads.
+  let isBot = false;
+  let st = {};
+  try {
+    const r = await send({ op: "load" });
+    isBot = r.bot;
+    st = r.st || {};
+  } catch (e) { log(e.message); }
+  const save = () => (isBot ? send({ op: "save", st }).catch((e) => log(e.message)) : Promise.resolve());
+  if (isBot && site && !onBusyPage() && st.origin !== location.origin) { st.origin = location.origin; save(); }
+  const resumeUrl = () => `${st.origin || site.home}/?tablewatch=resume`;
+  // Save state before leaving the page; never navigate once this tab stopped being the bot.
+  async function go(url) {
+    if (!isBot) return;
+    await save();
+    location.assign(url);
+  }
+
+  // ---------------------------------------------------------------- ui
+  const bar = document.createElement("div");
+  bar.id = "tablewatch-bar";
+  bar.style.cssText = "position:sticky;top:0;z-index:2147483647;padding:6px 12px;font:600 14px system-ui;" +
+    "display:flex;gap:12px;align-items:center;justify-content:center;color:#111";
+  const label = document.createElement("span");
+  const btn = document.createElement("button");
+  btn.style.cssText = "font:600 13px system-ui;padding:2px 10px;cursor:pointer";
+  bar.append(label, btn);
+  const armed = () => isBot && st.armed;
+  function ui(text, color) {
+    const mode = armed() && st.plan ? ` [${st.plan.mode}]` : "";
+    label.textContent = `🤖 tablewatch${mode}: ${text}`;
+    bar.style.background = color || (armed() ? "#7CFC00" : "#ddd");
+    btn.textContent = armed() ? "Stop" : "Start watching in this tab";
+  }
+  function disarm(why) {
+    isBot = false; st = {}; clearTimeout(timer); ui(why);
+  }
+  btn.onclick = async () => {
+    try {
+      if (armed()) {
+        await event({ type: "stopped" });
+        await send({ op: "stop" });
+        return disarm("stopped");
+      }
+      const r = await send({ op: "start", origin: onBusyPage() ? site.home : location.origin });
+      isBot = true; st = r.st;
+      event({ type: "hello", version: VERSION, ua: navigator.userAgent });
+      guard(startRound)();
+    } catch (e) {
+      ui(e.message, "#ffb3b3");
+    }
+  };
+  // Pressing Start in another tab moves the bot there.
+  chrome.runtime.onMessage.addListener((msg) => {
+    if (msg.op === "disarmed") disarm("idle (the bot moved to another tab)");
+  });
+  (document.body || document.documentElement).prepend(bar);
+
+  let timer = null;
+  function later(ms, why, fn, color) {
+    clearTimeout(timer);
+    const until = Date.now() + ms;
+    const tick = () => {
+      if (!isBot) return;
+      const left = Math.max(0, Math.round((until - Date.now()) / 1000));
+      ui(`${why} ${Math.floor(left / 60)}m ${left % 60}s`, color);
+      if (left > 0) timer = setTimeout(tick, 1000); else guard(fn)();
+    };
+    tick();
+  }
+  const rand = ([lo, hi]) => lo + Math.random() * (hi - lo);
+  // Report any exception to the server instead of dying silently, then keep the rotation alive.
+  const guard = (fn) => async (...a) => {
+    try { return await fn(...a); } catch (e) {
+      await event({ type: "error", message: String(e && e.message || e), stack: e && e.stack });
+      ui(`error: ${e.message} - retrying in 1m`, "#ffb3b3");
+      setTimeout(() => go(resumeUrl()), 60000);
+    }
+  };
+
+  // ---------------------------------------------------------------- rotation
+  // Never sleep past the next release window; be there the moment it opens.
+  const untilWake = (p, ms) => (p && p.wake_at ? Math.max(0, Math.min(ms, p.wake_at - Date.now())) : ms);
+
+  async function startRound() {
+    try {
+      st.plan = await api("/plan");
+    } catch (e) {
+      console.error("[tablewatch] /plan failed:", e);
+      return later(60000, `${e.message} - retrying in`, startRound, "#ffb3b3");
+    }
+    st.idx = -1; save();
+    if (!st.plan.checks.length) {
+      // Waiting for a release window (or everything is booked). Check back at most every 5 min, so
+      // config changes get picked up and the server knows the tab is still alive.
+      const wait = untilWake(st.plan, 5 * 60000);
+      const why = st.plan.wake_at ? `waiting for release at ${new Date(st.plan.wake_at).toLocaleTimeString()}`
+                                  : "nothing to check (all booked?)";
+      await event({ type: "idle", message: why });
+      return later(wait, `${why} - next look in`, startRound);
+    }
+    await event({ type: "round", checks: st.plan.checks.length, mode: st.plan.mode, version: VERSION,
+                  release: !!st.plan.release });
+    nextCheck(true);
+  }
+
+  function nextCheck(immediate) {
+    st.idx += 1; save();
+    const p = st.plan;
+    if (!p || st.idx >= p.checks.length) {
+      return later(untilWake(p, rand(p ? p.round_gap_ms : [60000, 120000])),
+                   p && p.release ? "release window: retrying in" : "round done, next round in", startRound);
+    }
+    const c = p.checks[st.idx];
+    // Remember we're expecting check #idx, so a redirect to a different path still gets scanned.
+    const goCheck = () => { st.expect = st.idx; return go(c.url); };
+    if (immediate) return goCheck();
+    later(rand(p.page_gap_ms), `next: ${c.target} ${c.date} (${st.idx + 1}/${p.checks.length}) in`, goCheck);
+  }
+
+  // ---------------------------------------------------------------- restaurant page
+  async function scanRestaurant(c) {
+    ui(`checking ${c.target} ${c.date}...`);
+    // Times often render after the page (they're fetched separately): look until some show up.
+    let r = { found: false, slots: [] };
+    await TW.waitFor(() => (r = site.readSlots(c)).slots.length > 0, SLOTS_WAIT_MS);
+
+    if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
+
+    // In the window, not yet passed, closest to preferred first.
+    const at = (s) => TW.mins(s.when.slice(11));
+    const slots = r.slots
+      .filter((s) => s.when.slice(0, 10) === c.date && s.when >= st.plan.not_before &&
+                     at(s) >= TW.mins(c.earliest) && at(s) <= TW.mins(c.latest))
+      .sort((a, b) => Math.abs(at(a) - TW.mins(c.preferred)) - Math.abs(at(b) - TW.mins(c.preferred)));
+    const best = slots[0];
+    const broken = r.found ? null : brokenPage(true);
+    await event({
+      type: "check", target: c.target, date: c.date, title: document.title, broken, boxes: r.boxes,
+      container_found: r.found, shown: r.slots.length,
+      shown_times: r.slots.map((s) => s.when), acceptable: slots.map((s) => s.when),
+      slot: best ? best.when : "", href: best ? (best.href || location.href) : undefined, html: r.html,
+    });
+    if (broken) return handleBroken(broken);
+    if (st.breaks || st.busy) { st.breaks = 0; st.busy = 0; save(); }  // a normal page: not blocked any more
+
+    if (!best) return nextCheck(false);
+    if (st.plan.mode === "alert") {
+      await event({ type: "found", target: c.target, slot: best.when, href: best.href || location.href });
+      return nextCheck(false);
+    }
+    st.pending = { target: c.target, slot: best.when, href: best.href || location.href, clicked: false,
+                   restaurants: site.restaurantNames() };
+    ui(`opening booking page ${c.target} ${best.when}...`, "#ffd700");
+    return site.openSlot(best, bot);
+  }
+
+  // ---------------------------------------------------------------- booking outcomes
+  // What adapters' booking flows (openSlot, routeBooking) can use. `pending` is the slot being booked:
+  // { target, slot, href, restaurants, clicked, ... }; adapters may add fields and save().
+  const bot = {
+    get pending() { return st.pending; },
+    get mode() { return st.plan.mode; },
+    get check() { return st.plan && st.plan.checks[st.idx]; },
+    get active() { return isBot; },  // false once stopped or moved to another tab
+    event, save, go, ui, route, brokenPage, handleBroken,
+    failed: bookingFailed,
+    // Drop the slot without a "book manually" alert (wrong restaurant, ...).
+    skip() { st.pending = null; save(); nextCheck(false); },
+    // rehearse mode: reached the last step and stopped before confirming.
+    async rehearsed() {
+      const p = st.pending;
+      await event({ type: "rehearsed", target: p.target, slot: p.slot, href: p.href });
+      st.pending = null; save();
+      ui(`rehearsal OK for ${p.target} ${p.slot} - not booking`, "#00e5ff");
+      nextCheck(false);
+    },
+    // The site confirmed the booking (`href`: the confirmation page).
+    async booked(href) {
+      const p = st.pending;
+      st.pending = null; save();
+      await event({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+      ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
+      // Plan from the server now excludes this target; keep going for the rest.
+      later(15000, "booked! continuing with other targets in", startRound);
+    },
+  };
+
+  // Give up on the slot: the server sends a "book it manually" alert with the link.
+  async function bookingFailed(message) {
+    const p = st.pending;
+    st.pending = null; save();
+    await event({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
+    nextCheck(false);
+  }
+
+  // ---------------------------------------------------------------- broken pages
+  // Pages a browsing-data reset may fix: "Access Denied" (Akamai, with an errors.edgesuite.net
+  // reference), bot challenges, error pages, blank pages. (Chrome's own network-error pages can't be
+  // scripted; the stale-tab recovery in background.js covers those.)
+  const RE_BLOCKED = /access denied|pardon our interruption|request (was )?blocked|are you a (robot|human)|verify (that )?you are (a )?human|unusual (traffic|activity)/i;
+  const RE_ERROR = /something went wrong|page (isn['’]t|is not) working|internal server error|bad gateway|service unavailable|gateway time-?out|too many requests|an error (has )?occurred/i;
+  function brokenPage(full) {
+    const title = document.title || "";
+    const h1 = ((document.querySelector("h1") || {}).innerText || "").trim();
+    const head = `${title} ${h1}`;
+    const body = ((document.body && document.body.innerText) || "").replace(bar.innerText, "").trim();
+    const what = (h1 || title).slice(0, 80);
+    if (RE_BLOCKED.test(head) || /errors\.edgesuite\.net/.test(body.slice(0, 3000))) return `blocked (${what || "Access Denied"})`;
+    if (!full) return null;  // the checks below need the page to have finished rendering
+    if (RE_ERROR.test(head)) return `error page (${what})`;
+    if (body.length < 30) return "blank page";
+    return null;
+  }
+
+  async function handleBroken(reason) {
+    const c = st.plan && st.plan.checks && st.plan.checks[st.idx];
+    if (st.pending) {
+      const p = st.pending;
+      st.pending = null;
+      await event({ type: "failed", target: p.target, slot: p.slot, href: p.href,
+                    message: `page broke before booking: ${reason}` });
+    }
+    st.breaks = (st.breaks || 0) + 1;
+    st.busy = 0;
+    const backoff = RESET_BACKOFF_MIN[Math.min(st.breaks, RESET_BACKOFF_MIN.length) - 1];
+    ui(`${reason} - clearing browsing data...`, "#ffb3b3");
+    const r = await send({ op: "clear" }).catch((e) => ({ cleared: false, error: e.message }));
+    st.plan = null; st.idx = -1; st.expect = null;  // start a fresh round afterwards
+    await save();
+    await event({ type: "reset", reason, attempt: st.breaks, backoff_minutes: backoff, cleared: !!r.cleared,
+                  error: r.error, target: c ? c.target : undefined, date: c ? c.date : undefined });
+    later(backoff * 60000, `${reason} - cleared browsing data (#${st.breaks}), retrying in`,
+          () => go(resumeUrl()), "#ffb3b3");
+  }
+
+  // ---------------------------------------------------------------- signed in?
+  // Booking needs your login. Checked on every restaurant page in rehearse/book mode; when the site
+  // shows you signed out, the bot pauses until you sign in in the bot tab.
+  // Mid-login (sign-in page or dialog open, typing): don't conclude anything, don't navigate away.
+  const loggingIn = () => /authenticate|login|sign-?in|register/i.test(location.pathname) ||
+    [...document.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open]")].some(TW.visible) ||
+    (document.activeElement && /^(input|textarea|select)$/i.test(document.activeElement.tagName));
+
+  async function loginRequired(c) {
+    st.login = true; st.expect = null; save();
+    await event({ type: "login_required", site: site.name, target: c && c.target, date: c && c.date });
+    waitForLogin();
+  }
+  function waitForLogin() {
+    clearTimeout(timer);
+    ui(`NOT SIGNED IN to ${site.label} - sign in on this page; tablewatch continues by itself`, "#ff6b6b");
+    let polls = 0;
+    const poll = async () => {
+      if (!isBot || !st.login) return;
+      polls += 1;
+      if (!loggingIn() && document.readyState === "complete" && !site.signedOut()) {
+        st.login = false; save();
+        await event({ type: "login_ok", site: site.name });
+        return guard(startRound)();
+      }
+      if (polls % LOGIN_REMINDER_EVERY === 0) await event({ type: "login_required", site: site.name, reminder: true });
+      timer = setTimeout(poll, LOGIN_POLL_MS);
+    };
+    timer = setTimeout(poll, LOGIN_POLL_MS);
+  }
+
+  // ---------------------------------------------------------------- router
+  async function route() {
+    if (!site) return ui("no site adapter for this page");
+    if (!armed()) return ui("idle");
+    if (onBusyPage()) {  // the site's "busy" / kicked-out page
+      st.expect = null;
+      st.busy = (st.busy || 0) + 1;
+      save();
+      // Back off the first time; busy again right after backing off -> reset browsing data.
+      if (st.busy >= 2) return handleBroken(`${site.label} busy page again after backing off`);
+      await event({ type: "blocked", site: site.name });
+      return later(BUSY_BACKOFF_MS, `${site.label} busy page, retrying in`, () => go(resumeUrl()));
+    }
+
+    const broken = brokenPage(false);
+    if (broken) return handleBroken(broken);
+    if (st.login) return waitForLogin();
+    if (st.pending) return site.routeBooking(bot);
+
+    const c = st.plan && st.plan.checks[st.idx];
+    if (c && st.expect === st.idx) {
+      st.expect = null; save();
+      if (location.pathname !== new URL(c.url).pathname) {
+        await event({ type: "log", message: `${c.target}: ${c.url} redirected to ${location.href}` });
+      }
+      return scanRestaurant(c);
+    }
+    // Anywhere else (resume URL, homepage, a hiccup): carry on with the rotation.
+    return startRound();
+  }
+
+  guard(route)();
+})();

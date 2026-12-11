@@ -1,0 +1,448 @@
+"""Local control server for the tablewatch Chrome extension.
+
+The extension, in your own logged-in Chrome, loads the pages and clicks. This server decides what to
+check, remembers bookings, logs everything (`docker compose logs`) and sends alerts.
+
+  GET  /plan    what to check this round
+  POST /event   everything the browser does
+  GET  /status  mode, ledger, last browser activity, `stale` (read by the extension)
+  GET  /health  liveness for the Docker healthcheck (no auth)
+
+Everything but /health needs `X-Tablewatch: 1` and a localhost Host header. A web page can't send a
+custom header without a CORS preflight we never approve, and the Host check stops DNS rebinding.
+"""
+from __future__ import annotations
+
+import json
+import logging
+import threading
+import time as _time
+from datetime import date, datetime, timedelta
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from urllib.parse import urlsplit
+
+from .config import Config, Release, Target
+from . import sites
+from .notify import DEFAULT, HIGH, LOW, URGENT, Alert, notify
+from .store import BookedStore
+
+log = logging.getLogger("tablewatch")
+blog = logging.getLogger("tablewatch.browser")  # what the extension reports
+
+STALE_AFTER = 10 * 60  # alert when the bot tab is quiet this long
+RECOVERY_GRACE = 3 * 60  # after the extension restarts the tab, it should check in within this long
+NO_RECOVERY_AFTER = 5 * 60  # the extension should have tried a restart this long after the stale alert
+BLOCKED_ALERT_EVERY = 60 * 60
+LOGIN_ALERT_EVERY = 30 * 60
+QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long before a release
+LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+
+
+# ---------------------------------------------------------------- plan
+def _check(t: Target, day: date) -> dict:
+    return {
+        "target": t.name,
+        "site": t.site.name,
+        "date": day.isoformat(),
+        "party_size": t.party_size,
+        "url": t.page_url(f"{day}T{t.preferred:%H:%M}"),
+        "earliest": f"{t.earliest:%H:%M}",
+        "latest": f"{t.latest:%H:%M}",
+        "preferred": f"{t.preferred:%H:%M}",
+        "seating": t.seating,
+    }
+
+
+def release_window(r: Release, now: datetime) -> tuple[datetime, datetime]:
+    """Today's (start, end) for a release, or tomorrow's once today's has passed."""
+    start = datetime.combine(now.date(), r.at) + timedelta(seconds=r.delay_seconds)
+    end = start + timedelta(minutes=r.for_minutes)
+    if now >= end:
+        start, end = start + timedelta(days=1), end + timedelta(days=1)
+    return start, end
+
+
+def build_plan(cfg: Config, booked: BookedStore, now: datetime) -> dict:
+    """The round of checks the bot tab should run. `now` is restaurant-local, naive.
+
+    Normally every unbooked target x date. During a release window only the newly released date of the
+    releasing target(s), retried every `retry_seconds`. Just before one, nothing.
+    """
+    s = cfg.settings
+    targets = [t for t in cfg.targets if not booked.has(t.name)]
+    releasing, retries, wakes = [], [], []
+    for t in filter(lambda t: t.release, targets):
+        start, _ = release_window(t.release, now)
+        if start <= now:
+            releasing.append(_check(t, now.date() + timedelta(days=t.release.days_ahead)))
+            retries.append(t.release.retry_seconds)
+        else:
+            wakes.append(start)
+    wake = min(wakes, default=None)
+    plan = {
+        "mode": s.mode,
+        "not_before": f"{now:%Y-%m-%dT%H:%M}",
+        "release": bool(releasing),
+        # epoch ms of the next release window: the tab never sleeps past it
+        "wake_at": int(wake.replace(tzinfo=s.tz).timestamp() * 1000) if wake else None,
+    }
+    if releasing:
+        gap = min(retries) * 1000
+        return plan | {"checks": releasing, "round_gap_ms": [gap, gap + 3000], "page_gap_ms": [2000, 4000]}
+    quiet = wake is not None and wake - now <= QUIET_BEFORE_RELEASE
+    return plan | {
+        "checks": [] if quiet else [_check(t, d) for t in targets for d in t.resolve_dates(now.date())],
+        "round_gap_ms": [s.poll_interval_seconds * 1000, (s.poll_interval_seconds + s.jitter_seconds) * 1000],
+        "page_gap_ms": [s.page_gap_seconds[0] * 1000, s.page_gap_seconds[1] * 1000],
+    }
+
+
+# ---------------------------------------------------------------- events
+def _fmt(slot: str) -> str:
+    try:
+        return datetime.fromisoformat(slot).strftime("%a %b %d %I:%M %p")
+    except (TypeError, ValueError):
+        return slot or "?"
+
+
+def _times(slots) -> str:
+    return "[" + ", ".join(str(s)[11:16] or str(s) for s in slots or []) + "]"
+
+
+class EventHandler:
+    """What the browser reports -> logs, alerts, ledger. Kept apart from HTTP for testing."""
+
+    def __init__(self, cfg: Config, booked: BookedStore):
+        self.cfg, self.booked = cfg, booked
+        self.lock = threading.Lock()
+        self.alerted: set[tuple[str, str, str]] = set()  # (kind, target, slot) already alerted
+        self.last_seen: float | None = None  # last event from the bot tab
+        self.last_event: dict | None = None
+        self.stopped = False  # the user pressed Stop: quiet is expected
+        self.quiet_until = 0.0  # backing off after a reset until then: quiet is expected
+        self.stale_at: float | None = None  # when the "stopped checking" alert went out
+        self.recovered_at: float | None = None  # when the extension last restarted the tab
+        self.recovery_failed_warned = self.no_recovery_warned = False
+        self.reset_streak = 0  # broken pages in a row
+        self.login_paused = False
+        self.last_login_alert = self.last_blocked_alert = 0.0
+
+    def _alert(self, title: str, message: str, priority: int, tag: str, **kw) -> None:
+        notify(self.cfg.settings, Alert(title, message, priority, [tag], **kw))
+
+    def _alert_once(self, kind: str, name: str, slot: str, *args, **kw) -> None:
+        """One alert per (kind, target, slot): a slot that stays open doesn't re-alert every round."""
+        if (kind, name, slot) not in self.alerted:
+            self.alerted.add((kind, name, slot))
+            self._alert(*args, **kw)
+
+    def _target(self, name: str) -> Target | None:
+        return next((t for t in self.cfg.targets if t.name == name), None)
+
+    def _book_actions(self, name: str, slot: str, href: str | None) -> list[tuple[str, str]]:
+        """Buttons: the slot's own link, and the restaurant page at that time (in case the link expired)."""
+        t = self._target(name)
+        page = t and t.page_url(slot)
+        acts = [("Book this slot", href)] if href else []
+        if page and page != href:
+            acts.append(("Restaurant page", page))
+        return acts
+
+    def handle(self, ev: dict) -> dict:
+        with self.lock:
+            if ev.get("source") == "extension":  # the background worker, not the bot tab
+                return self._extension_event(ev)
+            return self._tab_event(ev)
+
+    def _tab_event(self, ev: dict) -> dict:
+        kind, name = ev.get("type"), ev.get("target", "?")
+        slot, href, msg = ev.get("slot") or "", ev.get("href"), ev.get("message", "")
+        where = f"{name} {ev.get('date') or slot[:10]}"
+        at = f"{where} {slot[11:16]}"
+
+        # Any event means the tab is alive.
+        if self.recovered_at is not None:
+            blog.info("bot tab is running again after the recovery")
+            self._alert("tablewatch running again", "The bot tab is checking again after the recovery.",
+                        LOW, "white_check_mark")
+        self.last_seen, self.last_event = _time.time(), ev
+        self.stale_at = self.recovered_at = None
+        self.recovery_failed_warned = self.no_recovery_warned = False
+        self.stopped = kind == "stopped"
+
+        match kind:
+            case "hello":
+                blog.info("browser connected: extension v%s, tab %s", ev.get("version"), ev.get("url"))
+            case "round":
+                blog.info("%s: %s checks, mode=%s, script v%s",
+                          "RELEASE WINDOW round" if ev.get("release") else "round start",
+                          ev.get("checks"), ev.get("mode"), ev.get("version", "?"))
+            case "idle":
+                blog.info("tab idle: %s", msg)
+            case "check":
+                self._on_check(ev, name, slot, href, where)
+            case "reset":
+                self._on_reset(ev, where)
+            case "login_required":
+                self.login_paused = True
+                blog.warning("NOT SIGNED IN to %s%s - paused until you sign in in the bot tab",
+                             sites.label(ev.get("site")), "" if ev.get("reminder") else f" ({where})")
+                if _time.time() - self.last_login_alert > LOGIN_ALERT_EVERY:
+                    self.last_login_alert = _time.time()
+                    site = sites.label(ev.get("site"))
+                    self._alert(f"Sign in to {site}!", f"tablewatch is paused: the bot tab isn't signed in to "
+                                f"{site}, so it can't book. Sign in in the bot tab; it continues by itself.",
+                                URGENT, "key")
+            case "login_ok":
+                blog.info("signed in - continuing")
+                if self.login_paused:
+                    self.login_paused = False
+                    self._alert("tablewatch signed in", "Signed in - checking again.",
+                                LOW, "white_check_mark")
+            case "booking_page":
+                blog.log(logging.INFO if ev.get("button") else logging.WARNING,
+                         "%s: booking form reached, confirm button %s, card form %s, title=%r", at,
+                         "FOUND" if ev.get("button") else "MISSING",
+                         "detected" if ev.get("needs_card") else "not detected", ev.get("title"))
+                for box in ev.get("agreed") or []:
+                    blog.info("%s: %s checkbox %r", at, "ticked" if box.get("checked") else "COULD NOT TICK",
+                              box.get("label"))
+                if ev.get("terms"):
+                    blog.info("%s: restaurant terms: %s", at, ev["terms"])
+            case "seating":
+                blog.info("%s: seating options %s -> %s", at, ev.get("options"),
+                          ev.get("picked") or f"none acceptable (want {ev.get('wanted')})")
+            case "rehearsed":
+                blog.info("%s: REHEARSAL OK - stopped before confirming", at)
+                self._alert_once(kind, name, slot, f"Rehearsal OK: {name}",
+                                 f"{_fmt(slot)} - reached the booking form, didn't book",
+                                 LOW, "white_check_mark", click=href)
+            case "found":
+                blog.info("%s: slot found (alert mode)", at)
+                self._alert_once(kind, name, slot, f"Table open at {name}",
+                                 f"{_fmt(slot)} - tap to book before it's gone", URGENT, "rotating_light",
+                                 click=href, actions=self._book_actions(name, slot, href))
+            case "failed":
+                blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
+                self._alert_once(kind, name, slot, f"Book {name} manually!",
+                                 f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.",
+                                 URGENT, "warning", click=href, actions=self._book_actions(name, slot, href))
+            case "booked":
+                blog.info("%s: BOOKED  %s", at, href or "")
+                if not self.booked.has(name):
+                    self.booked.add(name, datetime.fromisoformat(slot) if slot else datetime.now(), href or "")
+                    t = self._target(name)
+                    terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
+                    self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
+                                f"Check your email for the confirmation.{terms}",
+                                HIGH, "tada", click=href)
+            case "blocked":
+                blog.warning("%s busy page - browser backing off 5 min", sites.label(ev.get("site"), "site"))
+                if _time.time() - self.last_blocked_alert > BLOCKED_ALERT_EVERY:
+                    self.last_blocked_alert = _time.time()
+                    self._alert("tablewatch paused", f"{sites.label(ev.get('site'), 'The site')} showed its busy page - backing off 5 min, then retrying",
+                                DEFAULT, "hourglass")
+            case "error":
+                blog.error("script error on %s: %s\n%s", ev.get("url"), msg, ev.get("stack", ""))
+            case "stopped":
+                blog.info("stopped by user")
+            case "log":
+                blog.info("%s", msg)
+            case "warn":
+                blog.warning("%s: %s", where, msg)
+            case _:
+                blog.warning("unknown event type %r: %s", kind, ev)
+                return {"ok": False, "error": f"unknown event type {kind!r}"}
+        return {"ok": True, "booked": self.booked.has(name)}
+
+    def _on_check(self, ev: dict, name: str, slot: str, href: str | None, where: str) -> None:
+        if ev.get("broken"):
+            return  # the "reset" event that follows explains it
+        if not ev.get("container_found"):
+            blog.warning("%s: no time slots on page (title=%r). Fully booked, page didn't load, or the site "
+                         "changed its markup (see its adapter in extension/sites/). url=%s",
+                         where, ev.get("title"), ev.get("url"))
+        else:
+            if ev.get("html"):
+                blog.warning("%s: time slots box found but no slots readable in it; markup:\n%s",
+                             where, ev["html"])
+            if len(ev.get("boxes") or []) > 1:
+                blog.info("%s: times boxes on page: %s", where, ev["boxes"])
+            acceptable = ev.get("acceptable") or []
+            blog.info("%s: %d slots shown %s, %d in window %s%s", where, ev.get("shown", 0),
+                      _times(ev.get("shown_times")), len(acceptable), _times(acceptable),
+                      f" -> picked {slot[11:16]}" if slot else "")
+            if slot and self.cfg.settings.mode == "book":
+                more = f" (+{len(acceptable) - 1} more)" if len(acceptable) > 1 else ""
+                self._alert_once("opening", name, slot, f"Opening at {name}",
+                                 f"{_fmt(slot)}{more} - trying to book it now...", HIGH, "fork_and_knife",
+                                 click=href, actions=self._book_actions(name, slot, href))
+        if self.reset_streak:
+            blog.info("%s: page loads normally again after %d browsing-data reset(s)", where, self.reset_streak)
+            self._alert("tablewatch unblocked", f"Pages load normally again after {self.reset_streak} browsing-data "
+                        "reset(s). Back to checking.", LOW, "white_check_mark")
+            self.reset_streak, self.quiet_until = 0, 0.0  # the back-off is over
+
+    def _on_reset(self, ev: dict, where: str) -> None:
+        """The bot tab hit a broken page (Access Denied, ...), cleared browsing data and is backing off."""
+        n, mins = int(ev.get("attempt") or 1), int(ev.get("backoff_minutes") or 0)
+        reason = ev.get("reason", "broken page")
+        cleared = ("cleared the last hour of browsing data" if ev.get("cleared")
+                   else f"clearing browsing data FAILED ({ev.get('error')})")
+        blog.warning("%s: %s - %s (reset #%d in a row), retrying in %d min", where, reason, cleared, n, mins)
+        self.reset_streak = n
+        self.quiet_until = _time.time() + mins * 60
+        # Alert on the first three in a row, then every fourth (they're 30 min apart by then).
+        if n <= 2:
+            self._alert("tablewatch blocked: cleared data", f"{reason} on {where}. It {cleared} and retries in "
+                        f"{mins} min. If you were signed out, sign in again in the bot tab.", HIGH, "broom")
+        elif n % 4 == 3:
+            self._alert("tablewatch still blocked!", f"{reason} - {n} browsing-data resets in a row haven't fixed it. "
+                        f"Retrying every {mins} min. Check the bot tab (signed in?), or slow down "
+                        "poll_interval_seconds.", URGENT, "rotating_light")
+
+    def _extension_event(self, ev: dict) -> dict:
+        kind, msg = ev.get("type"), ev.get("message", "")
+        if kind == "recovered":
+            blog.warning("extension: %s", msg)
+            self.recovered_at, self.recovery_failed_warned = _time.time(), False
+            cleared = "Cleared the last hour of browsing data" if ev.get("cleared") else "Clearing browsing data FAILED"
+            reloaded = "opened a new bot window" if ev.get("reloaded") == "window" else "reloaded the bot tab"
+            self._alert("tablewatch cleared data & restarted",
+                        f"No activity for {ev.get('quiet_minutes', '?')} min. {cleared} and {reloaded}. "
+                        "If you were signed out, sign in again in the bot tab.", HIGH, "broom")
+        else:
+            (blog.warning if kind == "warn" else blog.info)("extension: %s", msg)
+        return {"ok": True}
+
+    def is_stale(self) -> bool:
+        """The bot tab was running but has gone quiet (closed, hung, Mac asleep), and not because of Stop."""
+        if not self.last_seen or self.stopped:
+            return False
+        return _time.time() - max(self.last_seen, self.quiet_until) > STALE_AFTER
+
+    def check_stale(self) -> None:
+        """Runs every minute: alert when the tab goes quiet, and when it doesn't come back."""
+        with self.lock:
+            now = _time.time()
+            if self.stale_at is None and self.is_stale():
+                self.stale_at = now
+                log.warning("no activity from the browser for %d min - tab closed, hung, or Mac asleep?",
+                            STALE_AFTER // 60)
+                self._alert("tablewatch stopped checking", f"No activity from the bot tab for {STALE_AFTER // 60} min. "
+                            "The extension should clear the last hour of browsing data and restart it in a "
+                            "minute or two.", HIGH, "zzz")
+            if self.recovered_at and not self.recovery_failed_warned and now - self.recovered_at > RECOVERY_GRACE:
+                self.recovery_failed_warned = True
+                log.error("bot tab still quiet %d min after the extension restarted it", RECOVERY_GRACE // 60)
+                self._alert("tablewatch didn't restart!", "The extension cleared data and reloaded the bot tab "
+                            f"{RECOVERY_GRACE // 60} min ago, but it still isn't checking. Open Chrome and press "
+                            "Start on the tablewatch bar. It tries again by itself in about 30 min.",
+                            URGENT, "rotating_light")
+            if (self.stale_at and not self.recovered_at and not self.no_recovery_warned
+                    and now - self.stale_at > NO_RECOVERY_AFTER):
+                self.no_recovery_warned = True
+                log.error("no recovery attempt %d min after the stale alert", NO_RECOVERY_AFTER // 60)
+                self._alert("tablewatch can't restart itself!", "The bot tab is still quiet and the extension hasn't "
+                            "restarted it: Chrome closed, the extension turned off, the Mac asleep, or it already "
+                            "tried in the last 30 min. Open Chrome and press Start on the tablewatch bar.",
+                            URGENT, "rotating_light")
+
+
+# ---------------------------------------------------------------- http
+def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple[ThreadingHTTPServer, EventHandler]:
+    booked = BookedStore(cfg.settings.booked_path)
+    events = EventHandler(cfg, booked)
+
+    class Handler(BaseHTTPRequestHandler):
+        def _send(self, code: int, body: dict) -> None:
+            data = json.dumps(body, default=str).encode()
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def _authorized(self) -> bool:
+            host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
+            if self.headers.get("X-Tablewatch") == "1" and host in LOCAL_HOSTS:
+                return True
+            log.warning("rejected %s %s (Host %r, X-Tablewatch %r)", self.command, self.path,
+                        self.headers.get("Host"), self.headers.get("X-Tablewatch"))
+            self._send(403, {"error": "forbidden"})
+            return False
+
+        def do_GET(self):  # noqa: N802
+            if self.path == "/health":
+                return self._send(200, {"ok": True})
+            if not self._authorized():
+                return
+            if self.path == "/plan":
+                self._send(200, build_plan(cfg, booked, datetime.now(cfg.settings.tz).replace(tzinfo=None)))
+            elif self.path == "/status":
+                self._send(200, {
+                    "mode": cfg.settings.mode,
+                    "booked": booked.data,
+                    "targets": [t.name for t in cfg.targets],
+                    "browser_last_seen_seconds_ago":
+                        None if events.last_seen is None else round(_time.time() - events.last_seen),
+                    "last_event": events.last_event,
+                    "stale": events.is_stale(),
+                    "stopped": events.stopped,
+                    "stale_after_seconds": STALE_AFTER,
+                    "origins": sorted({urlsplit(t.url)._replace(path="").geturl() for t in cfg.targets}),
+                })
+            else:
+                self._send(404, {"error": "not found"})
+
+        def do_POST(self):  # noqa: N802
+            if not self._authorized():
+                return
+            if self.path != "/event":
+                return self._send(404, {"error": "not found"})
+            try:
+                ev = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
+            except json.JSONDecodeError:
+                return self._send(400, {"error": "bad json"})
+            self._send(200, events.handle(ev))
+
+        def log_message(self, fmt, *args):  # access log only at DEBUG
+            log.debug(fmt, *args)
+
+    return ThreadingHTTPServer((host, port), Handler), events
+
+
+def _log_startup(cfg: Config, booked: BookedStore, host: str, port: int) -> None:
+    s = cfg.settings
+    channels = [name for name, on in (("ntfy", s.ntfy_topic), ("webhook", s.webhook_url)) if on]
+    log.info("tablewatch server on http://%s:%d  mode=%s  tz=%s  notify=%s", host, port, s.mode, s.timezone,
+             ", ".join(channels) or "none (log only)")
+    now = datetime.now(s.tz).replace(tzinfo=None)
+    for t in cfg.targets:
+        if booked.has(t.name):
+            log.info("  target %-24s already booked: %s", t.name, booked.data[t.name]["slot"])
+            continue
+        days = [d.isoformat() for d in t.resolve_dates(now.date())]
+        log.info("  target %-24s %s party=%d window=%s-%s pref=%s dates=%s", t.name, t.site.name, t.party_size,
+                 f"{t.earliest:%H:%M}", f"{t.latest:%H:%M}", f"{t.preferred:%H:%M}",
+                 days or ("none (release only)" if t.release else "NONE (all in the past?)"))
+        if t.release:
+            start, end = release_window(t.release, now)
+            log.info("  target %-24s release: next window %s-%s (books %s, %d days ahead), retry every %ds",
+                     t.name, f"{start:%a %b %d %H:%M:%S}", f"{end:%H:%M}",
+                     start.date() + timedelta(days=t.release.days_ahead), t.release.days_ahead,
+                     t.release.retry_seconds)
+    log.info("waiting for the browser - press Start on the tablewatch bar on a restaurant site")
+
+
+def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> None:
+    httpd, events = make_server(cfg, host, port)
+
+    def watchdog():
+        while True:
+            _time.sleep(60)
+            events.check_stale()
+
+    threading.Thread(target=watchdog, name="watchdog", daemon=True).start()
+    _log_startup(cfg, events.booked, host, httpd.server_address[1])
+    httpd.serve_forever()

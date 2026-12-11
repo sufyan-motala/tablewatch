@@ -1,0 +1,36 @@
+name: tablewatch
+
+services:
+  server:
+    build: .
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:8765:8765"   # localhost only; the extension talks to this
+    environment:
+      LOG_LEVEL: ${LOG_LEVEL:-INFO}         # DEBUG also logs every HTTP request
+      TABLEWATCH_MODE: ${TABLEWATCH_MODE:-}  # overrides settings.mode: alert | rehearse | book
+      TZ: ${TZ:-UTC}                        # log timestamps (set TZ in .env)
+      NTFY_TOPIC: ${NTFY_TOPIC:-}           # overrides settings.ntfy_topic
+      NTFY_TOKEN: ${NTFY_TOKEN:-}
+    volumes:
+      - ./${TABLEWATCH_CONFIG_FILE:-config.yaml}:/config/config.yaml:ro  # config.test.yaml to rehearse
+      - ./data:/data            # booked.json ledger
+
+  # Chromium with the extension. Open http://localhost:6080 to see it, sign in to the booking site(s)
+  # and press Start. Using your own Chrome instead? Run `docker compose up -d server` only.
+  browser:
+    build: browser
+    restart: unless-stopped
+    depends_on: [server]
+    shm_size: 1gb
+    ports:
+      - "127.0.0.1:6080:6080"   # noVNC, no password: keep it localhost only
+    environment:
+      TZ: ${TZ:-UTC}   # set TZ in .env to where you are: a mismatch with your IP looks bot-like
+      TABLEWATCH_START_URL: ${TABLEWATCH_START_URL:-https://www.opentable.com}
+    volumes:
+      - ./extension:/extension:ro       # after changing it: docker compose restart browser
+      - chromium-profile:/profile       # your logins survive restarts
+
+volumes:
+  chromium-profile:

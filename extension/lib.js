@@ -1,0 +1,50 @@
+// tablewatch: the site-adapter registry and helpers shared by sites/*.js and content.js.
+// manifest.json loads lib.js, then the site's adapter, then content.js, into one shared scope.
+//
+// A site adapter teaches the generic bot (content.js) one booking site:
+//
+//   TW.register({
+//     name: "opentable",               // same as the site's entry in src/tablewatch/sites.py
+//     label: "OpenTable",              // for people
+//     home: "https://www.opentable.com",  // a page the bot can resume from
+//     matches(loc)      -> bool        // pages this adapter handles (list them in manifest.json too)
+//     isBusyPage(loc)   -> bool        // optional: the site's "too busy, try later" page
+//     readSlots(check)  -> { found, slots: [{ when: "YYYY-MM-DDTHH:MM", href, el }], boxes?, html? }
+//                                      // one look at the restaurant page; content.js polls it
+//     signedOut()       -> bool        // shows "Sign in": the bot pauses (rehearse/book mode)
+//     restaurantNames() -> [string]    // on the restaurant page, to check the booking page later
+//     openSlot(slot, bot)              // start booking: navigate to slot.href or click slot.el
+//     routeBooking(bot)                // each page load (or view change) while bot.pending is set
+//   });
+//
+// `bot` is what content.js gives booking flows (see `const bot` there). docs/adding-a-site.md has more.
+
+const TW = {
+  sites: [],
+  register(site) { TW.sites.push(site); },
+  siteFor(loc) { return TW.sites.find((s) => s.matches(loc)) || null; },
+
+  log: (...a) => console.log("[tablewatch]", ...a),
+  sleep: (ms) => new Promise((r) => setTimeout(r, ms)),
+  // Poll `fn` every 400 ms until it returns something truthy; null after `ms`.
+  async waitFor(fn, ms) {
+    const end = Date.now() + ms;
+    while (Date.now() < end) { const v = fn(); if (v) return v; await TW.sleep(400); }
+    return null;
+  },
+  mins(hhmm) { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; },
+  // A time in text: "7:30 PM", "7:30 p.m.", or 24h "19:30" / "19 h 30" -> "YYYY-MM-DDTHH:MM" on `date`.
+  parseTime(text, date) {
+    let m = text.match(/(\d{1,2}):(\d{2})\s*([ap])\.?\s*m\b\.?/i);
+    let h;
+    if (m) h = (parseInt(m[1], 10) % 12) + (m[3].toLowerCase() === "p" ? 12 : 0);
+    else if ((m = text.match(/\b([01]?\d|2[0-3])\s*(?::|h)\s*(\d{2})\b/i))) h = parseInt(m[1], 10);
+    else return null;
+    return `${date}T${String(h).padStart(2, "0")}:${m[2]}`;
+  },
+  // For comparing names: lowercase ASCII words.
+  norm: (x) => (x || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(),
+  isDisabled: (el) => el.disabled || el.getAttribute("aria-disabled") === "true",
+  visible: (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length),
+  inBar: (el) => !!el.closest("#tablewatch-bar"),  // the bot's own bar, not the site's UI
+};

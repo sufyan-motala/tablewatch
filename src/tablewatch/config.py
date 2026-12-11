@@ -1,0 +1,205 @@
+"""Config loading. Everything the bot does is driven by a single YAML file."""
+from __future__ import annotations
+
+import os
+from dataclasses import dataclass, field
+from datetime import date, datetime, time, timedelta
+from pathlib import Path
+from zoneinfo import ZoneInfo
+
+import yaml
+
+from .sites import Site, site_for
+
+# alert:    notify with a booking link, never open the booking page
+# rehearse: open the booking page and confirm "Complete reservation" is there, but don't click
+# book:     click it
+MODES = ("alert", "rehearse", "book")
+WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+
+
+def _parse_time(value) -> time:
+    if isinstance(value, int):  # YAML 1.1 reads unquoted 19:00 as base-60 1140
+        return time(value // 60, value % 60)
+    try:
+        return datetime.strptime(str(value), "%H:%M").time()
+    except ValueError:
+        raise ValueError(f"bad time {value!r}, expected HH:MM") from None
+
+
+def _parse_date(value) -> date:
+    return value if isinstance(value, date) else date.fromisoformat(str(value))
+
+
+def _parse_weekday(value) -> int:
+    try:
+        return WEEKDAYS.index(str(value).lower()[:3])
+    except ValueError:
+        raise ValueError(f"unknown weekday {value!r}, expected one of {WEEKDAYS}") from None
+
+
+@dataclass
+class Release:
+    """The restaurant opens the date `days_ahead` days out every day at `at`.
+
+    Regular checks pause just before; then that one date is checked every `retry_seconds` for `for_minutes`.
+    """
+
+    days_ahead: int
+    at: time
+    retry_seconds: int = 30
+    for_minutes: int = 5
+    delay_seconds: int = 2  # first check this long after `at` (releases are rarely to the second)
+
+
+@dataclass
+class Target:
+    """One restaurant + party + set of acceptable dates/times. The site comes from the URL."""
+
+    name: str
+    url: str
+    party_size: int
+    earliest: time
+    latest: time
+    preferred: time  # also the time sent in the search; sites show slots around it
+    dates: list[date] = field(default_factory=list)
+    date_range: tuple[date, date] | None = None
+    next_days: int | None = None
+    next_days_from: int = 0  # first day of the next_days window: 0 = today, 1 = tomorrow
+    weekdays: set[int] | None = None  # 0 = Mon; None = any day
+    # Seating options in order of preference, matched case-insensitively against the site's labels
+    # ("Standard", "Bar", "Patio", ...). "any" accepts anything.
+    seating: list[str] = field(default_factory=lambda: ["standard"])
+    release: Release | None = None
+
+    @property
+    def site(self) -> Site:
+        return site_for(self.url)
+
+    def page_url(self, when: str = "") -> str:
+        """The restaurant page for the party size, at `when` ("YYYY-MM-DDTHH:MM...") if given."""
+        return self.site.page_url(self.url, self.party_size, when)
+
+    def resolve_dates(self, today: date) -> list[date]:
+        """Dates to check today. Re-evaluated every round, so `next_days` rolls forward."""
+        days = set(self.dates)
+        if self.date_range:
+            start, end = self.date_range
+            days.update(start + timedelta(days=i) for i in range((end - start).days + 1))
+        if self.next_days is not None:
+            days.update(today + timedelta(days=self.next_days_from + i) for i in range(self.next_days))
+        return sorted(d for d in days if d >= today and (self.weekdays is None or d.weekday() in self.weekdays))
+
+
+@dataclass
+class Settings:
+    timezone: str = "America/New_York"
+    poll_interval_seconds: int = 60  # min gap between rounds; <30s reportedly gets you blocked
+    jitter_seconds: int = 60
+    page_gap_seconds: tuple[int, int] = (8, 20)  # pause between page loads within a round
+    mode: str = "rehearse"
+    data_dir: Path = Path("/data")
+    ntfy_topic: str | None = None
+    ntfy_server: str = "https://ntfy.sh"
+    ntfy_token: str | None = None  # only for access-controlled topics / self-hosted servers
+    webhook_url: str | None = None
+
+    @property
+    def tz(self) -> ZoneInfo:
+        return ZoneInfo(self.timezone)
+
+    @property
+    def booked_path(self) -> Path:
+        return self.data_dir / "booked.json"
+
+
+@dataclass
+class Config:
+    settings: Settings
+    targets: list[Target]
+
+
+def _parse_target(raw: dict) -> Target:
+    earliest = _parse_time(raw.get("earliest", "17:00"))
+    latest = _parse_time(raw.get("latest", "21:30"))
+    if "preferred" in raw:
+        preferred = _parse_time(raw["preferred"])
+    else:  # midpoint of the window, rounded down to the quarter hour
+        mid = (earliest.hour * 60 + earliest.minute + latest.hour * 60 + latest.minute) // 2
+        preferred = time(mid // 60, mid % 60 // 15 * 15)
+    dr = raw.get("date_range")
+    t = Target(
+        name=raw["name"],
+        url=raw["url"].split("?")[0],
+        party_size=int(raw["party_size"]),
+        earliest=earliest,
+        latest=latest,
+        preferred=preferred,
+        dates=[_parse_date(d) for d in raw.get("dates", [])],
+        date_range=(_parse_date(dr["start"]), _parse_date(dr["end"])) if dr else None,
+        next_days=raw.get("next_days"),
+        next_days_from=int(raw.get("next_days_from", 0)),
+        weekdays={_parse_weekday(w) for w in raw["weekdays"]} if "weekdays" in raw else None,
+        seating=[str(x).lower() for x in raw.get("seating", ["standard"])],
+        release=_parse_release(raw["release"]) if raw.get("release") else None,
+    )
+    t.site  # noqa: B018 - raises for a URL no site adapter handles
+    if not (t.dates or t.date_range or t.next_days or t.release):
+        raise ValueError(f"target {t.name!r}: set at least one of dates / date_range / next_days / release")
+    if earliest > latest:
+        raise ValueError(f"target {t.name!r}: earliest is after latest")
+    return t
+
+
+def _parse_release(raw: dict) -> Release:
+    r = Release(
+        days_ahead=int(raw["days_ahead"]),
+        at=_parse_time(raw["at"]),
+        retry_seconds=int(raw.get("retry_seconds", Release.retry_seconds)),
+        for_minutes=int(raw.get("for_minutes", Release.for_minutes)),
+        delay_seconds=int(raw.get("delay_seconds", Release.delay_seconds)),
+    )
+    if r.retry_seconds < 20:
+        raise ValueError("release.retry_seconds < 20 tends to get you blocked")
+    if not 1 <= r.for_minutes <= 30:
+        raise ValueError("release.for_minutes must be between 1 and 30")
+    return r
+
+
+def _parse_gap(value) -> tuple[int, int]:
+    try:
+        lo, hi = (int(x) for x in value)
+    except (TypeError, ValueError):
+        raise ValueError(f"page_gap_seconds must be [min, max], got {value!r}") from None
+    if not 0 <= lo <= hi:
+        raise ValueError(f"page_gap_seconds must be [min, max] with 0 <= min <= max, got {value!r}")
+    return lo, hi
+
+
+def load_config(path: str | Path) -> Config:
+    raw = yaml.safe_load(Path(path).read_text()) or {}
+    s = raw.get("settings") or {}
+    env = os.environ.get
+    settings = Settings(
+        timezone=s.get("timezone", Settings.timezone),
+        poll_interval_seconds=int(s.get("poll_interval_seconds", Settings.poll_interval_seconds)),
+        jitter_seconds=int(s.get("jitter_seconds", Settings.jitter_seconds)),
+        page_gap_seconds=_parse_gap(s.get("page_gap_seconds", Settings.page_gap_seconds)),
+        mode=str(env("TABLEWATCH_MODE") or s.get("mode", Settings.mode)).lower(),
+        data_dir=Path(s.get("data_dir", Settings.data_dir)),
+        ntfy_topic=env("NTFY_TOPIC") or s.get("ntfy_topic"),
+        ntfy_server=s.get("ntfy_server", Settings.ntfy_server),
+        ntfy_token=env("NTFY_TOKEN") or s.get("ntfy_token"),
+        webhook_url=s.get("webhook_url"),
+    )
+    if settings.mode not in MODES:
+        raise ValueError(f"settings.mode must be one of {MODES}, got {settings.mode!r}")
+    if settings.poll_interval_seconds < 30:
+        raise ValueError("poll_interval_seconds < 30 tends to get you blocked")
+    targets = [_parse_target(t) for t in raw.get("targets", [])]
+    if not targets:
+        raise ValueError("config has no targets")
+    names = [t.name for t in targets]
+    if len(set(names)) != len(names):
+        raise ValueError("target names must be unique (they key the booked.json ledger)")
+    return Config(settings=settings, targets=targets)

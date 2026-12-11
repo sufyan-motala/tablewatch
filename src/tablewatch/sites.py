@@ -1,0 +1,43 @@
+"""Booking sites the bot supports, server side: which URLs belong to which site, and how to link
+to a restaurant page for a party size and date/time.
+
+The page-side half of each site (reading slots, booking) is extension/sites/<name>.js.
+See docs/adding-a-site.md.
+"""
+from __future__ import annotations
+
+import re
+from dataclasses import dataclass
+from typing import Callable
+from urllib.parse import urlencode, urlsplit
+
+
+@dataclass(frozen=True)
+class Site:
+    name: str  # matches the extension adapter's name
+    label: str  # for people: "OpenTable"
+    host: re.Pattern[str]  # matched against the target URL's hostname
+    # (restaurant URL without query, party size, "YYYY-MM-DDTHH:MM" or "") -> page URL
+    page_url: Callable[[str, int, str], str]
+
+
+def _opentable_url(url: str, party_size: int, when: str) -> str:
+    return f"{url}?" + urlencode({"covers": party_size, **({"dateTime": when[:16]} if when else {})})
+
+
+SITES = [
+    Site("opentable", "OpenTable", re.compile(r"(^|\.)opentable\."), _opentable_url),
+]
+
+
+def site_for(url: str) -> Site:
+    host = urlsplit(url).hostname or ""
+    for site in SITES:
+        if site.host.search(host):
+            return site
+    raise ValueError(f"no site adapter for {url!r} (supported: {', '.join(s.name for s in SITES)}); "
+                     "see docs/adding-a-site.md")
+
+
+def label(name: str | None, default: str = "the booking site") -> str:
+    return next((s.label for s in SITES if s.name == name), default)

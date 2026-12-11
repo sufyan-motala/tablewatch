@@ -1,0 +1,30 @@
+# Rehearsal config: a big, easy-to-book steakhouse, so slots should show up and the bot
+# goes all the way to the booking page - then stops WITHOUT booking.
+#   TABLEWATCH_CONFIG_FILE=config.test.yaml docker compose up -d --build
+settings:
+  timezone: America/Toronto
+  mode: rehearse      # goes to the booking form but never clicks "Complete reservation"
+  poll_interval_seconds: 60
+  jitter_seconds: 30
+  page_gap_seconds: [8, 15]
+  data_dir: /data
+  ntfy_topic: null    # keep your topic out of this file: NTFY_TOPIC=tablewatch-... docker compose up
+  webhook_url: null
+
+targets:
+  - name: rehearsal-keg-esplanade
+    url: https://www.opentable.ca/the-keg-steakhouse-and-bar-esplanade   # Toronto, dinner nightly
+    party_size: 2
+    next_days: 3          # today + next 2 days
+    earliest: "17:00"
+    latest: "21:00"
+    preferred: "19:00"
+    seating: [any]   # in preference order, e.g. [standard, bar, patio]; or [any]
+
+  # US alternative:
+  # - name: rehearsal-capital-grille
+  #   url: https://www.opentable.com/the-capital-grille-ny-wall-street   # NYC, closed Sundays
+  #   party_size: 2
+  #   next_days: 3
+  #   earliest: "17:00"
+  #   latest: "21:00"

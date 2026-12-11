@@ -1,0 +1,347 @@
+import json
+import threading
+import time as time_mod
+import urllib.request
+from datetime import date, datetime, time
+
+import pytest
+
+from tablewatch import notify as notify_mod
+from tablewatch import server as server_mod
+from tablewatch.config import Config, Settings, _parse_target, load_config
+from tablewatch.server import EventHandler, build_plan
+from tablewatch.store import BookedStore
+
+
+def _target(**kw):
+    raw = {"name": "t", "url": "https://www.opentable.com/r/x?foo=1", "party_size": 2,
+           "earliest": "18:00", "latest": "21:00", **kw}
+    return _parse_target(raw)
+
+
+@pytest.fixture
+def cfg(tmp_path):
+    return Config(Settings(data_dir=tmp_path),
+                  [_target(name="a", next_days=2), _target(name="b", dates=["2026-11-20"])])
+
+
+@pytest.fixture
+def sent(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server_mod, "notify", lambda s, alert: calls.append(alert.title))
+    return calls
+
+
+def test_target_defaults_and_yaml_int_time():
+    t = _target(earliest=1080, latest=1260, next_days=2)  # YAML 1.1: unquoted 18:00 -> 1080
+    assert t.earliest == time(18, 0) and t.latest == time(21, 0)
+    assert t.preferred == time(19, 30)
+    assert t.url == "https://www.opentable.com/r/x"
+
+
+def test_resolve_dates():
+    t = _target(next_days=3, dates=["2026-11-01", "2026-11-20"],
+                date_range={"start": "2026-11-28", "end": "2026-12-01"}, weekdays=["sat", "sun", "fri"])
+    got = t.resolve_dates(date(2026, 11, 10))  # Tuesday
+    assert got == [date(2026, 11, 20), date(2026, 11, 28), date(2026, 11, 29)]
+
+
+def test_plan(cfg):
+    booked = BookedStore(cfg.settings.booked_path)
+    plan = build_plan(cfg, booked, datetime(2026, 11, 10, 17, 5))
+    assert [(c["target"], c["date"]) for c in plan["checks"]] == [
+        ("a", "2026-11-10"), ("a", "2026-11-11"), ("b", "2026-11-20")]
+    c = plan["checks"][0]
+    assert c["url"] == "https://www.opentable.com/r/x?covers=2&dateTime=2026-11-10T19%3A30"
+    assert (c["earliest"], c["latest"], c["preferred"]) == ("18:00", "21:00", "19:30")
+    assert c["seating"] == ["standard"] and c["site"] == "opentable"
+    assert _target(next_days=1, seating=["Bar", "ANY"]).seating == ["bar", "any"]
+    assert plan["not_before"] == "2026-11-10T17:05" and plan["mode"] == "rehearse"
+
+    booked.add("a", datetime(2026, 11, 10, 19, 0), "u")
+    plan = build_plan(cfg, booked, datetime(2026, 11, 10, 17, 5))
+    assert [c["target"] for c in plan["checks"]] == ["b"]
+
+
+def test_events(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    ev = {"type": "found", "target": "a", "slot": "2026-11-10T19:00", "href": "h"}
+    h.handle(ev); h.handle(ev)
+    assert sent == ["Table open at a"]  # deduped per slot
+
+    assert h.handle({"type": "booked", "target": "a", "slot": "2026-11-10T19:00"})["booked"]
+    h.handle({"type": "booked", "target": "a", "slot": "2026-11-10T19:00"})
+    assert sent.count("Booked a!") == 1
+    assert json.loads(cfg.settings.booked_path.read_text())["a"]["slot"] == "2026-11-10T19:00:00"
+
+    h.handle({"type": "blocked"}); h.handle({"type": "blocked"})
+    assert sent.count("tablewatch paused") == 1
+    assert not h.handle({"type": "nope"})["ok"]
+
+
+def test_rehearse_check_and_failure_events(cfg, sent, caplog):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    caplog.set_level("INFO")
+    h.handle({"type": "check", "target": "a", "date": "2026-11-10", "container_found": True, "shown": 3,
+              "shown_times": ["2026-11-10T17:00", "2026-11-10T19:00", "2026-11-10T22:00"],
+              "acceptable": ["2026-11-10T19:00"], "slot": "2026-11-10T19:00"})
+    assert "3 slots shown [17:00, 19:00, 22:00], 1 in window [19:00] -> picked 19:00" in caplog.text
+    h.handle({"type": "check", "target": "a", "date": "2026-11-11", "container_found": False, "title": "Access Denied"})
+    assert "no time slots on page" in caplog.text and "Access Denied" in caplog.text
+    h.handle({"type": "booking_page", "target": "a", "slot": "2026-11-10T19:00", "button": True})
+    assert "confirm button FOUND" in caplog.text
+    h.handle({"type": "rehearsed", "target": "a", "slot": "2026-11-10T19:00"})
+    h.handle({"type": "rehearsed", "target": "a", "slot": "2026-11-10T19:00"})
+    assert sent == ["Rehearsal OK: a"]
+    assert not h.booked.has("a")  # rehearsal never records a booking
+    h.handle({"type": "failed", "target": "a", "slot": "2026-11-10T19:30", "message": "card"})
+    assert sent[-1] == "Book a manually!"
+
+
+def test_stale_browser_warning(cfg, sent, monkeypatch):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.check_stale()
+    assert sent == []  # never connected -> no warning
+    h.handle({"type": "hello"})
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    h.check_stale(); h.check_stale()
+    assert sent == ["tablewatch stopped checking"]
+
+
+def test_mode_env_override(tmp_path, monkeypatch):
+    p = tmp_path / "c.yaml"
+    p.write_text("settings: {mode: alert}\ntargets: [{name: a, url: https://www.opentable.com/r/x, party_size: 2, next_days: 1}]\n")
+    assert load_config(p).settings.mode == "alert"
+    monkeypatch.setenv("TABLEWATCH_MODE", "BOOK")
+    assert load_config(p).settings.mode == "book"
+    monkeypatch.setenv("TABLEWATCH_MODE", "yolo")
+    with pytest.raises(ValueError):
+        load_config(p)
+
+
+def test_http_requires_header_and_local_host(cfg, sent):
+    httpd, _ = server_mod.make_server(cfg, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    base = f"http://127.0.0.1:{httpd.server_address[1]}"
+
+    def get(path, **headers):
+        return json.loads(urllib.request.urlopen(urllib.request.Request(base + path, headers=headers)).read())
+
+    try:
+        assert get("/health")["ok"]
+        for headers in ({}, {"X-Tablewatch": "1", "Host": "evil.example:8765"}):  # no header / DNS rebinding
+            with pytest.raises(urllib.error.HTTPError) as e:
+                get("/plan", **headers)
+            assert e.value.code == 403
+        assert "checks" in get("/plan", **{"X-Tablewatch": "1"})
+        req = urllib.request.Request(base + "/event", method="POST", headers={"X-Tablewatch": "1"},
+                                     data=json.dumps({"type": "found", "target": "b", "slot": "x"}).encode())
+        assert json.loads(urllib.request.urlopen(req).read())["ok"]
+        status = get("/status", **{"X-Tablewatch": "1"})
+        assert status["stale"] is False and status["origins"] == ["https://www.opentable.com"]
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+def test_send_never_raises(monkeypatch):
+    s = Settings(ntfy_topic="t", webhook_url="http://127.0.0.1:9/nope")
+    monkeypatch.setattr(notify_mod.urllib.request, "urlopen",
+                        lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
+    notify_mod.send(s, notify_mod.Alert("title", "msg", click="http://x"))
+
+
+def test_notify_does_not_wait_for_slow_server(monkeypatch):
+    posted = []
+    monkeypatch.setattr(notify_mod, "_post", lambda *a: (time_mod.sleep(0.3), posted.append(a)))
+    t0 = time_mod.monotonic()
+    notify_mod.notify(Settings(ntfy_topic="t"), notify_mod.Alert("title", "msg"))
+    assert time_mod.monotonic() - t0 < 0.1 and posted == []
+    notify_mod.flush()
+    assert len(posted) == 1
+
+
+def test_ntfy_payload(monkeypatch):
+    posted = []
+    monkeypatch.setattr(notify_mod, "_post", lambda url, data, headers: posted.append((url, json.loads(data), headers)))
+    s = Settings(ntfy_topic="secret-topic", ntfy_token="tok")
+    notify_mod.send(s, notify_mod.Alert("Book x manually!", "msg", priority=5, tags=["warning"],
+                                          click="https://b", actions=[("Book this slot", "https://b")]))
+    url, body, headers = posted[0]
+    assert url == "https://ntfy.sh" and headers["Authorization"] == "Bearer tok"
+    assert body["topic"] == "secret-topic" and body["priority"] == 5 and body["click"] == "https://b"
+    assert body["actions"] == [{"action": "view", "label": "Book this slot", "url": "https://b", "clear": True}]
+
+
+def test_opening_alert_only_in_book_mode(cfg, sent):
+    ev = {"type": "check", "target": "a", "date": "2026-11-10", "container_found": True, "shown": 2,
+          "acceptable": ["2026-11-10T19:00", "2026-11-10T19:30"], "slot": "2026-11-10T19:00", "href": "h"}
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle(ev)
+    assert sent == []  # rehearse mode: no opening alert
+    cfg.settings.mode = "book"
+    h.handle(ev); h.handle(ev)
+    assert sent == ["Opening at a"]
+    links = h._book_actions("a", "2026-11-10T19:00", "h")
+    assert links == [("Book this slot", "h"),
+                     ("Restaurant page", "https://www.opentable.com/r/x?covers=2&dateTime=2026-11-10T19%3A00")]
+
+
+def test_release_plan(tmp_path):
+    rel = {"days_ahead": 60, "at": "09:00", "retry_seconds": 30, "for_minutes": 5}
+    cfg = Config(Settings(data_dir=tmp_path, timezone="America/Toronto"),
+                 [_target(name="lil", next_days=2, release=rel)])
+    booked = BookedStore(cfg.settings.booked_path)
+    day = date(2026, 11, 11)
+
+    # well before: normal rounds, but the tab must wake for the release (09:00:02 Toronto = 14:00:02Z)
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 7, 0))
+    assert len(plan["checks"]) == 2 and not plan["release"]
+    assert plan["wake_at"] == int(datetime.fromisoformat("2026-11-11T14:00:02+00:00").timestamp() * 1000)
+
+    # 3 min before: quiet, no checks
+    assert build_plan(cfg, booked, datetime(2026, 11, 11, 8, 57))["checks"] == []
+
+    # during the window: only the released date, fast retries
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))
+    assert plan["release"] and [c["date"] for c in plan["checks"]] == ["2027-01-10"]
+    assert plan["round_gap_ms"][0] == 30000
+
+    # after the window: back to normal, next wake is tomorrow
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 9, 6))
+    assert not plan["release"] and len(plan["checks"]) == 2
+    assert datetime.fromtimestamp(plan["wake_at"] / 1000).date() >= day
+
+    # release-only target is valid; booked target has no release either
+    assert _target(release=rel).release.days_ahead == 60
+    with pytest.raises(ValueError):
+        _target(release={**rel, "retry_seconds": 5})
+    booked.add("lil", datetime(2027, 1, 10, 19), "u")
+    assert build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))["checks"] == []
+
+
+def test_next_days_from():
+    t = _target(next_days=2, next_days_from=1)
+    assert t.resolve_dates(date(2026, 11, 10)) == [date(2026, 11, 11), date(2026, 11, 12)]
+
+
+def test_stopped_and_extension_events(cfg, sent, caplog):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "hello"})
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    assert h.is_stale()
+
+    # the extension's background reports don't count as browser activity
+    caplog.set_level("INFO")
+    assert h.handle({"source": "extension", "type": "warn", "message": "reloaded"})["ok"]
+    assert "extension: reloaded" in caplog.text
+    assert h.is_stale()
+
+    # pressing Stop means quiet is expected: no stale alert, no auto-recovery
+    h.handle({"type": "stopped"})
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    assert not h.is_stale()
+    h.check_stale()
+    assert sent == []
+
+    h.handle({"type": "hello"})
+    assert not h.stopped
+
+
+def test_recovery_alerts(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "round"})
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    h.check_stale()
+    assert sent == ["tablewatch stopped checking"]
+
+    # extension clears data + reloads, and the tab comes back
+    h.handle({"source": "extension", "type": "recovered", "quiet_minutes": 11, "cleared": True, "reloaded": "tab"})
+    assert sent[-1] == "tablewatch cleared data & restarted" and h.is_stale()  # not browser activity
+    h.handle({"type": "round"})
+    assert sent[-1] == "tablewatch running again"
+    h.handle({"type": "round"})
+    h.check_stale()
+    assert len(sent) == 3  # "running again" only once
+
+    # goes quiet again, the extension reloads, but the tab never checks in
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    h.check_stale()
+    h.handle({"source": "extension", "type": "recovered", "cleared": False, "reloaded": "window"})
+    h.check_stale()
+    assert sent[-1] == "tablewatch cleared data & restarted"
+    h.recovered_at -= server_mod.RECOVERY_GRACE + 1
+    h.check_stale(); h.check_stale()
+    assert sent[-1] == "tablewatch didn't restart!" and sent.count("tablewatch didn't restart!") == 1
+
+    # goes quiet and the extension never acts (Chrome closed)
+    h.handle({"type": "round"})
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    h.check_stale()
+    h.stale_at -= server_mod.NO_RECOVERY_AFTER + 1
+    h.check_stale(); h.check_stale()
+    assert sent[-2:] == ["tablewatch stopped checking", "tablewatch can't restart itself!"]
+
+
+def test_broken_page_resets(cfg, sent, caplog):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    caplog.set_level("INFO")
+    reset = {"type": "reset", "target": "a", "date": "2026-12-15", "reason": "blocked (Access Denied)",
+             "cleared": True}
+    h.handle({"type": "check", "target": "a", "date": "2026-12-15", "broken": "blocked (Access Denied)",
+              "container_found": False, "title": "Access Denied"})
+    assert "no time slots on page" not in caplog.text  # the reset line explains it instead
+    h.handle({**reset, "attempt": 1, "backoff_minutes": 2})
+    assert sent == ["tablewatch blocked: cleared data"]
+    assert "reset #1 in a row), retrying in 2 min" in caplog.text
+
+    # a 30 min back-off isn't "stopped checking"
+    h.handle({**reset, "attempt": 4, "backoff_minutes": 30})
+    h.last_seen -= server_mod.STALE_AFTER + 60
+    assert not h.is_stale()
+    h.quiet_until -= 30 * 60 + server_mod.STALE_AFTER + 1  # 10 min past the end of the back-off
+    assert h.is_stale()
+
+    for n in (2, 3, 4, 5, 6, 7):
+        h.handle({**reset, "attempt": n, "backoff_minutes": 30})
+    assert sent.count("tablewatch blocked: cleared data") == 2 and sent.count("tablewatch still blocked!") == 2  # 3 and 7
+
+    h.handle({"type": "check", "target": "a", "date": "2026-12-15", "container_found": True})
+    h.handle({"type": "check", "target": "a", "date": "2026-12-15", "container_found": True})
+    assert sent[-1] == "tablewatch unblocked" and sent.count("tablewatch unblocked") == 1
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    assert h.is_stale()  # the back-off ended with the good page, so quiet counts again
+
+
+def test_login_pause_alerts(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "login_required", "target": "a", "site": "opentable", "date": "2026-12-15"})
+    h.handle({"type": "login_required", "reminder": True})  # every ~5 min while paused: no re-alert
+    assert sent == ["Sign in to OpenTable!"]
+    h.handle({"type": "login_ok"})
+    h.handle({"type": "login_ok"})
+    assert sent == ["Sign in to OpenTable!", "tablewatch signed in"]
+    h.last_login_alert -= server_mod.LOGIN_ALERT_EVERY + 1
+    h.handle({"type": "login_required"})
+    assert sent[-1] == "Sign in to the booking site!"  # no site in the event
+
+
+def test_config_errors_are_readable(tmp_path):
+    assert _target(next_days=1, earliest="9:00", latest="9:30").earliest == time(9, 0)
+    for bad, match in (({"earliest": "7pm"}, "expected HH:MM"), ({"weekdays": ["fri", "funday"]}, "unknown weekday")):
+        with pytest.raises(ValueError, match=match):
+            _target(next_days=1, **bad)
+    p = tmp_path / "c.yaml"
+    p.write_text("settings: {page_gap_seconds: [20, 8]}\ntargets: [{name: a, url: https://www.opentable.com/r/x, party_size: 2, next_days: 1}]\n")
+    with pytest.raises(ValueError, match="page_gap_seconds"):
+        load_config(p)
+
+
+def test_sites():
+    t = _target(next_days=1)
+    assert t.site.name == "opentable" and _target(next_days=1, url="https://www.opentable.ca/r/y").site.name == "opentable"
+    assert t.page_url() == "https://www.opentable.com/r/x?covers=2"
+    with pytest.raises(ValueError, match="no site adapter"):
+        _target(next_days=1, url="https://example.com/r/x")
+    from tablewatch.sites import label
+    assert label("opentable") == "OpenTable" and label(None) == "the booking site"
