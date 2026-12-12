@@ -38,6 +38,12 @@ def test_single_values_are_accepted_where_lists_are_expected(tmp_path):
     assert t.dates == [date(2026, 12, 24)]
 
 
+def test_preferred_on_the_window_edges_is_fine(tmp_path):
+    for pref in ("18:00", "21:00"):
+        _one(tmp_path, f"next_days: 1, earliest: '18:00', latest: '21:00', preferred: '{pref}'")
+    assert _one(tmp_path, "release: {days_ahead: 0, at: '09:00', delay_seconds: 0}").release.days_ahead == 0
+
+
 def test_preferred_defaults_to_the_middle_quarter_hour(tmp_path):
     assert _one(tmp_path, "next_days: 1, earliest: '18:00', latest: '21:30'").preferred == time(19, 45)
 
@@ -51,6 +57,10 @@ def test_preferred_defaults_to_the_middle_quarter_hour(tmp_path):
     ("next_days: 1, earliest: '22:00', latest: '18:00'", "earliest is after latest"),
     ("release: {days_ahead: 60, at: '09:00', retry_seconds: 5}", "retry_seconds"),
     ("release: {at: '09:00'}", "days_ahead"),
+    ("next_days: 1, earliest: '18:00', latest: '21:00', preferred: '17:30'", "preferred 17:30 is outside"),
+    ("next_days: 1, earliest: '18:00', latest: '21:00', preferred: '21:15'", "preferred 21:15 is outside"),
+    ("release: {days_ahead: -1, at: '09:00'}", "days_ahead can't be negative"),
+    ("release: {days_ahead: 60, at: '09:00', delay_seconds: -5}", "delay_seconds can't be negative"),
 ])
 def test_bad_target_values_are_readable(tmp_path, extra, match):
     with pytest.raises(ValueError, match=match):

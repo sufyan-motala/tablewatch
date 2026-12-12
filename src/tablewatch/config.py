@@ -173,6 +173,9 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         raise ValueError(f"target {t.name!r}: set at least one of dates / date_range / next_days / release")
     if earliest > latest:
         raise ValueError(f"target {t.name!r}: earliest is after latest")
+    if not earliest <= preferred <= latest:
+        raise ValueError(f"target {t.name!r}: preferred {preferred:%H:%M} is outside earliest-latest "
+                         f"({earliest:%H:%M}-{latest:%H:%M})")
     if t.party_size < 1:
         raise ValueError(f"target {t.name!r}: party_size must be at least 1")
     if (t.next_days is not None and t.next_days < 0) or t.next_days_from < 0:
@@ -196,6 +199,10 @@ def _parse_release(raw: dict, where: str = "target") -> Release:
         raise ValueError("release.retry_seconds < 20 tends to get you blocked")
     if not 1 <= r.for_minutes <= 30:
         raise ValueError("release.for_minutes must be between 1 and 30")
+    if r.days_ahead < 0:
+        raise ValueError(f"{where}: release.days_ahead can't be negative")
+    if r.delay_seconds < 0:
+        raise ValueError(f"{where}: release.delay_seconds can't be negative")
     return r
 
 
