@@ -98,7 +98,7 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 
 - **Dates:** `next_days` (rolling window from today, good for last-minute cancellations;
   `next_days_from: 1` starts at tomorrow), `dates`, `date_range`, optionally filtered by `weekdays`.
-- **Times:** `earliest`, `latest`, `preferred` (default: the middle of the window), restaurant-local
+- **Times:** `earliest`, `latest`, `preferred` (within the window; default: its middle), restaurant-local
   (`settings.timezone`).
 - **Seating:** if a restaurant asks to pick one (Standard / Bar / Patio ...), the first listed in
   `seating` (default `[standard]`; `[standard, any]` prefers Standard but takes anything).
