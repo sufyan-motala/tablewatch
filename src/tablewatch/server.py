@@ -36,6 +36,8 @@ BLOCKED_ALERT_EVERY = 60 * 60
 LOGIN_ALERT_EVERY = 30 * 60
 QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long before a release
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
+MAX_BODY = 256 * 1024  # bytes; real events are a few KB (the largest carries 3000 chars of markup)
+MAX_STR = 8000  # chars per string field, so one event can't flood the logs or alerts
 
 
 # ---------------------------------------------------------------- plan
@@ -109,6 +111,39 @@ def _times(slots) -> str:
     return "[" + ", ".join(str(s)[11:16] or str(s) for s in slots or []) + "]"
 
 
+# Fields the extension sends (content.js, sites/*.js, background.js), by the type _tab_event expects.
+# Anything else is kept as is: it's only logged.
+_STR_FIELDS = ("type", "source", "target", "slot", "href", "message", "date", "site", "url", "title",
+               "reason", "error", "stack", "terms", "version", "mode", "html", "picked", "reloaded")
+_INT_FIELDS = ("attempt", "backoff_minutes", "shown", "checks", "quiet_minutes")
+_LIST_FIELDS = ("acceptable", "shown_times", "boxes", "agreed", "options", "wanted")
+
+
+def _clip(s: str) -> str:
+    return s if len(s) <= MAX_STR else s[:MAX_STR] + "...[truncated]"
+
+
+def clean_event(ev: dict) -> dict:
+    """Coerce the fields _tab_event reads to the types it expects, so a malformed event is logged
+    instead of raising halfway through (and losing, say, a "booked" record)."""
+    ev = dict(ev)
+    for k in _STR_FIELDS:
+        if ev.get(k) is not None:
+            ev[k] = _clip(ev[k] if isinstance(ev[k], str) else str(ev[k]))
+    for k in _INT_FIELDS:
+        if k in ev and ev[k] is not None:
+            try:
+                ev[k] = int(ev[k])
+            except (TypeError, ValueError, OverflowError):
+                ev[k] = 0
+    for k in _LIST_FIELDS:
+        if k in ev and ev[k] is not None and not isinstance(ev[k], list):
+            ev[k] = []
+    if ev.get("agreed"):
+        ev["agreed"] = [b for b in ev["agreed"] if isinstance(b, dict)]
+    return ev
+
+
 class EventHandler:
     """What the browser reports -> logs, alerts, ledger. Kept apart from HTTP for testing."""
 
@@ -149,6 +184,7 @@ class EventHandler:
         return acts
 
     def handle(self, ev: dict) -> dict:
+        ev = clean_event(ev)
         with self.lock:
             if ev.get("source") == "extension":  # the background worker, not the bot tab
                 return self._extension_event(ev)
@@ -230,7 +266,11 @@ class EventHandler:
             case "booked":
                 blog.info("%s: BOOKED  %s", at, href or "")
                 if not self.booked.has(name):
-                    self.booked.add(name, datetime.fromisoformat(slot) if slot else datetime.now(), href or "")
+                    try:
+                        when = datetime.fromisoformat(slot)
+                    except ValueError:  # still record it: the ledger is what stops a double booking
+                        when = datetime.now()
+                    self.booked.add(name, when, href or "")
                     t = self._target(name)
                     terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
                     self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
@@ -365,10 +405,15 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
 
         def _authorized(self) -> bool:
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
-            if self.headers.get("X-Tablewatch") == "1" and host in LOCAL_HOSTS:
+            # Defence in depth: browsers send Origin on cross-origin requests. Allow none (curl, the
+            # healthcheck), the extension's chrome-extension:// origin and localhost; refuse web pages.
+            origin = self.headers.get("Origin")
+            origin_ok = (origin is None or origin.startswith("chrome-extension://")
+                         or urlsplit(origin).netloc.rsplit(":", 1)[0] in LOCAL_HOSTS)
+            if self.headers.get("X-Tablewatch") == "1" and host in LOCAL_HOSTS and origin_ok:
                 return True
-            log.warning("rejected %s %s (Host %r, X-Tablewatch %r)", self.command, self.path,
-                        self.headers.get("Host"), self.headers.get("X-Tablewatch"))
+            log.warning("rejected %s %r (Host %r, Origin %r, X-Tablewatch %r)", self.command, self.path[:200],
+                        self.headers.get("Host"), origin, self.headers.get("X-Tablewatch"))
             self._send(403, {"error": "forbidden"})
             return False
 
@@ -401,9 +446,21 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
             if self.path != "/event":
                 return self._send(404, {"error": "not found"})
             try:
-                ev = json.loads(self.rfile.read(int(self.headers.get("Content-Length", 0))) or b"{}")
-            except json.JSONDecodeError:
+                length = int(self.headers.get("Content-Length") or "x")
+            except ValueError:
+                length = -1
+            if length < 0:
+                self.close_connection = True
+                return self._send(400, {"error": "bad Content-Length"})
+            if length > MAX_BODY:  # answer without reading it
+                self.close_connection = True
+                return self._send(413, {"error": f"body over {MAX_BODY} bytes"})
+            try:
+                ev = json.loads(self.rfile.read(length) or b"{}")
+            except ValueError:  # bad JSON or not UTF-8
                 return self._send(400, {"error": "bad json"})
+            if not isinstance(ev, dict):
+                return self._send(400, {"error": "event must be a JSON object"})
             self._send(200, events.handle(ev))
 
         def log_message(self, fmt, *args):  # access log only at DEBUG

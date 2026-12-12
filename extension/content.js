@@ -92,8 +92,8 @@
     }
   };
   // Pressing Start in another tab moves the bot there.
-  chrome.runtime.onMessage.addListener((msg) => {
-    if (msg.op === "disarmed") disarm("idle (the bot moved to another tab)");
+  chrome.runtime.onMessage.addListener((msg, sender) => {
+    if (sender.id === chrome.runtime.id && msg && msg.op === "disarmed") disarm("idle (the bot moved to another tab)");
   });
   (document.body || document.documentElement).prepend(bar);
 

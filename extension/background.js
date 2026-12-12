@@ -18,6 +18,12 @@ const SITE_PATTERNS = chrome.runtime.getManifest().content_scripts.flatMap((c) =
   .map((p) => new RegExp("^" + p.replace(/[.+?^${}()|[\]\\]/g, "\\$&").replace(/\*/g, ".*") + "$"));
 const isSite = (url) => !!url && SITE_PATTERNS.some((re) => re.test(url));
 const DEFAULT_ORIGIN = new URL(chrome.runtime.getManifest().content_scripts[0].matches[0].replace("*", "")).origin;
+// Only a supported site's origin may become the resume page; anything else falls back.
+const siteOrigin = (o) => {
+  try { const u = new URL(o); return isSite(u.origin + "/") ? u.origin : null; } catch { return null; }
+};
+// What content.js may ask the server for: these and nothing else (path is appended to SERVER).
+const API = { "GET /plan": true, "GET /status": true, "POST /event": true };
 const HOUR_MS = 60 * 60 * 1000;
 const COOLDOWN_MS = 30 * 60 * 1000;
 // Chrome's own dialog keeps Google cookies while you're signed in to Chrome; do the same.
@@ -61,6 +67,11 @@ function setBot(bot) {
 }
 
 chrome.runtime.onMessage.addListener((msg, sender, reply) => {
+  // Only our own content scripts (in a tab) talk to us; there's no externally_connectable.
+  if (sender.id !== chrome.runtime.id || !sender.tab || !msg || typeof msg !== "object") {
+    reply({ ok: false, error: "unexpected sender" });
+    return false;
+  }
   handle(msg, sender).then(reply, (e) => reply({ ok: false, error: String((e && e.message) || e) }));
   return true;  // reply asynchronously
 });
@@ -79,7 +90,7 @@ async function handle(msg, sender) {
       if (bot && bot.tabId != null && bot.tabId !== tabId) {
         chrome.tabs.sendMessage(bot.tabId, { op: "disarmed" }).catch(() => {});
       }
-      const st = { armed: true, plan: null, idx: -1, origin: msg.origin || DEFAULT_ORIGIN };
+      const st = { armed: true, plan: null, idx: -1, origin: siteOrigin(msg.origin) || DEFAULT_ORIGIN };
       await setBot({ tabId, armed: true, st });
       return { bot: true, st };
     }
@@ -89,6 +100,7 @@ async function handle(msg, sender) {
     case "clear":  // the bot tab hit a broken page (Access Denied, error page, ...)
       return mine ? clearData() : { cleared: false, error: "not the bot tab" };
     case "api":
+      if (!API[`${msg.body ? "POST" : "GET"} ${msg.path}`]) return { ok: false, error: `api ${msg.path} not allowed` };
       try { return { ok: true, data: await server(msg.path, msg.body) }; }
       catch (e) { return { ok: false, error: e.message }; }
     default:
@@ -159,7 +171,7 @@ async function recover(status, bot) {
 // page, or open a new window if there's no tab: a window of its own avoids background-tab throttling.
 // The tab is registered before the page loads, so content.js knows it's the bot when it starts.
 async function relaunch(bot, tab, fallbackOrigin) {
-  const origin = (bot.st && bot.st.origin) || fallbackOrigin || DEFAULT_ORIGIN;
+  const origin = siteOrigin(bot.st && bot.st.origin) || siteOrigin(fallbackOrigin) || DEFAULT_ORIGIN;
   const url = `${origin}/?tablewatch=resume`;
   const tabId = tab ? tab.id : (await chrome.windows.create({ url: "about:blank" })).tabs[0].id;
   await setBot({ tabId, armed: true, st: { armed: true, plan: null, idx: -1, origin } });
