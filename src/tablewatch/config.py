@@ -9,7 +9,7 @@ from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
 import yaml
 
-from .sites import Site, site_for
+from .sites import Site, base_url, site_for
 
 # alert:    notify with a booking link, never open the booking page
 # rehearse: open the booking page and confirm "Complete reservation" is there, but don't click
@@ -155,7 +155,7 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         raise ValueError(f"{where}: date_range needs both start and end")
     t = Target(
         name=name,
-        url=url.split("?")[0],
+        url=base_url(url),
         party_size=party_size,
         earliest=earliest,
         latest=latest,

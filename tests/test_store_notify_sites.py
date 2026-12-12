@@ -66,6 +66,8 @@ def test_opentable_page_urls():
     assert site.page_url("https://www.opentable.ca/r/x", 4, "2026-12-24T19:30:00") == \
         "https://www.opentable.ca/r/x?covers=4&dateTime=2026-12-24T19%3A30"
     assert site_for("https://opentable.co.uk/r/y").name == "opentable"
+    for url in ("https://www.opentable.ca/r/x#menu", "https://www.opentable.ca/r/x?covers=2#menu"):
+        assert site.page_url(url, 4, "") == "https://www.opentable.ca/r/x?covers=4"
 
 
 def test_lookalike_hosts_are_not_opentable():

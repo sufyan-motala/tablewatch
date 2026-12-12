@@ -101,3 +101,15 @@ def test_env_overrides_for_topic_and_token(tmp_path, monkeypatch):
     monkeypatch.setenv("NTFY_TOKEN", "env-token")
     cfg = _load(tmp_path, f"settings: {{ntfy_topic: file-topic}}\ntargets: [{TARGET}, next_days: 1}}]\n")
     assert (cfg.settings.ntfy_topic, cfg.settings.ntfy_token) == ("env-topic", "env-token")
+
+
+@pytest.mark.parametrize("url", [
+    "https://www.opentable.com/r/x",
+    "https://www.opentable.com/r/x?covers=2&dateTime=2026-12-24T19%3A30",
+    "https://www.opentable.com/r/x#menu",
+    "https://www.opentable.com/r/x?covers=2#menu",
+    "https://www.opentable.com/r/x#menu?covers=2",
+])
+def test_target_url_drops_query_and_fragment(tmp_path, url):
+    text = f"targets: [{{name: a, url: '{url}', party_size: 2, next_days: 1}}]\n"
+    assert _load(tmp_path, text).targets[0].url == "https://www.opentable.com/r/x"
