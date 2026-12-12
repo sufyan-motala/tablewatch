@@ -220,6 +220,29 @@ def test_release_plan(tmp_path):
     assert build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))["checks"] == []
 
 
+@pytest.mark.parametrize("rel, now, released", [
+    # window 23:55-00:05: still open just after midnight, and it releases yesterday's date + days_ahead
+    ({"at": "23:55", "for_minutes": 10}, datetime(2026, 11, 12, 0, 2), "2027-01-10"),
+    ({"at": "23:55", "for_minutes": 10}, datetime(2026, 11, 11, 23, 58), "2027-01-10"),
+    # `at` just before midnight, delay pushes the first check past it
+    ({"at": "23:59", "delay_seconds": 90, "for_minutes": 1}, datetime(2026, 11, 12, 0, 0, 45), "2027-01-10"),
+])
+def test_release_window_across_midnight(tmp_path, rel, now, released):
+    rel = {"days_ahead": 60, "retry_seconds": 30, **rel}
+    cfg = Config(Settings(data_dir=tmp_path), [_target(name="late", next_days=2, release=rel)])
+    plan = build_plan(cfg, BookedStore(cfg.settings.booked_path), now)
+    assert plan["release"] and [c["date"] for c in plan["checks"]] == [released]
+
+
+def test_release_window_after_midnight_window_closes(tmp_path):
+    rel = {"days_ahead": 60, "at": "23:55", "retry_seconds": 30, "for_minutes": 10}
+    cfg = Config(Settings(data_dir=tmp_path), [_target(name="late", next_days=2, release=rel)])
+    plan = build_plan(cfg, BookedStore(cfg.settings.booked_path), datetime(2026, 11, 12, 0, 6))
+    assert not plan["release"] and len(plan["checks"]) == 2
+    start, end = server_mod.release_window(cfg.targets[0].release, datetime(2026, 11, 12, 0, 6))
+    assert (start, end) == (datetime(2026, 11, 12, 23, 55, 2), datetime(2026, 11, 13, 0, 5, 2))
+
+
 def test_next_days_from():
     t = _target(next_days=2, next_days_from=1)
     assert t.resolve_dates(date(2026, 11, 10)) == [date(2026, 11, 11), date(2026, 11, 12)]

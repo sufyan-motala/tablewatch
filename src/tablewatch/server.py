@@ -56,12 +56,22 @@ def _check(t: Target, day: date) -> dict:
 
 
 def release_window(r: Release, now: datetime) -> tuple[datetime, datetime]:
-    """Today's (start, end) for a release, or tomorrow's once today's has passed."""
-    start = datetime.combine(now.date(), r.at) + timedelta(seconds=r.delay_seconds)
-    end = start + timedelta(minutes=r.for_minutes)
-    if now >= end:
-        start, end = start + timedelta(days=1), end + timedelta(days=1)
-    return start, end
+    """The (start, end) of the current or next release window.
+
+    Yesterday's window counts while it is still open: a window can run past midnight (23:55 for 10 min,
+    or a `delay_seconds` that crosses 00:00).
+    """
+    for offset in (-1, 0, 1):
+        start = datetime.combine(now.date() + timedelta(days=offset), r.at) + timedelta(seconds=r.delay_seconds)
+        end = start + timedelta(minutes=r.for_minutes)
+        if now < end:
+            return start, end
+    raise AssertionError("unreachable: tomorrow's window always ends after now")
+
+
+def release_day(r: Release, start: datetime) -> date:
+    """The date a window starting at `start` releases: `days_ahead` after the day of its `at`."""
+    return (start - timedelta(seconds=r.delay_seconds)).date() + timedelta(days=r.days_ahead)
 
 
 def build_plan(cfg: Config, booked: BookedStore, now: datetime) -> dict:
@@ -76,7 +86,7 @@ def build_plan(cfg: Config, booked: BookedStore, now: datetime) -> dict:
     for t in filter(lambda t: t.release, targets):
         start, _ = release_window(t.release, now)
         if start <= now:
-            releasing.append(_check(t, now.date() + timedelta(days=t.release.days_ahead)))
+            releasing.append(_check(t, release_day(t.release, start)))
             retries.append(t.release.retry_seconds)
         else:
             wakes.append(start)
@@ -487,7 +497,7 @@ def _log_startup(cfg: Config, booked: BookedStore, host: str, port: int) -> None
             start, end = release_window(t.release, now)
             log.info("  target %-24s release: next window %s-%s (books %s, %d days ahead), retry every %ds",
                      t.name, f"{start:%a %b %d %H:%M:%S}", f"{end:%H:%M}",
-                     start.date() + timedelta(days=t.release.days_ahead), t.release.days_ahead,
+                     release_day(t.release, start), t.release.days_ahead,
                      t.release.retry_seconds)
     log.info("waiting for the browser - press Start on the tablewatch bar on a restaurant site")
 
