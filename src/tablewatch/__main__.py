@@ -63,7 +63,7 @@ def _notify_test(cfg: Config, preview_all: bool) -> None:
         t = cfg.targets[0]
         day = datetime.now(s.tz).date().isoformat()
         slot = f"{day}T{t.preferred:%H:%M}"
-        href = f"{t.url}?covers={t.party_size}&dateTime={slot}"
+        href = t.page_url(slot)  # the site adapter's link, not one particular site's query string
         # a scratch ledger, so the "booked" preview doesn't mark the real target as booked
         h = EventHandler(cfg, BookedStore(Path(tempfile.mkdtemp()) / "booked.json"))
         real_mode, s.mode = s.mode, "book"

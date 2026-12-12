@@ -143,3 +143,12 @@ def test_config_mistakes_exit_with_a_readable_message(tmp_path, monkeypatch):
     bad.write_text("targets: [{name: a\n")  # unclosed YAML
     with pytest.raises(SystemExit, match="bad.yaml: "):
         run(monkeypatch, "plan", "--config", str(bad))
+
+
+def test_notify_test_all_links_come_from_the_site_adapter(config, tmp_path, monkeypatch, sent):
+    """The preview links go through sites.py, so they work for any site (and aren't shown twice)."""
+    monkeypatch.setenv("NTFY_TOPIC", "test-topic")
+    run(monkeypatch, "notify-test", "--all", "--config", str(config), "--data-dir", str(tmp_path))
+    opening = next(a for a in sent if a.title == "Table open at a")
+    assert opening.click.startswith("https://www.opentable.com/r/x?covers=2&dateTime=")
+    assert opening.actions == [("Book this slot", opening.click)]  # no duplicate "Restaurant page"
