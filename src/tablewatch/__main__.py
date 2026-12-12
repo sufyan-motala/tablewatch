@@ -9,6 +9,8 @@ import tempfile
 from datetime import datetime
 from pathlib import Path
 
+import yaml
+
 from .config import Config, load_config
 from .notify import Alert, flush, notify
 from .server import NO_RECOVERY_AFTER, RECOVERY_GRACE, STALE_AFTER, EventHandler, build_plan, serve
@@ -32,7 +34,13 @@ def main() -> None:
     logging.basicConfig(level=os.environ.get("LOG_LEVEL", "INFO").upper(),
                         format="%(asctime)s %(levelname)-7s %(name)-18s %(message)s",
                         datefmt="%Y-%m-%d %H:%M:%S")
-    cfg = load_config(args.config)
+    try:
+        cfg = load_config(args.config)
+    except FileNotFoundError:
+        raise SystemExit(f"tablewatch: config file {args.config!r} not found "
+                         "(cp config.example.yaml config.yaml, or pass --config)") from None
+    except (ValueError, yaml.YAMLError) as e:  # config.py's errors are written for people
+        raise SystemExit(f"tablewatch: {args.config}: {e}") from None
     if args.data_dir:
         cfg.settings.data_dir = args.data_dir
 

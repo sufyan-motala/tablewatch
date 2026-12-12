@@ -130,3 +130,16 @@ def test_notify_test_all_previews_every_alert_without_side_effects(config, tmp_p
         "tablewatch stopped checking", "tablewatch can't restart itself!",
     ]
     assert not (tmp_path / "booked.json").exists()  # the "Booked" preview used a scratch ledger
+
+
+def test_config_mistakes_exit_with_a_readable_message(tmp_path, monkeypatch):
+    with pytest.raises(SystemExit, match="config file .*missing.yaml.* not found") as e:
+        run(monkeypatch, "plan", "--config", str(tmp_path / "missing.yaml"))
+    assert isinstance(e.value.code, str)  # a message for the user, not a traceback
+    bad = tmp_path / "bad.yaml"
+    bad.write_text("settings: {poll_interval_seconds: 5}\ntargets: [{name: a, url: https://www.opentable.com/r/x, party_size: 2, next_days: 1}]\n")
+    with pytest.raises(SystemExit, match="bad.yaml: poll_interval_seconds < 30"):
+        run(monkeypatch, "plan", "--config", str(bad))
+    bad.write_text("targets: [{name: a\n")  # unclosed YAML
+    with pytest.raises(SystemExit, match="bad.yaml: "):
+        run(monkeypatch, "plan", "--config", str(bad))
