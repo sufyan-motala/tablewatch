@@ -12,6 +12,7 @@ import json
 import logging
 import queue
 import threading
+import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
 
@@ -85,4 +86,20 @@ def _post(url: str, data: bytes, headers: dict) -> None:
         req = urllib.request.Request(url, data=data, headers=headers, method="POST")
         urllib.request.urlopen(req, timeout=10).close()
     except Exception as e:  # noqa: BLE001 - a failed notification must never break the bot
-        log.warning("notification to %s failed: %s", url.split("?")[0], e)
+        # Webhook URLs carry their secret in the path (Slack /services/T../B../<token>, Discord
+        # /api/webhooks/<id>/<token>), and some errors (e.g. "unknown url type") quote the URL.
+        log.warning("notification to %s failed: %s", _redact(url), str(e).replace(url, _redact(url)))
+
+
+def _redact(url: str) -> str:
+    """scheme://host[:port]/… only: no credentials, path, query or fragment, which may hold secrets."""
+    try:
+        parts = urllib.parse.urlsplit(url)
+        host = parts.hostname or ""
+        if parts.port:
+            host = f"{host}:{parts.port}"
+    except ValueError:
+        return "<invalid url>"
+    if not parts.scheme or not host:
+        return "<invalid url>"
+    return f"{parts.scheme}://{host}/…"
