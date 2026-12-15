@@ -274,7 +274,7 @@ class EventHandler:
                                  f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.",
                                  URGENT, "warning", click=href, actions=self._book_actions(name, slot, href))
             case "booked":
-                blog.info("%s: BOOKED  %s", at, href or "")
+                blog.info("%s: BOOKED", at)  # no URL: it can carry a booking token
                 if not self.booked.has(name):
                     try:
                         when = datetime.fromisoformat(slot)
@@ -285,7 +285,7 @@ class EventHandler:
                     terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
                     self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
                                 f"Check your email for the confirmation.{terms}",
-                                HIGH, "tada", click=href)
+                                HIGH, "tada")  # no click URL: ntfy topics may be public
             case "blocked":
                 blog.warning("%s busy page - browser backing off 5 min", sites.label(ev.get("site"), "site"))
                 if _time.time() - self.last_blocked_alert > BLOCKED_ALERT_EVERY:
@@ -319,6 +319,10 @@ class EventHandler:
             if len(ev.get("boxes") or []) > 1:
                 blog.info("%s: times boxes on page: %s", where, ev["boxes"])
             acceptable = ev.get("acceptable") or []
+            # A slot that is no longer offered has closed: forget its alerts so a reopening alerts again.
+            day = ev.get("date") or ""
+            self.alerted = {a for a in self.alerted
+                            if not (a[1] == name and day and a[2][:10] == day and a[2] not in acceptable)}
             blog.info("%s: %d slots shown %s, %d in window %s%s", where, ev.get("shown", 0),
                       _times(ev.get("shown_times")), len(acceptable), _times(acceptable),
                       f" -> picked {slot[11:16]}" if slot else "")
