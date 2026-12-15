@@ -59,4 +59,21 @@ const TW = {
 };
 
 // Lets `node --test` load this file; in the browser `module` is undefined.
+// Does a page heading name the same restaurant as `name`? Whole-word tokens only: after normalising
+// (accents, punctuation, apostrophes dropped, "&" -> "and", leading "the" dropped) the two must be equal,
+// or one must start with the other with at most 2 extra trailing tokens (city/neighbourhood suffix) and
+// the shared part must be 2+ words. Never substring-matches inside a word ("bar" != "barolo").
+TW.nameTokens = (x) => {
+  const t = TW.norm(String(x || "").replace(/['\u2019`\u2018]/g, "").replace(/&/g, " and ")).split(" ").filter(Boolean);
+  if (t[0] === "the") t.shift();
+  return t;
+};
+TW.nameMatches = (heading, name) => {
+  const a = TW.nameTokens(heading), b = TW.nameTokens(name);
+  if (a.join(" ").length < 3 || b.join(" ").length < 3) return false;
+  const [s, l] = a.length <= b.length ? [a, b] : [b, a];
+  if (!s.every((w, i) => w === l[i])) return false;
+  return l.length === s.length || (s.length >= 2 && l.length - s.length <= 2);
+};
+
 if (typeof module !== "undefined") module.exports = TW;

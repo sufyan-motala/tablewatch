@@ -73,3 +73,44 @@ test("filterSlots: ties keep input order", () => {
   const got = TW.filterSlots([slot("19:00"), slot("20:00")], c, "");
   assert.deepEqual(times(got), ["19:00", "20:00"]);
 });
+
+// ---- nameMatches: wrong-restaurant guard
+// The old opentable.js logic, kept to show what it wrongly accepted.
+const legacyMatches = (h, n) => { h = TW.norm(h); n = TW.norm(n);
+  return h === n || h.includes(n) || n.includes(h) ||
+    (n.split(" ")[0].length >= 4 && h.split(" ")[0] === n.split(" ")[0]); };
+
+test("nameMatches: legacy logic accepted wrong restaurants (documents the bug)", () => {
+  assert.equal(legacyMatches("Casa Nova", "Casa Bella"), true);
+  assert.equal(legacyMatches("Barolo", "Bar"), true);
+});
+
+test("nameMatches: wrong restaurant rejected", () => {
+  assert.equal(TW.nameMatches("Casa Nova", "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Barolo", "Bar"), false);
+  assert.equal(TW.nameMatches("Bar", "Barolo"), false);
+  assert.equal(TW.nameMatches("Bella", "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Casa", "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Casa Bella Nova Toronto Ontario Canada", "Casa Bella"), false);
+});
+
+test("nameMatches: same restaurant and variants accepted", () => {
+  assert.equal(TW.nameMatches("Casa Bella", "Casa Bella"), true);
+  assert.equal(TW.nameMatches("CASA  BELLA!", "casa bella"), true);
+  assert.equal(TW.nameMatches("Rôtisserie Léo's", "Rotisserie Leos"), true);
+  assert.equal(TW.nameMatches("Rotisserie Leo's", "Rôtisserie Léo’s"), true);
+  assert.equal(TW.nameMatches("Joe's", "Joes"), true);
+  assert.equal(TW.nameMatches("Fish & Chips", "Fish and Chips"), true);
+  assert.equal(TW.nameMatches("Some Restaurant", "some restaurant toronto"), true);
+  assert.equal(TW.nameMatches("some restaurant toronto", "Some Restaurant"), true);
+  assert.equal(TW.nameMatches("The Keg", "Keg"), true);
+  assert.equal(TW.nameMatches("The Grand Cafe", "Grand Cafe"), true);
+});
+
+test("nameMatches: short/empty never match", () => {
+  assert.equal(TW.nameMatches("", ""), false);
+  assert.equal(TW.nameMatches("Bar", ""), false);
+  assert.equal(TW.nameMatches(null, "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Ab", "Ab"), false);
+  assert.equal(TW.nameMatches("The", "The"), false);
+});
