@@ -11,5 +11,7 @@ jobs:
       - run: uv run pytest -q
       - name: Check extension JS
         run: for f in extension/*.js extension/sites/*.js; do node --check "$f"; done
+      - name: Extension unit tests
+        run: node --test extension/test/*.test.js
       - name: Build images
         run: docker compose build

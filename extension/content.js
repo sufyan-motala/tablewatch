@@ -169,11 +169,7 @@
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
     // In the window, not yet passed, closest to preferred first.
-    const at = (s) => TW.mins(s.when.slice(11));
-    const slots = r.slots
-      .filter((s) => s.when.slice(0, 10) === c.date && s.when >= st.plan.not_before &&
-                     at(s) >= TW.mins(c.earliest) && at(s) <= TW.mins(c.latest))
-      .sort((a, b) => Math.abs(at(a) - TW.mins(c.preferred)) - Math.abs(at(b) - TW.mins(c.preferred)));
+    const slots = TW.filterSlots(r.slots, c, st.plan.not_before);
     const best = slots[0];
     const broken = r.found ? null : brokenPage(true);
     await event({

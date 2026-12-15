@@ -17,6 +17,7 @@ what it does and docs/adding-a-site.md for the site-adapter design.
 ```bash
 uv sync && uv run pytest -q                        # Python tests
 for f in extension/*.js extension/sites/*.js; do node --check "$f"; done
+node --test extension/test/*.test.js                         # extension unit tests (no dependencies)
 uv run tablewatch plan --config config.test.yaml --data-dir /tmp/tw   # print a plan
 TABLEWATCH_MODE=alert TABLEWATCH_CONFIG_FILE=config.test.yaml docker compose up -d --build   # live, never books
 ```
@@ -28,7 +29,7 @@ TABLEWATCH_MODE=alert TABLEWATCH_CONFIG_FILE=config.test.yaml docker compose up 
 - Keep the safety properties in docs/adding-a-site.md ("Rules every adapter must keep").
 - Don't lower the pacing limits (`poll_interval_seconds` ≥ 30, `retry_seconds` ≥ 20) or add page loads.
 - Site-specific code goes in `extension/sites/` and `src/tablewatch/sites.py`, not in the core.
-- The extension can't be unit-tested here; check JS changes with `node --check`, then live in the Docker
+- Pure helpers in `extension/lib.js` are unit-tested (`extension/test/`); everything touching the page isn't. Check JS changes with `node --check`, then live in the Docker
   browser in `alert`/`rehearse` mode. `extension/` is mounted: `docker compose restart browser` reloads it.
 - Event types and fields sent by the extension are handled in `EventHandler._tab_event` (`server.py`);
   keep both sides in step.
