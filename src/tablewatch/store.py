@@ -6,10 +6,36 @@ from datetime import datetime
 from pathlib import Path
 
 
+class LedgerError(ValueError):
+    """booked.json exists but can't be read. We refuse to start rather than treat it as empty, which
+    could book a target a second time."""
+
+
+def _load(path: Path) -> dict:
+    if not path.exists():
+        return {}
+    try:
+        data = json.loads(path.read_text())
+    except json.JSONDecodeError as e:
+        raise LedgerError(f"{path} is not valid JSON (line {e.lineno}, column {e.colno}: {e.msg}). "
+                          "Fix or restore it; delete it only if nothing has been booked yet.") from None
+    except (OSError, UnicodeDecodeError) as e:
+        raise LedgerError(f"can't read {path}: {e}") from None
+    if not isinstance(data, dict):
+        raise LedgerError(f"{path} should hold a JSON object of target name -> booking, "
+                          f"not a {type(data).__name__}")
+    return data
+
+
 class BookedStore:
     def __init__(self, path: Path):
         self.path = path
-        self.data: dict = json.loads(path.read_text()) if path.exists() else {}
+        self.data: dict = _load(path)
+
+    def slot(self, name: str) -> str:
+        """The booked slot as recorded, or "?" for a hand-edited entry without one."""
+        entry = self.data.get(name)
+        return str(entry.get("slot", "?")) if isinstance(entry, dict) else "?"
 
     def has(self, name: str) -> bool:
         return name in self.data

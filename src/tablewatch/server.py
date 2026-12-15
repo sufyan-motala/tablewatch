@@ -487,7 +487,7 @@ def _log_startup(cfg: Config, booked: BookedStore, host: str, port: int) -> None
     now = datetime.now(s.tz).replace(tzinfo=None)
     for t in cfg.targets:
         if booked.has(t.name):
-            log.info("  target %-24s already booked: %s", t.name, booked.data[t.name]["slot"])
+            log.info("  target %-24s already booked: %s", t.name, booked.slot(t.name))
             continue
         days = [d.isoformat() for d in t.resolve_dates(now.date())]
         log.info("  target %-24s %s party=%d window=%s-%s pref=%s dates=%s", t.name, t.site.name, t.party_size,

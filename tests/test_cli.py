@@ -152,3 +152,37 @@ def test_notify_test_all_links_come_from_the_site_adapter(config, tmp_path, monk
     opening = next(a for a in sent if a.title == "Table open at a")
     assert opening.click.startswith("https://www.opentable.com/r/x?covers=2&dateTime=")
     assert opening.actions == [("Book this slot", opening.click)]  # no duplicate "Restaurant page"
+
+
+def test_corrupt_ledger_stops_with_a_readable_error(config, tmp_path, monkeypatch, capsys):
+    ledger = tmp_path / "data" / "booked.json"
+    ledger.parent.mkdir()
+    ledger.write_text('{"a": {"slot": "2026-12-24T19:00"},}')  # trailing comma from a hand edit
+    with pytest.raises(SystemExit) as e:
+        run(monkeypatch, "plan", "--config", str(config), "--data-dir", str(tmp_path / "data"))
+    assert str(e.value).startswith(f"tablewatch: {ledger} is not valid JSON (line 1")
+    assert capsys.readouterr().out == ""  # no plan that would re-check (and re-book) target a
+
+
+@pytest.mark.parametrize("text, why", [
+    ("{oops", "is not valid JSON"),
+    ('["a"]', "should hold a JSON object"),
+    ('"a"', "not a str"),
+])
+def test_serve_refuses_a_bad_ledger_before_listening(config, tmp_path, monkeypatch, text, why):
+    ledger = tmp_path / "data" / "booked.json"
+    ledger.parent.mkdir()
+    ledger.write_text(text)
+    with pytest.raises(SystemExit) as e:
+        run(monkeypatch, "serve", "--config", str(config), "--data-dir", str(tmp_path / "data"), "--port", "0")
+    assert str(e.value).startswith(f"tablewatch: {ledger} ") and why in str(e.value)
+    assert ledger.read_text() == text
+
+
+def test_plan_with_entries_missing_keys_does_not_crash(config, tmp_path, monkeypatch, capsys):
+    ledger = tmp_path / "data" / "booked.json"
+    ledger.parent.mkdir()
+    ledger.write_text('{"a": {}, "b": "yes"}')  # hand-edited: no slot keys
+    run(monkeypatch, "plan", "--config", str(config), "--data-dir", str(tmp_path / "data"))
+    plan = json.loads(capsys.readouterr().out)  # both targets count as booked
+    assert plan["checks"] == []
