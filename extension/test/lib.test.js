@@ -92,6 +92,11 @@ test("nameMatches: wrong restaurant rejected", () => {
   assert.equal(TW.nameMatches("Bella", "Casa Bella"), false);
   assert.equal(TW.nameMatches("Casa", "Casa Bella"), false);
   assert.equal(TW.nameMatches("Casa Bella Nova Toronto Ontario Canada", "Casa Bella"), false);
+  for (const [h, n] of [["Casa Bella", "Casa Bella Trattoria"], ["Casa Bella", "Casa Bella Nova"], ["Le Bar", "Le Bar Rouge"],
+    ["Sushi Bar", "Sushi Bar Annex"], ["Momofuku Noodle Bar", "Momofuku Noodle"]]) {
+    assert.equal(TW.nameMatches(h, n), false, `${h} vs ${n}`);
+    assert.equal(TW.nameMatches(n, h), false, `${n} vs ${h}`);
+  }
 });
 
 test("nameMatches: same restaurant and variants accepted", () => {
@@ -101,8 +106,7 @@ test("nameMatches: same restaurant and variants accepted", () => {
   assert.equal(TW.nameMatches("Rotisserie Leo's", "Rôtisserie Léo’s"), true);
   assert.equal(TW.nameMatches("Joe's", "Joes"), true);
   assert.equal(TW.nameMatches("Fish & Chips", "Fish and Chips"), true);
-  assert.equal(TW.nameMatches("Some Restaurant", "some restaurant toronto"), true);
-  assert.equal(TW.nameMatches("some restaurant toronto", "Some Restaurant"), true);
+  assert.equal(TW.nameMatches("Some Restaurant", TW.stripSuffix("some restaurant toronto", "Toronto")), true);
   assert.equal(TW.nameMatches("The Keg", "Keg"), true);
   assert.equal(TW.nameMatches("The Grand Cafe", "Grand Cafe"), true);
 });
@@ -113,4 +117,12 @@ test("nameMatches: short/empty never match", () => {
   assert.equal(TW.nameMatches(null, "Casa Bella"), false);
   assert.equal(TW.nameMatches("Ab", "Ab"), false);
   assert.equal(TW.nameMatches("The", "The"), false);
+});
+
+test("stripSuffix: drops only a trailing city", () => {
+  assert.equal(TW.stripSuffix("casa bella toronto", "Toronto"), "casa bella");
+  assert.equal(TW.stripSuffix("casa bella", "Toronto"), null);
+  assert.equal(TW.stripSuffix("toronto", "Toronto"), null);
+  assert.equal(TW.stripSuffix("casa toronto bella", "Toronto"), null);
+  assert.equal(TW.stripSuffix("casa bella new york", "New York"), "casa bella");
 });

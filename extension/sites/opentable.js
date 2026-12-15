@@ -83,8 +83,10 @@
   // ("Some Restaurant - Toronto, ON | OpenTable") and the URL slug ("some-restaurant-toronto").
   function restaurantNames() {
     const title = document.title.split(/ [-|–] /)[0];
+    const slug = pagePath().split("/").pop().replace(/-/g, " ");
+    const city = (document.title.match(/ - ([^,|–]+)/) || [])[1];  // "Some Restaurant - Toronto, ON | OpenTable"
     const names = [(document.querySelector("h1") || {}).innerText, title,
-                   title.replace(/\b(restaurant|bar|ristorante)\b/gi, ""), pagePath().split("/").pop().replace(/-/g, " ")];
+                   title.replace(/\b(restaurant|bar|ristorante)\b/gi, ""), slug, city && TW.stripSuffix(slug, city)];
     return [...new Set(names.map((n) => (n || "").replace(/\s+/g, " ").trim()).filter((n) => TW.norm(n).length >= 3))];
   }
 
