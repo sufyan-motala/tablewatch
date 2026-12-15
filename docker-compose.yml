@@ -4,6 +4,15 @@ services:
   server:
     build: .
     restart: unless-stopped
+    # Match the owner of ./data on the host (`id -u` / `id -g`; set in .env) so booked.json is writable.
+    user: "${TABLEWATCH_UID:-1000}:${TABLEWATCH_GID:-1000}"
+    security_opt: ["no-new-privileges:true"]   # no setuid/file-cap escalation inside the container
+    cap_drop: [ALL]                            # a plain HTTP server on :8765 needs no capabilities
+    read_only: true                            # only writes: /data (mounted) and /tmp
+    tmpfs: ["/tmp:size=16m"]
+    mem_limit: 256m
+    pids_limit: 128
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     ports:
       - "127.0.0.1:8765:8765"   # localhost only; the extension talks to this
     environment:
@@ -21,8 +30,17 @@ services:
   browser:
     build: browser
     restart: unless-stopped
-    depends_on: [server]
-    shm_size: 1gb
+    depends_on:
+      server: {condition: service_healthy}   # the extension needs the server up (image HEALTHCHECK)
+    security_opt: ["no-new-privileges:true"]
+    cap_drop: [ALL]       # runs as uid 1000; Chromium's user-namespace sandbox needs no capability from us
+    # Not read_only and no --no-sandbox: Chromium/Xvfb/openbox write to /tmp, $HOME and X sockets in ways
+    # that are hard to enumerate; the profile volume and container fs stay writable.
+    shm_size: 1gb         # Chromium crashes with the default 64m /dev/shm
+    mem_limit: 3g         # includes the 1g shm
+    pids_limit: 512       # Chromium spawns many processes/threads
+    cpus: 2
+    logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     ports:
       - "127.0.0.1:6080:6080"   # noVNC, no password: keep it localhost only
     environment:
