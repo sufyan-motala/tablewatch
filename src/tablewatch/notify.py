@@ -90,7 +90,7 @@ RETRY_DELAYS = (2, 5)
 def _retryable(e: Exception) -> bool:
     if isinstance(e, urllib.error.HTTPError):
         return e.code >= 500 or e.code == 429
-    return True  # network errors, timeouts
+    return isinstance(e, (urllib.error.URLError, OSError))  # network errors, timeouts; not bad config (ValueError)
 
 
 def _post(url: str, data: bytes, headers: dict) -> None:
