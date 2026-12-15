@@ -32,8 +32,8 @@ the best one for you, or sends you an alert with the link.
 ```
 
 The server decides what to check and when; the extension, in one dedicated "bot tab", loads each
-(restaurant × date) page with a random 8–20 s gap between pages, then waits 60–120 s before the next
-round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
+(restaurant × date) page with a random 8–20 s gap between pages (`page_gap_seconds`), then waits 60–120 s
+(`poll_interval_seconds` plus up to `jitter_seconds`) before the next round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
 picks the one closest to `preferred`. What happens next depends on `mode`:
 
 | mode                 | with the best slot                                                                             |
@@ -101,10 +101,13 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 
 - **Dates:** `next_days` (rolling window from today, good for last-minute cancellations;
   `next_days_from: 1` starts at tomorrow), `dates`, `date_range`, optionally filtered by `weekdays`.
-- **Times:** `earliest`, `latest`, `preferred` (within the window; default: its middle), restaurant-local
-  (`settings.timezone`).
-- **Seating:** if a restaurant asks to pick one (Standard / Bar / Patio ...), the first listed in
-  `seating` (default `[standard]`; `[standard, any]` prefers Standard but takes anything).
+- **Weekdays:** `weekdays` takes `mon`..`sun` (first three letters, any case).
+- **Times:** `earliest` (default `17:00`), `latest` (default `21:30`), `preferred` (within the window;
+  default: its middle, rounded down to the quarter hour), restaurant-local (`settings.timezone`). Quote
+  them (`"19:00"`).
+- **Seating:** if a restaurant asks to pick one (Standard / Bar / Patio ...), the first entry in
+  `seating` that matches an offered label (case-insensitive substring) is used; default `[standard]`;
+  `[standard, any]` prefers Standard but takes anything. No match means the slot is reported as failed.
 - **Release-time booking:** a `release` block, see [below](#release-time-booking).
 
 Quote times (`"19:30"`): YAML reads an unquoted `19:30` as the number 1170. Numbers that fit in a day are
@@ -113,11 +116,29 @@ comes out reversed because of it. `party_size`, `poll_interval_seconds` and the 
 numbers (`2.5` and `true` are rejected), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,
 `earliest` must not be after `latest` (equal means a single time), and `preferred` must fall between them.
 
-`poll_interval_seconds` must be at least 30: faster checking gets you blocked.
+Settings: `poll_interval_seconds` (default 60) must be at least 30: faster checking gets you blocked.
+`jitter_seconds` (default 60), `page_gap_seconds` (default `[8, 20]`), `mode` (default `rehearse`),
+`timezone` (default `America/New_York`).
+
+Environment variables (set them in `.env`; compose reads that file):
+
+| Variable                | Effect                                                                       |
+| ----------------------- | ---------------------------------------------------------------------------- |
+| `TABLEWATCH_CONFIG_FILE` | compose only: config file in the repo mounted as the server's config (default `config.yaml`) |
+| `TABLEWATCH_MODE`       | overrides `settings.mode` (`alert` / `rehearse` / `book`)                    |
+| `NTFY_TOPIC`, `NTFY_TOKEN` | override `settings.ntfy_topic` / `ntfy_token`                             |
+| `LOG_LEVEL`             | `INFO` (default) or `DEBUG`                                                  |
+| `TZ`, `TABLEWATCH_START_URL` | timezone of the containers, and the page the Docker browser opens (default `https://www.opentable.com`) |
+| `TABLEWATCH_UID`, `TABLEWATCH_GID` | compose only: user the server runs as (default `1000`:`1000`); must own `./data` |
+| `TABLEWATCH_CONFIG`     | CLI default for `--config` (`config.yaml`; the image sets `/config/config.yaml`) |
+
+CLI: `tablewatch {serve,plan,notify-test} [--config FILE] [--data-dir DIR]`; `serve` also takes `--host`
+(default `127.0.0.1`; the image uses `0.0.0.0`) and `--port` (default `8765`); `notify-test --all`
+previews every alert.
 
 ### Using your own Chrome
 
-Run only the server (`docker compose up -d server`), then in Chrome: `chrome://extensions` → turn on
+Create `config.yaml`, run only the server (`docker compose up -d server`), then in Chrome: `chrome://extensions` → turn on
 **Developer mode** → **Load unpacked** → pick this repo's `extension/` folder. Sign in to the booking
 site, open a **new window** on it (background tabs are throttled) and press **Start watching in this
 tab**. After changing `extension/`, click its reload ↻ icon and reload the bot tab. Don't press Start in
@@ -173,7 +194,7 @@ within about 10 seconds. `alert` mode doesn't need a login.
 ### Broken pages
 
 On an "Access Denied" or bot-challenge page, a site error page, a page still blank after 15 s, or the
-site's busy page twice in a row, the bot clears the **last hour** of browsing data and waits **2, 5, 15,
+site's busy page twice in a row (the first one only backs off 5 min), the bot clears the **last hour** of browsing data and waits **2, 5, 15,
 then every 30 min** while pages stay broken (one good page resets that). If resets keep failing, the
 site is probably objecting to the pace: raise `poll_interval_seconds` / `page_gap_seconds`. Clearing
 cookies can sign you out, which the signed-out check then reports.
@@ -198,9 +219,10 @@ Many restaurants open new dates at a fixed time ("Bookings open 60 days in advan
       for_minutes: 5     # ...for 5 minutes
 ```
 
-5 minutes before `at`, regular checks pause. At `at` + 2 s the bot loads the new date and books the best
-slot; if nothing shows yet it retries every `retry_seconds` until `for_minutes` is up (about 10 page
-loads), then goes back to regular checks. A target can have only `release`, or also dates to catch
+5 minutes before `at`, regular checks pause. At `at` + 2 s (`delay_seconds`, default 2) the bot loads the new date and books the best
+slot; if nothing shows yet it retries every `retry_seconds` (default 30, minimum 20) until `for_minutes`
+(default 5, 1–30) is up (about 10 page loads at the defaults, with a 2–4 s gap between pages), then goes
+back to regular checks. A target can have only `release`, or also dates to catch
 cancellations. The server logs the next window at startup.
 
 To check `days_ahead`: before the release, the furthest bookable date should be `days_ahead - 1` days
@@ -236,7 +258,7 @@ tabs can run a minute late); the Docker browser is never throttled.
 uv sync                  # Python 3.12+, creates .venv from uv.lock
 uv run pytest -q
 uv run tablewatch plan --config config.yaml --data-dir data
-uv run tablewatch serve --config config.yaml --data-dir data   # the server without Docker
+uv run tablewatch serve --config config.yaml --data-dir data   # the server without Docker (127.0.0.1:8765)
 ```
 
 | Path                    | What                                                                          |

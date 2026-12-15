@@ -1,16 +1,17 @@
 settings:
-  timezone: America/New_York   # restaurant-local timezone; used for "today" and "now"
-  poll_interval_seconds: 60    # min gap between rounds over all targets/dates (>=30 enforced)
-  jitter_seconds: 60           # random extra wait per round
-  page_gap_seconds: [8, 20]    # random pause between page loads inside a round
-  mode: rehearse               # alert    - notify with booking link only
+  timezone: America/New_York   # restaurant-local timezone; used for "today" and "now" (default America/New_York)
+  poll_interval_seconds: 60    # min gap between rounds over all targets/dates (default 60; <30 is rejected)
+  jitter_seconds: 60           # random extra wait per round (default 60), so rounds are 60-120 s apart
+  page_gap_seconds: [8, 20]    # [min, max] random pause between page loads inside a round (default)
+  mode: rehearse               # (default rehearse)
+                               # alert    - notify with booking link only
                                # rehearse - open the booking page, verify the Complete button, don't click
                                # book     - actually book
                                # (env TABLEWATCH_MODE overrides, e.g. TABLEWATCH_MODE=book docker compose up)
-  data_dir: /data              # booked.json ledger
-  ntfy_topic: null             # e.g. tablewatch-3f9a1c2b7d4e -> install the ntfy app & subscribe (README: Notifications)
+  data_dir: /data              # booked.json ledger (/data is the compose volume ./data; CLI --data-dir overrides)
+  ntfy_topic: null             # env NTFY_TOPIC overrides; e.g. tablewatch-3f9a1c2b7d4e -> install the ntfy app & subscribe (README: Notifications)
   # ntfy_server: https://ntfy.sh   # or your self-hosted server
-  # ntfy_token: tk_...             # only for access-controlled topics
+  # ntfy_token: tk_...             # only for access-controlled topics (env NTFY_TOKEN overrides)
   webhook_url: null            # Slack/Discord incoming webhook
 
 # Rules (all checked at startup; a bad value stops the program with a message naming the field):
@@ -29,17 +30,18 @@ targets:
     party_size: 2
     next_days: 3               # today + next 2 days, rolls forward every day
     # next_days_from: 1        # start counting at tomorrow instead of today (0 = today)
-    earliest: "18:00"
-    latest: "21:30"
-    preferred: "19:30"         # closest-to-preferred slot is booked first
-    seating: [standard, any]   # preference order; [standard] = Standard only, [any] = anything
+    earliest: "18:00"          # default 17:00 if omitted
+    latest: "21:30"            # default 21:30 if omitted
+    preferred: "19:30"         # closest-to-preferred slot is booked first (default: middle of the window)
+    seating: [standard, any]   # preference order, matched against the site's labels (substring, any case);
+                               # default [standard] = Standard only, [any] = anything
 
   # Or a fixed set of dates / a range, optionally filtered by weekday
   - name: anniversary
     url: https://www.opentable.com/r/some-restaurant
     party_size: 2
     date_range: {start: 2026-12-01, end: 2026-12-20}
-    weekdays: [fri, sat]
+    weekdays: [fri, sat]       # mon..sun
     earliest: "19:00"
     latest: "21:00"
 
@@ -54,5 +56,6 @@ targets:
     release:
       days_ahead: 60
       at: "09:00"              # restaurant-local (settings.timezone)
-      retry_seconds: 30        # >= 20
-      for_minutes: 5
+      retry_seconds: 30        # default 30; >= 20
+      for_minutes: 5           # default 5; 1-30
+      # delay_seconds: 2       # first check this long after `at` (default 2)
