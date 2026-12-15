@@ -1,0 +1,87 @@
+"""Bad config values give one clear message naming the field and the value, not a traceback."""
+import pytest
+
+from tablewatch import __main__ as cli
+from tablewatch.config import load_config
+
+U = "url: https://www.opentable.com/r/x"
+
+
+def _t(extra="", base="name: a, party_size: 2, next_days: 1"):
+    return f"targets: [{{{U}, {base}{', ' + extra if extra else ''}}}]\n"
+
+
+CASES = [
+    # (yaml, substrings the message must contain)
+    (_t(base="name: a, next_days: 1"), ["party_size", "missing"]),
+    (_t(base="name: a, party_size: '2', next_days: 1".replace("'2'", "two")), ["party_size", "'two'"]),
+    (_t(base="name: a, party_size: true, next_days: 1"), ["party_size", "True"]),
+    (_t(base="name: a, party_size: 2.5, next_days: 1"), ["party_size", "2.5"]),
+    (_t(base="name: a, party_size: [2], next_days: 1"), ["party_size", "[2]"]),
+    (_t(base="name: a, party_size: -3, next_days: 1"), ["party_size", "-3"]),
+    (_t(base="name: a, party_size: 0, next_days: 1"), ["party_size", "0"]),
+    (_t("earliest: '21:00', latest: '17:00'"), ["earliest", "21:00", "17:00"]),
+    (_t("earliest: '19:00', latest: '19:00'"), ["earliest", "19:00"]),
+    (_t("earliest: '25:00'"), ["earliest", "'25:00'"]),
+    (_t("latest: dinner"), ["latest", "'dinner'"]),
+    (_t("latest: true"), ["latest", "True"]),
+    (_t("preferred: '7pm'"), ["preferred", "'7pm'"]),
+    (_t("preferred: [19, 0]"), ["preferred", "[19, 0]"]),
+    (_t("preferred: '23:00'"), ["preferred", "23:00"]),
+    (_t("next_days: abc"), ["next_days", "'abc'"]),
+    (_t("dates: ['2026-13-45']"), ["dates", "2026-13-45"]),
+    (_t("dates: [2026-13-45]"), ["month must be in 1..12", "quote"]),
+    (_t("weekdays: funday"), ["weekdays", "'funday'"]),
+    (_t("release: {days_ahead: x, at: '09:00'}"), ["days_ahead", "'x'"]),
+    (_t("release: {days_ahead: 7, at: 'noon'}"), ["release", "at", "'noon'"]),
+    (_t("release: {days_ahead: 7, at: '09:00', retry_seconds: 5}"), ["retry_seconds", "5"]),
+    (_t("release: {days_ahead: 7, at: '09:00', for_minutes: [1]}"), ["for_minutes", "[1]"]),
+    ("targets: nope\n", ["targets", "list", "'nope'"]),
+    ("targets: {name: a}\n", ["targets", "list"]),
+    ("targets: [just-a-string]\n", ["target #1", "'just-a-string'"]),
+    ("targets: []\n", ["no targets"]),
+    ("settings: {}\n", ["no targets"]),
+    ("- a\n- b\n", ["mapping", "list"]),
+    ("settings: fast\n" + _t(), ["settings", "'fast'"]),
+    ("settings: {poll_interval_seconds: fast}\n" + _t(), ["poll_interval_seconds", "'fast'"]),
+    ("settings: {poll_interval_seconds: 10}\n" + _t(), ["poll_interval_seconds", "10"]),
+    ("settings: {poll_interval_seconds: true}\n" + _t(), ["poll_interval_seconds", "True"]),
+    ("settings: {jitter_seconds: -1}\n" + _t(), ["jitter_seconds", "-1"]),
+    ("settings: {jitter_seconds: [1]}\n" + _t(), ["jitter_seconds", "[1]"]),
+    ("settings: {page_gap_seconds: 8}\n" + _t(), ["page_gap_seconds", "8"]),
+    ("settings: {page_gap_seconds: [true, 9]}\n" + _t(), ["page_gap_seconds", "True"]),
+    ("settings: {timezone: 5}\n" + _t(), ["settings.timezone", "5"]),
+    ("settings: {mode: [book]}\n" + _t(), ["settings.mode", "['book']"]),
+    ("settings: {mode: yolo}\n" + _t(), ["settings.mode", "'yolo'"]),
+    ("settings: {data_dir: 7}\n" + _t(), ["settings.data_dir", "7"]),
+]
+
+
+@pytest.mark.parametrize("text,needles", CASES)
+def test_bad_values_raise_a_clear_valueerror(tmp_path, monkeypatch, text, needles):
+    monkeypatch.delenv("TABLEWATCH_MODE", raising=False)
+    p = tmp_path / "c.yaml"
+    p.write_text(text)
+    with pytest.raises(ValueError) as ei:  # ValueError only: no TypeError/AttributeError leaks
+        load_config(p)
+    msg = str(ei.value)
+    for n in needles:
+        assert n in msg, f"{n!r} not in {msg!r}"
+
+
+def test_numeric_strings_still_accepted(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("settings: {poll_interval_seconds: '45'}\n" + _t(base="name: a, party_size: '4', next_days: 1"))
+    cfg = load_config(p)
+    assert cfg.targets[0].party_size == 4 and cfg.settings.poll_interval_seconds == 45
+
+
+@pytest.mark.parametrize("cmd", [["plan"], ["serve"], ["notify-test"]])
+def test_cli_exits_with_one_line_message(tmp_path, monkeypatch, cmd):
+    p = tmp_path / "c.yaml"
+    p.write_text(_t(base="name: a, party_size: lots, next_days: 1"))
+    monkeypatch.setattr("sys.argv", ["tablewatch", *cmd, "--config", str(p)])
+    with pytest.raises(SystemExit) as ei:
+        cli.main()
+    msg = str(ei.value.code)
+    assert msg.startswith("tablewatch: ") and "party_size" in msg and "'lots'" in msg and "\n" not in msg
