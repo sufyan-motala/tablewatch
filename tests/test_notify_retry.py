@@ -65,8 +65,14 @@ def test_no_retry_on_400(monkeypatch):
 def test_notify_returns_without_blocking(monkeypatch):
     monkeypatch.setattr(notify_mod.urllib.request, "urlopen",
                         lambda req, timeout: (_ for _ in ()).throw(urllib.error.URLError("down")))
-    monkeypatch.setattr(notify_mod, "RETRY_DELAYS", (0.5, 0.5))
+    monkeypatch.setattr(notify_mod, "RETRY_DELAYS", (0.3, 0.3))
     t = time.monotonic()
     notify_mod.notify(Settings(webhook_url=URL), Alert("t", "m"))
     assert time.monotonic() - t < 0.2
     notify_mod.flush()
+
+
+def test_bad_url_config_is_not_retried(monkeypatch):
+    calls, sleeps = _setup(monkeypatch, [ValueError("unknown url type")])
+    notify_mod.send(Settings(webhook_url=URL), Alert("t", "m"))
+    assert len(calls) == 1 and sleeps == []
