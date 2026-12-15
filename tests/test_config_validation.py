@@ -23,6 +23,14 @@ CASES = [
     (_t("earliest: '21:00', latest: '17:00'"), ["earliest", "21:00", "17:00"]),
     (_t("earliest: '19:00', latest: '19:00'"), ["earliest", "19:00"]),
     (_t("earliest: '25:00'"), ["earliest", "'25:00'"]),
+    (_t("earliest: 25:00"), ["earliest", "got 1500", "unquoted time", 'quote it like "25:00"']),
+    (_t("earliest: 30:00"), ["earliest", "got 1800", 'quote it like "30:00"']),
+    # in-range numbers are still accepted, but the ordering errors they cause point at the real cause
+    (_t("earliest: 19:30, latest: 12:30"), ["earliest is after latest", "earliest, latest", "unquoted", '"19:30"']),
+    (_t("earliest: 12:30, latest: '21:00', preferred: '11:00'"), ["preferred", "outside", "earliest", "unquoted"]),
+    (_t("release: {days_ahead: 7, at: 25:30}"), ["release", "at", "got 1530", 'quote it like "25:30"']),
+    (_t("earliest: 19:30:15"), ["earliest", "got 70215", 'quote it as "HH:MM"']),
+    (_t("earliest: 1500000"), ["earliest", "got 1500000", 'as "HH:MM"']),
     (_t("latest: dinner"), ["latest", "'dinner'"]),
     (_t("latest: true"), ["latest", "True"]),
     (_t("preferred: '7pm'"), ["preferred", "'7pm'"]),
@@ -50,6 +58,12 @@ CASES = [
     ("settings: {jitter_seconds: [1]}\n" + _t(), ["jitter_seconds", "[1]"]),
     ("settings: {page_gap_seconds: 8}\n" + _t(), ["page_gap_seconds", "8"]),
     ("settings: {page_gap_seconds: [true, 9]}\n" + _t(), ["page_gap_seconds", "True"]),
+    ("settings: {page_gap_seconds: [2.5, 9]}\n" + _t(), ["page_gap_seconds", "2.5"]),
+    ("settings: {page_gap_seconds: [8, 20.0]}\n" + _t(), ["page_gap_seconds", "20.0"]),
+    ("settings: {page_gap_seconds: [8, false]}\n" + _t(), ["page_gap_seconds", "False"]),
+    ("settings: {page_gap_seconds: ['8.5', 20]}\n" + _t(), ["page_gap_seconds", "'8.5'"]),
+    ("settings: {page_gap_seconds: [20, 8]}\n" + _t(), ["page_gap_seconds", "min <= max"]),
+    ("settings: {page_gap_seconds: [8, 9, 10]}\n" + _t(), ["page_gap_seconds", "[min, max]"]),
     ("settings: {timezone: 5}\n" + _t(), ["settings.timezone", "5"]),
     ("settings: {mode: [book]}\n" + _t(), ["settings.mode", "['book']"]),
     ("settings: {mode: yolo}\n" + _t(), ["settings.mode", "'yolo'"]),
@@ -76,6 +90,14 @@ def test_numeric_strings_still_accepted(tmp_path):
     assert cfg.targets[0].party_size == 4 and cfg.settings.poll_interval_seconds == 45
 
 
+def test_quoted_times_and_int_gaps_accepted(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("settings: {page_gap_seconds: ['8', 20]}\n" + _t("earliest: '19:30', latest: '21:00', preferred: '20:00'"))
+    cfg = load_config(p)
+    assert cfg.settings.page_gap_seconds == (8, 20)
+    assert (cfg.targets[0].earliest.hour, cfg.targets[0].earliest.minute) == (19, 30)
+
+
 @pytest.mark.parametrize("cmd", [["plan"], ["serve"], ["notify-test"]])
 def test_cli_exits_with_one_line_message(tmp_path, monkeypatch, cmd):
     p = tmp_path / "c.yaml"
@@ -85,3 +107,10 @@ def test_cli_exits_with_one_line_message(tmp_path, monkeypatch, cmd):
         cli.main()
     msg = str(ei.value.code)
     assert msg.startswith("tablewatch: ") and "party_size" in msg and "'lots'" in msg and "\n" not in msg
+
+
+def test_in_range_unquoted_time_still_accepted(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(_t("earliest: 17:00, latest: 21:00, preferred: 19:00"))  # 1020 / 1260 / 1140
+    t = load_config(p).targets[0]
+    assert (t.earliest.hour, t.latest.hour, t.preferred.hour) == (17, 21, 19)

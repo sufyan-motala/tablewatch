@@ -33,10 +33,11 @@ def _int(value, what: str, default=None) -> int:
 def _parse_time(value) -> time:
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise ValueError(f"bad time {value!r}, expected HH:MM")
-    if isinstance(value, int):  # YAML 1.1 reads unquoted 19:00 as base-60 1140
-        if not 0 <= value < 24 * 60:
-            raise ValueError(f"bad time {value!r}, expected HH:MM")
-        return time(value // 60, value % 60)
+    if isinstance(value, int):  # YAML 1.1 reads an unquoted 19:30 as base-60 1170: accepted when it fits a day
+        if 0 <= value < 24 * 60:
+            return time(value // 60, value % 60)
+        hint = f' like "{value // 60}:{value % 60:02d}"' if 60 <= value < 3600 else ' as "HH:MM"'
+        raise ValueError(f"got {value}, which YAML read from an unquoted time; quote it{hint}")
     try:
         return datetime.strptime(str(value), "%H:%M").time()
     except ValueError:
@@ -200,12 +201,15 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     t.site  # noqa: B018 - raises for a URL no site adapter handles
     if not (t.dates or t.date_range or t.next_days or t.release):
         raise ValueError(f"target {t.name!r}: set at least one of dates / date_range / next_days / release")
+    unquoted = [k for k in ("earliest", "latest", "preferred") if isinstance(raw.get(k), int)]
+    note = (f" (note: {', '.join(unquoted)} came from unquoted YAML times read as numbers; "
+            'quote times like "19:30")') if unquoted else ""
     if earliest >= latest:
         raise ValueError(f"target {t.name!r}: earliest is after latest (or equal): "
-                         f"earliest {earliest:%H:%M}, latest {latest:%H:%M}")
+                         f"earliest {earliest:%H:%M}, latest {latest:%H:%M}{note}")
     if not earliest <= preferred <= latest:
         raise ValueError(f"target {t.name!r}: preferred {preferred:%H:%M} is outside earliest-latest "
-                         f"({earliest:%H:%M}-{latest:%H:%M})")
+                         f"({earliest:%H:%M}-{latest:%H:%M}){note}")
     if t.party_size < 1:
         raise ValueError(f"target {t.name!r}: party_size must be at least 1, got {t.party_size!r}")
     if (t.next_days is not None and t.next_days < 0) or t.next_days_from < 0:
@@ -237,12 +241,9 @@ def _parse_release(raw: dict, where: str = "target") -> Release:
 
 
 def _parse_gap(value) -> tuple[int, int]:
-    try:
-        if isinstance(value, (str, bytes, dict)) or any(isinstance(x, bool) for x in value):
-            raise TypeError
-        lo, hi = (int(x) for x in value)
-    except (TypeError, ValueError):
-        raise ValueError(f"page_gap_seconds must be [min, max], got {value!r}") from None
+    if isinstance(value, (str, bytes, dict)) or not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError(f"page_gap_seconds must be [min, max], got {value!r}")
+    lo, hi = (_int(x, "settings.page_gap_seconds", None) for x in value)  # whole seconds only: no 2.5, no true
     if not 0 <= lo <= hi:
         raise ValueError(f"page_gap_seconds must be [min, max] with 0 <= min <= max, got {value!r}")
     return lo, hi
