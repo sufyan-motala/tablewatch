@@ -1,0 +1,15 @@
+<!-- Synthetic fake restaurant page, served only from 127.0.0.1 by the e2e harness. Not a live capture.
+     Three tables on {{DATE}}; each links to the (fake) booking form on the same origin. -->
+<html><head><title>Some Restaurant - Toronto, ON | OpenTable</title></head><body>
+<header><button aria-label="Account">Hi, Sam</button></header>
+<h1>Some Restaurant</h1>
+<section id="widget"><h2>Make a reservation</h2>
+  <select data-test="party-size-picker"><option>2</option></select>
+  <div data-test="time-slots">
+    <a href="/booking/details?rid=1&amp;covers=2&amp;datetime={{DATE}}T18%3A30">6:30 PM</a>
+    <a href="/booking/details?rid=1&amp;covers=2&amp;datetime={{DATE}}T19%3A00">7:00 PM</a>
+    <a href="/booking/details?rid=1&amp;covers=2&amp;datetime={{DATE}}T19%3A30">7:30 PM</a>
+  </div>
+</section>
+<p>Some Restaurant is a make-believe place used by tablewatch's end-to-end test.</p>
+</body></html>
