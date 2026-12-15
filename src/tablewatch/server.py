@@ -5,7 +5,8 @@ check, remembers bookings, logs everything (`docker compose logs`) and sends ale
 
   GET  /plan    what to check this round
   POST /event   everything the browser does
-  GET  /status  mode, ledger, last browser activity, `stale` (read by the extension)
+  GET  /status  mode, ledger, last browser activity, `stale`, per-target last poll / last error
+                (read by the extension)
   GET  /health  liveness for the Docker healthcheck (no auth)
 
 Everything but /health needs `X-Tablewatch: 1` and a localhost Host header. A web page can't send a
@@ -15,9 +16,10 @@ from __future__ import annotations
 
 import json
 import logging
+import re
 import threading
 import time as _time
-from datetime import date, datetime, timedelta
+from datetime import date, datetime, timedelta, timezone
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from urllib.parse import urlsplit
 
@@ -38,6 +40,7 @@ QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long befor
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 MAX_BODY = 256 * 1024  # bytes; real events are a few KB (the largest carries 3000 chars of markup)
 REQUEST_TIMEOUT = 30  # seconds a connection may sit idle mid-request before it is dropped
+MAX_ERROR = 200  # chars of an error message kept for /status
 MAX_STR = 8000  # chars per string field, so one event can't flood the logs or alerts
 
 
@@ -137,6 +140,16 @@ def _clip(s: str) -> str:
     return s if len(s) <= MAX_STR else s[:MAX_STR] + "...[truncated]"
 
 
+def _iso(ts: float) -> str:
+    return datetime.fromtimestamp(ts, timezone.utc).isoformat(timespec="seconds")
+
+
+def _short_error(text: str) -> str:
+    """An error message safe to show in /status: URLs (which can carry tokens) removed, clipped."""
+    text = re.sub(r"https?://\S+", "<url>", text or "")
+    return text if len(text) <= MAX_ERROR else text[:MAX_ERROR] + "..."
+
+
 def clean_event(ev: dict) -> dict:
     """Coerce the fields _tab_event reads to the types it expects, so a malformed event is logged
     instead of raising halfway through (and losing, say, a "booked" record)."""
@@ -175,6 +188,9 @@ class EventHandler:
         self.reset_streak = 0  # broken pages in a row
         self.login_paused = False
         self.last_login_alert = self.last_blocked_alert = 0.0
+        # Only configured target names are ever keys, so this can't grow from what the browser sends.
+        self.activity: dict[str, dict] = {t.name: {"last_poll": None, "last_error": None}
+                                          for t in cfg.targets}
 
     def _alert(self, title: str, message: str, priority: int, tag: str, **kw) -> None:
         notify(self.cfg.settings, Alert(title, message, priority, [tag], **kw))
@@ -219,6 +235,8 @@ class EventHandler:
         self.stale_at = self.recovered_at = None
         self.recovery_failed_warned = self.no_recovery_warned = False
         self.stopped = kind == "stopped"
+
+        self._record_activity(kind, name, ev)
 
         match kind:
             case "hello":
@@ -309,6 +327,24 @@ class EventHandler:
                 return {"ok": False, "error": f"unknown event type {kind!r}"}
         return {"ok": True, "booked": self.booked.has(name)}
 
+    def _record_activity(self, kind: str | None, name: str, ev: dict) -> None:
+        """Per-target last poll and last error for /status. Unknown target names are ignored.
+
+        A poll is a `check` event that read a real page (not `broken`). A `reset` (broken page) or
+        `failed` (booking failed) event is that target's last error. The error stays until the next
+        successful poll of the same target clears it.
+        """
+        a = self.activity.get(name)
+        if a is None:
+            return
+        now = _time.time()
+        if kind == "check" and not ev.get("broken"):
+            a["last_poll"], a["last_error"] = _iso(now), None
+        elif kind == "reset":
+            a["last_error"] = {"at": _iso(now), "message": _short_error(ev.get("reason") or "broken page")}
+        elif kind == "failed":
+            a["last_error"] = {"at": _iso(now), "message": _short_error(ev.get("message") or "booking failed")}
+
     def _on_check(self, ev: dict, name: str, slot: str, href: str | None, where: str) -> None:
         if ev.get("broken"):
             return  # the "reset" event that follows explains it
@@ -374,6 +410,11 @@ class EventHandler:
         else:
             (blog.warning if kind == "warn" else blog.info)("extension: %s", msg)
         return {"ok": True}
+
+    def target_activity(self) -> dict:
+        with self.lock:
+            return {n: {"last_poll": a["last_poll"], "last_error": dict(a["last_error"]) if a["last_error"] else None}
+                    for n, a in self.activity.items()}
 
     def is_stale(self) -> bool:
         """The bot tab was running but has gone quiet (closed, hung, Mac asleep), and not because of Stop."""
@@ -454,11 +495,13 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
                     plan = build_plan(cfg, booked, datetime.now(cfg.settings.tz).replace(tzinfo=None))
                 self._send(200, plan)
             elif self.path == "/status":
+                activity = events.target_activity()  # takes events.lock itself (not reentrant)
                 with events.lock:
                     status = {
                         "mode": cfg.settings.mode,
                         "booked": json.loads(json.dumps(booked.data)),
                         "targets": [t.name for t in cfg.targets],
+                        "target_activity": activity,
                         "browser_last_seen_seconds_ago":
                             None if events.last_seen is None else round(_time.time() - events.last_seen),
                         "last_event": events.last_event,

@@ -412,3 +412,75 @@ def test_sites():
         _target(next_days=1, url="https://example.com/r/x")
     from tablewatch.sites import label
     assert label("opentable") == "OpenTable" and label(None) == "the booking site"
+
+
+# ---- /status: per-target last poll and last error
+def _check_ev(name="a", **kw):
+    return {"type": "check", "target": name, "date": "2026-11-10", "container_found": True, **kw}
+
+
+def test_activity_starts_empty_for_configured_targets_only(cfg):
+    ev = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    assert ev.target_activity() == {"a": {"last_poll": None, "last_error": None},
+                                    "b": {"last_poll": None, "last_error": None}}
+
+
+def test_poll_recorded(cfg, sent):
+    ev = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    ev.handle(_check_ev("a"))
+    act = ev.target_activity()
+    assert act["a"]["last_poll"].endswith("+00:00") and act["a"]["last_error"] is None
+    assert act["b"]["last_poll"] is None
+    ev.handle(_check_ev("b", broken="Access Denied"))  # a broken page isn't a poll
+    assert ev.target_activity()["b"]["last_poll"] is None
+
+
+def test_error_recorded_then_cleared_by_next_good_poll(cfg, sent):
+    ev = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    ev.handle({"type": "reset", "target": "a", "reason": "Access Denied https://x.test/?token=SECRET",
+               "attempt": 1, "backoff_minutes": 5, "cleared": True})
+    err = ev.target_activity()["a"]["last_error"]
+    assert err["message"] == "Access Denied <url>" and "SECRET" not in str(err) and err["at"]
+    ev.handle({"type": "failed", "target": "a", "slot": "2026-11-10T19:00", "message": "x" * 1000})
+    assert len(ev.target_activity()["a"]["last_error"]["message"]) <= server_mod.MAX_ERROR + 3
+    ev.handle(_check_ev("b"))  # another target's poll doesn't clear it
+    assert ev.target_activity()["a"]["last_error"] is not None
+    ev.handle(_check_ev("a"))
+    assert ev.target_activity()["a"]["last_error"] is None and ev.target_activity()["a"]["last_poll"]
+
+
+def test_error_kept_after_untargeted_error(cfg, sent):
+    ev = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    ev.handle({"type": "reset", "target": "a", "reason": "Access Denied"})
+    ev.handle({"type": "error", "message": "boom"})
+    assert ev.target_activity()["a"]["last_error"]["message"] == "Access Denied"
+
+
+def test_unknown_target_ignored(cfg, sent):
+    ev = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    for name in ("nope", "?", "z" * 5000):
+        ev.handle(_check_ev(name))
+        ev.handle({"type": "failed", "target": name, "message": "m"})
+    assert set(ev.target_activity()) == {"a", "b"}
+    assert all(v == {"last_poll": None, "last_error": None} for v in ev.target_activity().values())
+
+
+def test_status_http_has_activity_and_old_keys(cfg, sent):
+    httpd, ev = server_mod.make_server(cfg, port=0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    port = httpd.server_address[1]
+    try:
+        def call(path, body=None):
+            req = urllib.request.Request(f"http://127.0.0.1:{port}{path}", headers={"X-Tablewatch": "1"},
+                                         data=None if body is None else json.dumps(body).encode())
+            with urllib.request.urlopen(req) as r:
+                return json.loads(r.read())
+        call("/event", _check_ev("a"))
+        st = call("/status")
+        assert {"mode", "booked", "targets", "browser_last_seen_seconds_ago", "last_event", "stale",
+                "stopped", "stale_after_seconds", "origins"} <= set(st)
+        assert st["targets"] == ["a", "b"]
+        assert st["target_activity"]["a"]["last_poll"] and st["target_activity"]["b"]["last_poll"] is None
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
