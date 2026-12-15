@@ -143,3 +143,76 @@ def test_bad_event_over_http_gets_a_response(srv):
     port, events = srv
     status, resp = _post(port, json.dumps({"type": "reset", "target": "a", "attempt": "x"}).encode())
     assert status == 200 and resp["ok"]
+
+
+# ---- hardening: extension id, socket timeout, ledger lock
+@pytest.fixture
+def srv_pinned(cfg, sent):
+    cfg.settings.extension_id = "abcdefghijklmnopabcdefghijklmnop"
+    httpd, events = server_mod.make_server(cfg, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    yield httpd.server_address[1], events
+    httpd.shutdown()
+    httpd.server_close()
+
+
+def test_pinned_extension_id_only(srv_pinned):
+    port, _ = srv_pinned
+    body = json.dumps({"type": "hello"}).encode()
+    mine = "chrome-extension://abcdefghijklmnopabcdefghijklmnop"
+    assert _post(port, body, headers={"Origin": mine})[0] == 200
+    assert _post(port, body, headers={"Origin": mine + "/"})[0] == 200
+    assert _post(port, body, headers={"Origin": "chrome-extension://zzzzzzzzzzzzzzzzzzzzzzzzzzzzzzzz"})[0] == 403
+    assert _post(port, body, headers={"Origin": mine + ".evil.example"})[0] == 403
+    assert _post(port, body, headers={"Origin": "https://evil.example"})[0] == 403
+    assert _post(port, body, headers={"Origin": "http://127.0.0.1:8765"})[0] == 200
+    assert _post(port, body)[0] == 200
+
+
+def test_extension_id_from_env_and_yaml(tmp_path, monkeypatch):
+    from tablewatch.config import load_config
+    p = tmp_path / "c.yaml"
+    p.write_text("settings:\n  extension_id: yamlid\ntargets:\n  - {name: a, url: 'https://www.opentable.com/r/x', party_size: 2, next_days: 1}\n")
+    monkeypatch.delenv("TABLEWATCH_EXTENSION_ID", raising=False)
+    assert load_config(p).settings.extension_id == "yamlid"
+    monkeypatch.setenv("TABLEWATCH_EXTENSION_ID", "envid")
+    assert load_config(p).settings.extension_id == "envid"
+
+
+def test_stalled_connection_is_dropped(cfg, sent, monkeypatch):
+    import socket
+    import time
+    monkeypatch.setattr(server_mod, "REQUEST_TIMEOUT", 0.3)
+    httpd, _ = server_mod.make_server(cfg, "127.0.0.1", 0)
+    threading.Thread(target=httpd.serve_forever, daemon=True).start()
+    try:
+        s = socket.create_connection(("127.0.0.1", httpd.server_address[1]))
+        s.settimeout(3)
+        s.sendall(b"POST /event HTTP/1.1\r\nHost: localhost\r\n")  # never finishes the headers
+        t0 = time.time()
+        assert s.recv(1024) == b""  # server closed it
+        assert time.time() - t0 < 2
+        s.close()
+    finally:
+        httpd.shutdown()
+        httpd.server_close()
+
+
+@pytest.mark.parametrize("path", ["/plan", "/status"])
+def test_ledger_reads_take_the_writer_lock(srv, path):
+    port, events = srv
+    result = []
+
+    def get():
+        conn = http.client.HTTPConnection("127.0.0.1", port, timeout=10)
+        conn.request("GET", path, headers={"X-Tablewatch": "1"})
+        result.append(conn.getresponse().status)
+        conn.close()
+
+    with events.lock:  # a writer is mid-update
+        th = threading.Thread(target=get)
+        th.start()
+        th.join(0.5)
+        assert th.is_alive() and not result, f"{path} read the ledger without the lock"
+    th.join(5)
+    assert result == [200]

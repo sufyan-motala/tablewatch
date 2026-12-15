@@ -13,6 +13,7 @@ settings:
   # ntfy_server: https://ntfy.sh   # or your self-hosted server
   # ntfy_token: tk_...             # only for access-controlled topics (env NTFY_TOKEN overrides)
   webhook_url: null            # Slack/Discord incoming webhook
+  # extension_id: abcdefghijklmnopabcdefghijklmnop  # your tablewatch extension id (chrome://extensions); only it may call the server (or TABLEWATCH_EXTENSION_ID)
 
 # Rules (all checked at startup; a bad value stops the program with a message naming the field):
 #  - Quote every time: "19:30". YAML reads an unquoted 19:30 as the number 1170;

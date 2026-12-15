@@ -138,6 +138,7 @@ class Settings:
     ntfy_server: str = "https://ntfy.sh"
     ntfy_token: str | None = None  # only for access-controlled topics / self-hosted servers
     webhook_url: str | None = None
+    extension_id: str | None = None  # only this chrome-extension:// origin may call the server
 
     @property
     def tz(self) -> ZoneInfo:
@@ -278,6 +279,7 @@ def load_config(path: str | Path) -> Config:
         ntfy_server=s.get("ntfy_server", Settings.ntfy_server),
         ntfy_token=env("NTFY_TOKEN") or s.get("ntfy_token"),
         webhook_url=s.get("webhook_url"),
+        extension_id=env("TABLEWATCH_EXTENSION_ID") or s.get("extension_id"),
     )
     if settings.mode not in MODES:
         raise ValueError(f"settings.mode must be one of {MODES}, got {settings.mode!r}")

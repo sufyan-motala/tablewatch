@@ -37,6 +37,7 @@ LOGIN_ALERT_EVERY = 30 * 60
 QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long before a release
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 MAX_BODY = 256 * 1024  # bytes; real events are a few KB (the largest carries 3000 chars of markup)
+REQUEST_TIMEOUT = 30  # seconds a connection may sit idle mid-request before it is dropped
 MAX_STR = 8000  # chars per string field, so one event can't flood the logs or alerts
 
 
@@ -415,6 +416,8 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
     events = EventHandler(cfg, booked)
 
     class Handler(BaseHTTPRequestHandler):
+        timeout = REQUEST_TIMEOUT  # a stalled client must not pin a handler thread forever
+
         def _send(self, code: int, body: dict) -> None:
             data = json.dumps(body, default=str).encode()
             self.send_response(code)
@@ -426,9 +429,13 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
         def _authorized(self) -> bool:
             host = (self.headers.get("Host") or "").rsplit(":", 1)[0]
             # Defence in depth: browsers send Origin on cross-origin requests. Allow none (curl, the
-            # healthcheck), the extension's chrome-extension:// origin and localhost; refuse web pages.
+            # healthcheck), our own extension's chrome-extension:// origin (any extension if
+            # settings.extension_id isn't set) and localhost; refuse web pages.
             origin = self.headers.get("Origin")
-            origin_ok = (origin is None or origin.startswith("chrome-extension://")
+            ext = cfg.settings.extension_id
+            origin_ok = (origin is None
+                         or (origin.rstrip("/") == f"chrome-extension://{ext}" if ext
+                             else origin.startswith("chrome-extension://"))
                          or urlsplit(origin).netloc.rsplit(":", 1)[0] in LOCAL_HOSTS)
             if self.headers.get("X-Tablewatch") == "1" and host in LOCAL_HOSTS and origin_ok:
                 return True
@@ -443,20 +450,24 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
             if not self._authorized():
                 return
             if self.path == "/plan":
-                self._send(200, build_plan(cfg, booked, datetime.now(cfg.settings.tz).replace(tzinfo=None)))
+                with events.lock:  # same lock the ledger writer holds
+                    plan = build_plan(cfg, booked, datetime.now(cfg.settings.tz).replace(tzinfo=None))
+                self._send(200, plan)
             elif self.path == "/status":
-                self._send(200, {
-                    "mode": cfg.settings.mode,
-                    "booked": booked.data,
-                    "targets": [t.name for t in cfg.targets],
-                    "browser_last_seen_seconds_ago":
-                        None if events.last_seen is None else round(_time.time() - events.last_seen),
-                    "last_event": events.last_event,
-                    "stale": events.is_stale(),
-                    "stopped": events.stopped,
-                    "stale_after_seconds": STALE_AFTER,
-                    "origins": sorted({urlsplit(t.url)._replace(path="", query="", fragment="").geturl() for t in cfg.targets}),
-                })
+                with events.lock:
+                    status = {
+                        "mode": cfg.settings.mode,
+                        "booked": json.loads(json.dumps(booked.data)),
+                        "targets": [t.name for t in cfg.targets],
+                        "browser_last_seen_seconds_ago":
+                            None if events.last_seen is None else round(_time.time() - events.last_seen),
+                        "last_event": events.last_event,
+                        "stale": events.is_stale(),
+                        "stopped": events.stopped,
+                        "stale_after_seconds": STALE_AFTER,
+                        "origins": sorted({urlsplit(t.url)._replace(path="", query="", fragment="").geturl() for t in cfg.targets}),
+                    }
+                self._send(200, status)
             else:
                 self._send(404, {"error": "not found"})
 
@@ -511,6 +522,9 @@ def _log_startup(cfg: Config, booked: BookedStore, host: str, port: int) -> None
                      t.release.retry_seconds)
             if t.weekdays is not None and release_day(t.release, start).weekday() not in t.weekdays:
                 log.info("  target %-24s that day is excluded by weekdays: this window is skipped", t.name)
+    if not s.extension_id:
+        log.warning("settings.extension_id is not set: any installed Chrome extension may call this server. "
+                    "Set it (or TABLEWATCH_EXTENSION_ID) to your tablewatch extension's id (chrome://extensions).")
     log.info("waiting for the browser - press Start on the tablewatch bar on a restaurant site")
 
 
