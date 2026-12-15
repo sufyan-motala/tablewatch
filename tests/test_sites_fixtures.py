@@ -227,3 +227,22 @@ def test_malformed_event_fields_are_coerced(handler, alerts):
     res = handler.handle({"type": "check", "target": "a", "date": "2026-12-20", "container_found": True,
                           "shown": "x", "acceptable": "nope", "boxes": 5, "slot": 7})
     assert res["ok"] is True
+
+
+@pytest.mark.parametrize("url", [
+    "https://opentable.com.evil.example/r/x", "https://www.opentable.com.evil.example/r/x",
+    "https://opentable.evil.example/r/x", "https://evil.example/opentable.com",
+    "https://opentable.com@evil.example/r/x", "https://www.opentable.evil/r/x", "https://opentable.zip/r/x",
+])
+def test_site_for_rejects_lookalike_hosts(url):
+    with pytest.raises(ValueError, match="no site adapter"):
+        site_for(url)
+
+
+@pytest.mark.parametrize("host", [
+    "opentable.com", "www.opentable.com", "www.opentable.ca", "www.opentable.co.uk", "www.opentable.com.au",
+    "www.opentable.ie", "www.opentable.de", "www.opentable.nl", "www.opentable.es", "www.opentable.it",
+    "www.opentable.jp", "www.opentable.com.mx", "www.opentable.hk", "www.opentable.sg", "www.opentable.ae",
+])
+def test_site_for_every_extension_domain(host):  # the domains in extension/manifest.json
+    assert site_for(f"https://{host}/r/x").name == "opentable"
