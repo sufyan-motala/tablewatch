@@ -249,7 +249,7 @@
     name: "opentable",
     label: "OpenTable",
     home: "https://www.opentable.com",
-    matches: (loc) => /(^|\.)opentable\./.test(loc.hostname) || loc.hostname === "cdn.otstatic.com",
+    matches: (loc) => /^(?:[a-z0-9-]+\.)*opentable\.(?:com|ca|co\.uk|com\.au|ie|de|nl|es|it|jp|com\.mx|hk|sg|ae)$/.test(loc.hostname) || loc.hostname === "cdn.otstatic.com",
     isBusyPage: (loc) => loc.hostname === "cdn.otstatic.com",
 
     readSlots(check) {

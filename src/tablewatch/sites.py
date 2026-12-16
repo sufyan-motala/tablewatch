@@ -31,7 +31,10 @@ def _opentable_url(url: str, party_size: int, when: str) -> str:
 
 
 SITES = [
-    Site("opentable", "OpenTable", re.compile(r"(^|\.)opentable\."), _opentable_url),
+    # Anchored at both ends, TLDs as in extension/manifest.json: "opentable.com.evil.example" must not match.
+    Site("opentable", "OpenTable",
+         re.compile(r"^(?:[a-z0-9-]+\.)*opentable\.(?:com|ca|co\.uk|com\.au|ie|de|nl|es|it|jp|com\.mx|hk|sg|ae)$"),
+         _opentable_url),
 ]
 
 

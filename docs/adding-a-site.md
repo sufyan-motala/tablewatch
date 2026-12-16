@@ -16,8 +16,11 @@ def _example_url(url: str, party_size: int, when: str) -> str:
     return f"{url}?{urlencode(q)}"
 
 SITES = [
-    Site("opentable", "OpenTable", re.compile(r"(^|\.)opentable\."), _opentable_url),
-    Site("example", "Example", re.compile(r"(^|\.)example\.com$"), _example_url),
+    # Anchor both ends so lookalikes such as "example.com.evil.example" don't match.
+    Site("opentable", "OpenTable",
+         re.compile(r"^(?:[a-z0-9-]+\.)*opentable\.(?:com|ca|co\.uk|com\.au|ie|de|nl|es|it|jp|com\.mx|hk|sg|ae)$"),
+         _opentable_url),
+    Site("example", "Example", re.compile(r"^(?:[a-z0-9-]+\.)*example\.com$"), _example_url),
 ]
 ```
 
@@ -32,7 +35,7 @@ so the extension can read the slots without filling in a form. Add a test to `te
     name: "example",                     // same as in sites.py
     label: "Example",
     home: "https://www.example.com",     // a page the bot can resume from
-    matches: (loc) => /(^|\.)example\.com$/.test(loc.hostname),
+    matches: (loc) => /^(?:[a-z0-9-]+\.)*example\.com$/.test(loc.hostname),
     isBusyPage: (loc) => false,          // optional: the site's "too busy" page
 
     // One look at the restaurant page for check.date. content.js calls it every 400 ms until slots
