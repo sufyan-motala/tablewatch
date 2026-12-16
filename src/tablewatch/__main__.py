@@ -14,7 +14,7 @@ import yaml
 from .config import Config, load_config
 from .notify import Alert, flush, notify
 from .server import NO_RECOVERY_AFTER, RECOVERY_GRACE, STALE_AFTER, EventHandler, build_plan, serve
-from .store import BookedStore
+from .store import BookedStore, LedgerError
 
 
 def main() -> None:
@@ -44,13 +44,16 @@ def main() -> None:
     if args.data_dir:
         cfg.settings.data_dir = args.data_dir
 
-    if args.cmd == "serve":
-        serve(cfg, args.host, args.port)
-    elif args.cmd == "plan":
-        now = datetime.now(cfg.settings.tz).replace(tzinfo=None)
-        print(json.dumps(build_plan(cfg, BookedStore(cfg.settings.booked_path), now), indent=2))
-    else:
-        _notify_test(cfg, args.all)
+    try:
+        if args.cmd == "serve":
+            serve(cfg, args.host, args.port)
+        elif args.cmd == "plan":
+            now = datetime.now(cfg.settings.tz).replace(tzinfo=None)
+            print(json.dumps(build_plan(cfg, BookedStore(cfg.settings.booked_path), now), indent=2))
+        else:
+            _notify_test(cfg, args.all)
+    except LedgerError as e:
+        raise SystemExit(f"tablewatch: {e}") from None
 
 
 def _notify_test(cfg: Config, preview_all: bool) -> None:

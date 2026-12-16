@@ -1,12 +1,15 @@
 """The bookings ledger, the alert payloads and site URLs. No network: _post is replaced."""
 import json
+import re
 from datetime import datetime
+
+import pytest
 
 from tablewatch import notify as notify_mod
 from tablewatch.config import Settings
 from tablewatch.notify import Alert
 from tablewatch.sites import site_for
-from tablewatch.store import BookedStore
+from tablewatch.store import BookedStore, LedgerError
 
 
 def test_ledger_survives_a_restart(tmp_path):
@@ -27,6 +30,28 @@ def test_ledger_keeps_earlier_bookings(tmp_path):
     s = BookedStore(path)
     s.add("b", datetime(2026, 12, 2, 19, 0), "u2")
     assert set(json.loads(path.read_text())) == {"a", "b"}
+
+
+@pytest.mark.parametrize("text, why", [
+    ("{not json", "is not valid JSON (line 1, column 2"),
+    ("", "is not valid JSON"),
+    ('["a"]', "should hold a JSON object of target name -> booking, not a list"),
+])
+def test_unreadable_ledger_is_refused_not_treated_as_empty(tmp_path, text, why):
+    # an empty ledger would mean "nothing booked yet" and the bot could book a target twice
+    path = tmp_path / "booked.json"
+    path.write_text(text)
+    with pytest.raises(LedgerError, match=re.escape(why)):
+        BookedStore(path)
+    assert path.read_text() == text  # left as is for the user to fix
+
+
+def test_hand_edited_entry_without_a_slot_still_counts_as_booked(tmp_path):
+    path = tmp_path / "booked.json"
+    path.write_text('{"a": {"url": "u"}, "b": true}')
+    s = BookedStore(path)
+    assert s.has("a") and s.has("b")
+    assert s.slot("a") == "?" and s.slot("b") == "?" and s.slot("missing") == "?"
 
 
 def _capture(monkeypatch):
