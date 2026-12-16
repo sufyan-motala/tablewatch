@@ -1,5 +1,6 @@
 """The `tablewatch` CLI: plan, notify-test, argument/env handling. No network: notify is replaced."""
 import json
+import os
 import sys
 from datetime import datetime
 
@@ -186,3 +187,25 @@ def test_plan_with_entries_missing_keys_does_not_crash(config, tmp_path, monkeyp
     run(monkeypatch, "plan", "--config", str(config), "--data-dir", str(tmp_path / "data"))
     plan = json.loads(capsys.readouterr().out)  # both targets count as booked
     assert plan["checks"] == []
+
+
+@pytest.mark.skipif(not hasattr(os, "geteuid") or os.geteuid() == 0, reason="root can write anywhere")
+def test_serve_refuses_to_start_with_an_unwritable_data_dir(config, tmp_path, monkeypatch):
+    # e.g. ./data owned by root (an older image) while the container runs as uid 1000: a booking would
+    # go through but never reach booked.json, so the target could be booked again. Fail at startup.
+    data = tmp_path / "data"
+    data.mkdir()
+    data.chmod(0o500)
+    try:
+        with pytest.raises(SystemExit, match=r"can't write to .*data.*TABLEWATCH_UID") as e:
+            run(monkeypatch, "serve", "--config", str(config), "--data-dir", str(data), "--port", "0")
+        assert isinstance(e.value.code, str)  # a message, not a traceback
+        assert list(data.iterdir()) == []  # no probe file left behind
+    finally:
+        data.chmod(0o700)
+
+
+def test_serve_writability_check_leaves_no_probe_behind(tmp_path):
+    store = BookedStore(tmp_path / "new" / "booked.json")
+    store.check_writable()  # creates the directory, like add() would
+    assert list((tmp_path / "new").iterdir()) == []

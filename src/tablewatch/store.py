@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 from datetime import datetime
 from pathlib import Path
 
@@ -39,6 +40,20 @@ class BookedStore:
 
     def has(self, name: str) -> bool:
         return name in self.data
+
+    def check_writable(self) -> None:
+        """Fail at startup, not at the first booking: add() runs after a real booking, and if it can't
+        write the ledger the booking goes unrecorded and the target could be booked again."""
+        d = self.path.parent
+        try:
+            d.mkdir(parents=True, exist_ok=True)
+            probe = d / f".write-test-{os.getpid()}"
+            probe.write_text("")
+            probe.unlink()
+        except OSError as e:
+            raise LedgerError(f"can't write to {d}: {e.strerror or e}. The server runs as uid {os.getuid()}: "
+                              "make the data directory writable by it (Docker: set TABLEWATCH_UID/TABLEWATCH_GID "
+                              "in .env to `id -u`/`id -g`, or chown the data directory)") from None
 
     def add(self, name: str, when: datetime) -> None:
         self.data[name] = {"slot": when.isoformat(), "booked_at": datetime.now().isoformat()}

@@ -408,6 +408,7 @@ class EventHandler:
 # ---------------------------------------------------------------- http
 def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple[ThreadingHTTPServer, EventHandler]:
     booked = BookedStore(cfg.settings.booked_path)
+    booked.check_writable()
     events = EventHandler(cfg, booked)
 
     class Handler(BaseHTTPRequestHandler):
