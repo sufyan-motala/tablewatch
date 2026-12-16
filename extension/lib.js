@@ -42,9 +42,21 @@ const TW = {
     else return null;
     return `${date}T${String(h).padStart(2, "0")}:${m[2]}`;
   },
-  // For comparing names: lowercase ASCII words.
-  norm: (x) => (x || "").toLowerCase().normalize("NFKD").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(),
+  // Slots worth acting on: on `c.date`, not before `notBefore` ("YYYY-MM-DDTHH:MM"), inside the
+  // check's earliest..latest, closest to `c.preferred` first (stable for ties).
+  filterSlots(slots, c, notBefore) {
+    const at = (s) => TW.mins(s.when.slice(11));
+    return slots
+      .filter((s) => s.when.slice(0, 10) === c.date && s.when >= notBefore &&
+                     at(s) >= TW.mins(c.earliest) && at(s) <= TW.mins(c.latest))
+      .sort((a, b) => Math.abs(at(a) - TW.mins(c.preferred)) - Math.abs(at(b) - TW.mins(c.preferred)));
+  },
+  // For comparing names: lowercase ASCII words (accents dropped, so "Rôtisserie" -> "rotisserie").
+  norm: (x) => (x || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(),
   isDisabled: (el) => el.disabled || el.getAttribute("aria-disabled") === "true",
   visible: (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length),
   inBar: (el) => !!el.closest("#tablewatch-bar"),  // the bot's own bar, not the site's UI
 };
+
+// Lets `node --test` load this file; in the browser `module` is undefined.
+if (typeof module !== "undefined") module.exports = TW;
