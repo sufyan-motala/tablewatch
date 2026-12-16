@@ -16,7 +16,7 @@ settings:
 targets:
   # Watch for last-minute cancellations over the next 3 days
   - name: carbone-this-weekend
-    url: https://www.opentable.com/r/carbone-new-york   # restaurant page URL
+    url: https://www.opentable.com/r/carbone-new-york   # restaurant page URL (?query and #fragment are dropped)
     party_size: 2
     next_days: 3               # today + next 2 days, rolls forward every day
     # next_days_from: 1        # start counting at tomorrow instead of today (0 = today)

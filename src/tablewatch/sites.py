@@ -17,12 +17,17 @@ class Site:
     name: str  # matches the extension adapter's name
     label: str  # for people: "OpenTable"
     host: re.Pattern[str]  # matched against the target URL's hostname
-    # (restaurant URL without query, party size, "YYYY-MM-DDTHH:MM" or "") -> page URL
+    # (restaurant URL without query or fragment, party size, "YYYY-MM-DDTHH:MM" or "") -> page URL
     page_url: Callable[[str, int, str], str]
 
 
+def base_url(url: str) -> str:
+    """The URL without its ?query and #fragment: "https://h/r/x?covers=2#menu" -> "https://h/r/x"."""
+    return urlsplit(url)._replace(query="", fragment="").geturl()
+
+
 def _opentable_url(url: str, party_size: int, when: str) -> str:
-    return f"{url}?" + urlencode({"covers": party_size, **({"dateTime": when[:16]} if when else {})})
+    return f"{base_url(url)}?" + urlencode({"covers": party_size, **({"dateTime": when[:16]} if when else {})})
 
 
 SITES = [

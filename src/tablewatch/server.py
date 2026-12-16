@@ -445,7 +445,7 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
                     "stale": events.is_stale(),
                     "stopped": events.stopped,
                     "stale_after_seconds": STALE_AFTER,
-                    "origins": sorted({urlsplit(t.url)._replace(path="").geturl() for t in cfg.targets}),
+                    "origins": sorted({urlsplit(t.url)._replace(path="", query="", fragment="").geturl() for t in cfg.targets}),
                 })
             else:
                 self._send(404, {"error": "not found"})
