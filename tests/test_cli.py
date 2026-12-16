@@ -64,7 +64,7 @@ def test_plan_prints_the_round_as_json(config, tmp_path, monkeypatch, capsys):
 
 
 def test_plan_skips_targets_in_the_data_dir_ledger(config, tmp_path, monkeypatch, capsys):
-    BookedStore(tmp_path / "data" / "booked.json").add("a", datetime(2026, 12, 24, 19), "u")
+    BookedStore(tmp_path / "data" / "booked.json").add("a", datetime(2026, 12, 24, 19))
     run(monkeypatch, "plan", "--config", str(config), "--data-dir", str(tmp_path / "data"))
     assert {c["target"] for c in json.loads(capsys.readouterr().out)["checks"]} == {"b"}
 

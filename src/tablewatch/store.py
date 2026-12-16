@@ -14,8 +14,8 @@ class BookedStore:
     def has(self, name: str) -> bool:
         return name in self.data
 
-    def add(self, name: str, when: datetime, url: str) -> None:
-        self.data[name] = {"slot": when.isoformat(), "booked_at": datetime.now().isoformat(), "url": url}
+    def add(self, name: str, when: datetime) -> None:
+        self.data[name] = {"slot": when.isoformat(), "booked_at": datetime.now().isoformat()}
         self.path.parent.mkdir(parents=True, exist_ok=True)
         tmp = self.path.with_suffix(".tmp")
         tmp.write_text(json.dumps(self.data, indent=2))

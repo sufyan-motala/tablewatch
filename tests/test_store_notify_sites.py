@@ -13,7 +13,7 @@ def test_ledger_survives_a_restart(tmp_path):
     path = tmp_path / "sub" / "booked.json"
     s = BookedStore(path)
     assert not s.has("a")
-    s.add("a", datetime(2026, 12, 24, 19, 30), "https://www.opentable.com/booking/x")
+    s.add("a", datetime(2026, 12, 24, 19, 30))
     assert s.has("a")
     again = BookedStore(path)  # a new process reads the same file
     assert again.has("a") and not again.has("b")
@@ -23,9 +23,9 @@ def test_ledger_survives_a_restart(tmp_path):
 
 def test_ledger_keeps_earlier_bookings(tmp_path):
     path = tmp_path / "booked.json"
-    BookedStore(path).add("a", datetime(2026, 12, 1, 19, 0), "u1")
+    BookedStore(path).add("a", datetime(2026, 12, 1, 19, 0))
     s = BookedStore(path)
-    s.add("b", datetime(2026, 12, 2, 19, 0), "u2")
+    s.add("b", datetime(2026, 12, 2, 19, 0))
     assert set(json.loads(path.read_text())) == {"a", "b"}
 
 

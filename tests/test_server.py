@@ -58,7 +58,7 @@ def test_plan(cfg):
     assert _target(next_days=1, seating=["Bar", "ANY"]).seating == ["bar", "any"]
     assert plan["not_before"] == "2026-11-10T17:05" and plan["mode"] == "rehearse"
 
-    booked.add("a", datetime(2026, 11, 10, 19, 0), "u")
+    booked.add("a", datetime(2026, 11, 10, 19, 0))
     plan = build_plan(cfg, booked, datetime(2026, 11, 10, 17, 5))
     assert [c["target"] for c in plan["checks"]] == ["b"]
 
@@ -216,7 +216,7 @@ def test_release_plan(tmp_path):
     assert _target(release=rel).release.days_ahead == 60
     with pytest.raises(ValueError):
         _target(release={**rel, "retry_seconds": 5})
-    booked.add("lil", datetime(2027, 1, 10, 19), "u")
+    booked.add("lil", datetime(2027, 1, 10, 19))
     assert build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))["checks"] == []
 
 

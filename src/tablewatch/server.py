@@ -280,7 +280,7 @@ class EventHandler:
                         when = datetime.fromisoformat(slot)
                     except ValueError:  # still record it: the ledger is what stops a double booking
                         when = datetime.now()
-                    self.booked.add(name, when, href or "")
+                    self.booked.add(name, when)  # no URL: it can carry a booking token
                     t = self._target(name)
                     terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
                     self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
@@ -308,6 +308,12 @@ class EventHandler:
     def _on_check(self, ev: dict, name: str, slot: str, href: str | None, where: str) -> None:
         if ev.get("broken"):
             return  # the "reset" event that follows explains it
+        # A slot no longer offered has closed (no slots box at all is how a fully booked day shows):
+        # forget its alerts so a reopening alerts again.
+        acceptable = (ev.get("acceptable") or []) if ev.get("container_found") else []
+        day = ev.get("date") or ""
+        self.alerted = {a for a in self.alerted
+                        if not (a[1] == name and day and a[2][:10] == day and a[2] not in acceptable)}
         if not ev.get("container_found"):
             blog.warning("%s: no time slots on page (title=%r). Fully booked, page didn't load, or the site "
                          "changed its markup (see its adapter in extension/sites/). url=%s",
@@ -319,10 +325,6 @@ class EventHandler:
             if len(ev.get("boxes") or []) > 1:
                 blog.info("%s: times boxes on page: %s", where, ev["boxes"])
             acceptable = ev.get("acceptable") or []
-            # A slot that is no longer offered has closed: forget its alerts so a reopening alerts again.
-            day = ev.get("date") or ""
-            self.alerted = {a for a in self.alerted
-                            if not (a[1] == name and day and a[2][:10] == day and a[2] not in acceptable)}
             blog.info("%s: %d slots shown %s, %d in window %s%s", where, ev.get("shown", 0),
                       _times(ev.get("shown_times")), len(acceptable), _times(acceptable),
                       f" -> picked {slot[11:16]}" if slot else "")
