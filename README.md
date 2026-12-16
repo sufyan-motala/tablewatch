@@ -251,7 +251,19 @@ tabs can run a minute late); the Docker browser is never throttled.
 | Recovery didn't happen                                   | The worker's console: `chrome://extensions` → Developer mode → tablewatch → **service worker** |
 
 - `LOG_LEVEL=DEBUG docker compose up -d` also logs every HTTP request.
-- `curl -s -H 'X-Tablewatch: 1' 127.0.0.1:8765/status`: mode, bookings, last browser activity.
+- `curl -s -H 'X-Tablewatch: 1' 127.0.0.1:8765/status`: mode, bookings, last browser activity, and
+  `target_activity` (below).
+  - `target_activity.<target>.last_poll`: UTC time of that target's last `check` that read a real page
+    (`null` since the server started: it isn't saved across restarts). Stale for one target while
+    `browser_last_seen_seconds_ago` is small means the round skips it: it's booked, or in the quiet
+    minutes before a release.
+  - `target_activity.<target>.last_error`: `{at, message}` for the last `reset` (broken page, with its
+    reason) or `failed` (booking failed) event, or `null`. It's cleared by that target's next
+    successful poll, so a non-null value means the latest thing that happened to it was an error.
+    Messages have URLs removed and are cut at 200 chars; the full text is in the logs. Script errors
+    (`script error ...`) carry no target, so they appear only in `last_event` and the logs.
+  - Only targets in your config appear; events naming other targets are ignored. `targets` is still
+    the plain list of names.
 - `docker compose run --rm server tablewatch plan`: the current round of checks.
 
 ## Development
