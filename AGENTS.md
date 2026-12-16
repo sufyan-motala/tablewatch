@@ -10,6 +10,9 @@ what it does and docs/adding-a-site.md for the site-adapter design.
 - `extension/`: Chrome MV3 extension, plain JS, no build step. `content.js` is the site-neutral bot,
   `sites/*.js` one adapter per site, `lib.js` the adapter registry and interface, `background.js` the
   service worker.
+- `skills/tablewatch/SKILL.md`: the Hermes Agent skill (install: `hermes skills install
+  sufyan-motala/tablewatch/skills/tablewatch`). Keep it in step with the config options, `/status` fields
+  and safety rules; it must stay free of machine-specific paths.
 - `browser/`: Docker image for the bundled Chromium. `tests/`: pytest.
 
 ## Commands

@@ -185,6 +185,21 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
 time and party size, in case the link expired) buttons. Each slot alerts once.
 
+## Use it from Hermes
+
+[Hermes Agent](https://hermes-agent.nousresearch.com) users can drive tablewatch from chat: "watch Carbone
+for 2 on Feb 14, 6 to 9pm", "what is it watching?", "is the bot still checking?". Install the skill:
+
+```bash
+hermes skills install sufyan-motala/tablewatch/skills/tablewatch
+```
+
+Then tell Hermes where your tablewatch folder is. The skill edits `config.yaml`, validates it with
+`tablewatch plan`, restarts the server and reads `/status` and the logs. It works only when Hermes runs
+on the same machine as the server (the server listens on localhost), and you still do the one-time
+sign-in at <http://localhost:6080>. The skill never switches to `book` mode unless you ask for it in
+that conversation, and keeps the pacing limits. Its rules are in [skills/tablewatch/SKILL.md](skills/tablewatch/SKILL.md).
+
 ## What it does when things go wrong
 
 ### Signed out
