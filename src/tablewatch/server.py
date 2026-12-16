@@ -171,12 +171,34 @@ def clean_event(ev: dict) -> dict:
     return ev
 
 
+class _LockedAlerts:
+    """Context manager: hold `handler.lock`, buffer alerts, send them after the lock is released.
+    Not re-entrant (neither is the lock)."""
+
+    def __init__(self, handler):
+        self.h = handler
+
+    def __enter__(self):
+        self.h.lock.acquire()
+        self.h._tl.outbox = []
+
+    def __exit__(self, *exc):
+        outbox, self.h._tl.outbox = self.h._tl.outbox, None
+        self.h.lock.release()
+        for alert in outbox:  # outside the lock; one failing send must not drop the rest
+            try:
+                notify(self.h.cfg.settings, alert)
+            except Exception:  # noqa: BLE001
+                log.exception("sending alert %r failed", alert.title)
+
+
 class EventHandler:
     """What the browser reports -> logs, alerts, ledger. Kept apart from HTTP for testing."""
 
     def __init__(self, cfg: Config, booked: BookedStore):
         self.cfg, self.booked = cfg, booked
         self.lock = threading.Lock()
+        self._tl = threading.local()  # alerts queued while the lock is held, sent after it's released
         self.alerted: set[tuple[str, str, str]] = set()  # (kind, target, slot) already alerted
         self.last_seen: float | None = None  # last event from the bot tab
         self.last_event: dict | None = None
@@ -193,7 +215,18 @@ class EventHandler:
                                           for t in cfg.targets}
 
     def _alert(self, title: str, message: str, priority: int, tag: str, **kw) -> None:
-        notify(self.cfg.settings, Alert(title, message, priority, [tag], **kw))
+        """Queue an alert. It is sent by `_LockedAlerts.__exit__` once `self.lock` is released, so a slow or
+        blocked notifier can never hold up /status or the next event."""
+        alert = Alert(title, message, priority, [tag], **kw)
+        outbox = getattr(self._tl, "outbox", None)
+        if outbox is None:
+            notify(self.cfg.settings, alert)  # not under the lock: send now
+        else:
+            outbox.append(alert)
+
+    def _locked(self):
+        """`with self._locked():` takes the lock, collects alerts meanwhile, sends them after release."""
+        return _LockedAlerts(self)
 
     def _alert_once(self, kind: str, name: str, slot: str, *args, **kw) -> None:
         """One alert per (kind, target, slot): a slot that stays open doesn't re-alert every round."""
@@ -215,7 +248,7 @@ class EventHandler:
 
     def handle(self, ev: dict) -> dict:
         ev = clean_event(ev)
-        with self.lock:
+        with self._locked():
             if ev.get("source") == "extension":  # the background worker, not the bot tab
                 return self._extension_event(ev)
             return self._tab_event(ev)
@@ -424,7 +457,7 @@ class EventHandler:
 
     def check_stale(self) -> None:
         """Runs every minute: alert when the tab goes quiet, and when it doesn't come back."""
-        with self.lock:
+        with self._locked():
             now = _time.time()
             if self.stale_at is None and self.is_stale():
                 self.stale_at = now
