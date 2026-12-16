@@ -274,18 +274,18 @@ class EventHandler:
                                  f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.",
                                  URGENT, "warning", click=href, actions=self._book_actions(name, slot, href))
             case "booked":
-                blog.info("%s: BOOKED  %s", at, href or "")
+                blog.info("%s: BOOKED", at)  # no URL: it can carry a booking token
                 if not self.booked.has(name):
                     try:
                         when = datetime.fromisoformat(slot)
                     except ValueError:  # still record it: the ledger is what stops a double booking
                         when = datetime.now()
-                    self.booked.add(name, when, href or "")
+                    self.booked.add(name, when)  # no URL: it can carry a booking token
                     t = self._target(name)
                     terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
                     self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
                                 f"Check your email for the confirmation.{terms}",
-                                HIGH, "tada", click=href)
+                                HIGH, "tada")  # no click URL: ntfy topics may be public
             case "blocked":
                 blog.warning("%s busy page - browser backing off 5 min", sites.label(ev.get("site"), "site"))
                 if _time.time() - self.last_blocked_alert > BLOCKED_ALERT_EVERY:
@@ -308,6 +308,12 @@ class EventHandler:
     def _on_check(self, ev: dict, name: str, slot: str, href: str | None, where: str) -> None:
         if ev.get("broken"):
             return  # the "reset" event that follows explains it
+        # A slot no longer offered has closed (no slots box at all is how a fully booked day shows):
+        # forget its alerts so a reopening alerts again.
+        acceptable = (ev.get("acceptable") or []) if ev.get("container_found") else []
+        day = ev.get("date") or ""
+        self.alerted = {a for a in self.alerted
+                        if not (a[1] == name and day and a[2][:10] == day and a[2] not in acceptable)}
         if not ev.get("container_found"):
             blog.warning("%s: no time slots on page (title=%r). Fully booked, page didn't load, or the site "
                          "changed its markup (see its adapter in extension/sites/). url=%s",
