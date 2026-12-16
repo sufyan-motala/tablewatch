@@ -220,6 +220,50 @@ def test_release_plan(tmp_path):
     assert build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))["checks"] == []
 
 
+REL = {"days_ahead": 60, "at": "09:00", "retry_seconds": 30, "for_minutes": 5}  # 2026-11-11 -> Sun 2027-01-10
+
+
+def _rel_cfg(tmp_path, *targets):
+    return Config(Settings(data_dir=tmp_path, timezone="America/Toronto"), list(targets)), \
+        BookedStore(tmp_path / "booked.json")
+
+
+def test_release_skipped_on_excluded_weekday(tmp_path):
+    cfg, booked = _rel_cfg(tmp_path, _target(name="lil", next_days=2, weekdays=["fri", "sat"], release=REL))
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))
+    assert not plan["release"]
+    assert all(c["date"] != "2027-01-10" for c in plan["checks"])
+    # not paused before the window, no wake for a window that books nothing
+    assert build_plan(cfg, booked, datetime(2026, 11, 11, 8, 57))["wake_at"] is None
+
+
+def test_release_excluded_weekday_keeps_regular_checks_before_window(tmp_path):
+    # Wed 2026-11-11 is not in weekdays either, so use next_days over fri/sat only
+    cfg, booked = _rel_cfg(tmp_path, _target(name="lil", next_days=7, weekdays=["fri", "sat"], release=REL))
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 8, 57))
+    assert plan["checks"] and plan["wake_at"] is None and not plan["release"]
+
+
+def test_release_allowed_weekday(tmp_path):
+    cfg, booked = _rel_cfg(tmp_path, _target(name="lil", next_days=2, weekdays=["sun"], release=REL))
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))
+    assert plan["release"] and [c["date"] for c in plan["checks"]] == ["2027-01-10"]
+
+
+def test_release_weekdays_none_unchanged(tmp_path):
+    cfg, booked = _rel_cfg(tmp_path, _target(name="lil", next_days=2, release=REL))
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))
+    assert plan["release"] and [c["date"] for c in plan["checks"]] == ["2027-01-10"]
+
+
+def test_release_mixed_targets(tmp_path):
+    cfg, booked = _rel_cfg(tmp_path,
+                           _target(name="no", next_days=2, weekdays=["fri"], release=REL),
+                           _target(name="yes", next_days=2, weekdays=["sun"], release=REL))
+    plan = build_plan(cfg, booked, datetime(2026, 11, 11, 9, 0, 5))
+    assert plan["release"] and [c["target"] for c in plan["checks"]] == ["yes"]
+
+
 @pytest.mark.parametrize("rel, now, released", [
     # window 23:55-00:05: still open just after midnight, and it releases yesterday's date + days_ahead
     ({"at": "23:55", "for_minutes": 10}, datetime(2026, 11, 12, 0, 2), "2027-01-10"),
