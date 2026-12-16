@@ -17,5 +17,5 @@ RUN useradd --system --uid 1000 --no-create-home --shell /usr/sbin/nologin table
 USER 1000:1000
 VOLUME ["/data"]
 EXPOSE 8765
-HEALTHCHECK --interval=30s --timeout=5s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"
+HEALTHCHECK --interval=30s --timeout=5s --start-period=10s --start-interval=1s CMD python -c "import urllib.request; urllib.request.urlopen('http://127.0.0.1:8765/health', timeout=3)"
 CMD ["tablewatch", "serve", "--host", "0.0.0.0"]

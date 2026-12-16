@@ -38,7 +38,7 @@ services:
     # that are hard to enumerate; the profile volume and container fs stay writable.
     shm_size: 1gb         # Chromium crashes with the default 64m /dev/shm
     mem_limit: 3g         # includes the 1g shm
-    pids_limit: 512       # Chromium spawns many processes/threads
+    pids_limit: 2048      # counts threads: Chromium alone runs hundreds with a few tabs open
     cpus: 2
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     ports:

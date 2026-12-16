@@ -51,6 +51,9 @@ You need Docker (Docker Desktop on a Mac) and an account on the booking site.
 1. **Settings.** `cp .env.example .env` and set `TZ` to your timezone (the browser reports it to sites,
    and a mismatch with your location looks bot-like) and `TABLEWATCH_START_URL` to the booking site
    the browser opens on, e.g. `https://www.opentable.ca`.
+   The server runs as uid:gid 1000:1000 and writes `./data`; if `id -u` / `id -g` print something else
+   (or `./data` is root-owned from an older version), set `TABLEWATCH_UID` / `TABLEWATCH_GID` in `.env`
+   to them, or `sudo chown -R 1000:1000 data`.
 2. **Start** with the test config, which watches a big, easy-to-book Toronto steakhouse in `rehearse`
    mode (a commented-out NYC alternative is in the file):
 
@@ -213,6 +216,7 @@ tabs can run a minute late); the Docker browser is never throttled.
 | No tablewatch bar on the page                            | Extension not loaded, the tab was open before it was, or the site's domain isn't in `extension/manifest.json` |
 | `tablewatch extension unavailable ... reload this tab`   | The extension was reloaded after the page opened: reload the tab, press Start              |
 | `can't reach http://127.0.0.1:8765`                      | The server isn't running (`docker compose ps`)                                             |
+| `can't write to /data` and the server exits              | `./data` isn't owned by the server's user: set `TABLEWATCH_UID`/`TABLEWATCH_GID` in `.env` (Quick start step 1) |
 | `no time slots on page` on a normal-looking page         | Fully booked, or the site changed its markup: fix its adapter in `extension/sites/`        |
 | `0 slots shown` but the page shows times                 | Slot markup changed; the log line includes the markup                                      |
 | `seating options [...] -> none acceptable`               | Add the offered seating to the target's `seating`                                          |
