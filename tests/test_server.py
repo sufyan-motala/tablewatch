@@ -484,3 +484,90 @@ def test_status_http_has_activity_and_old_keys(cfg, sent):
     finally:
         httpd.shutdown()
         httpd.server_close()
+
+
+def _blocking_notify(monkeypatch):
+    """notify() that blocks until released, as a stuck notifier would; records what it was given."""
+    entered, release, titles = threading.Event(), threading.Event(), []
+
+    def slow(settings, alert):
+        titles.append(alert.title)
+        entered.set()
+        assert release.wait(5)
+
+    monkeypatch.setattr(server_mod, "notify", slow)
+    return entered, release, titles
+
+
+def test_alert_is_sent_outside_the_events_lock(cfg, monkeypatch):
+    entered, release, titles = _blocking_notify(monkeypatch)
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    ev = {"type": "found", "target": "a", "slot": "2026-11-20T19:30", "href": "https://x/y"}
+    t = threading.Thread(target=h.handle, args=(ev,))
+    t.start()
+    try:
+        assert entered.wait(5), "alert never sent"
+        # The notifier is stuck mid-send: the lock must be free so /status-style readers and the
+        # next event don't wait behind it.
+        assert h.lock.acquire(timeout=1), "events.lock is held while the alert is being sent"
+        h.lock.release()
+        assert h.is_stale() is False
+    finally:
+        release.set()
+        t.join(5)
+    assert titles == ["Table open at a"]
+
+
+def test_stale_alert_is_sent_outside_the_events_lock(cfg, monkeypatch):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "hello"})
+    h.last_seen -= server_mod.STALE_AFTER + 1
+    entered, release, titles = _blocking_notify(monkeypatch)
+    t = threading.Thread(target=h.check_stale)
+    t.start()
+    try:
+        assert entered.wait(5)
+        assert h.lock.acquire(timeout=1), "events.lock is held while the alert is being sent"
+        h.lock.release()
+    finally:
+        release.set()
+        t.join(5)
+    assert titles == ["tablewatch stopped checking"]
+
+
+def test_alerts_keep_order(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "booked", "target": "a", "slot": "2026-11-20T19:30"})
+    h.handle({"type": "login_required", "site": "opentable"})
+    assert sent == ["Booked a!", "Sign in to OpenTable!"]
+
+
+def test_alerts_still_sent_and_lock_freed_when_the_handler_raises(cfg, sent, monkeypatch):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+
+    def boom(ev):
+        h._alert("queued before the crash", "m", 3, "x")
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(h, "_tab_event", boom)
+    with pytest.raises(RuntimeError):
+        h.handle({"type": "log"})
+    assert sent == ["queued before the crash"]
+    assert h.lock.acquire(timeout=1)
+    h.lock.release()
+
+
+def test_one_failing_send_does_not_drop_the_other_alerts(cfg, monkeypatch):
+    got = []
+
+    def flaky(settings, alert):
+        got.append(alert.title)
+        if len(got) == 1:
+            raise OSError("down")
+
+    monkeypatch.setattr(server_mod, "notify", flaky)
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    with h._locked():
+        h._alert("one", "m", 3, "x")
+        h._alert("two", "m", 3, "x")
+    assert got == ["one", "two"]
