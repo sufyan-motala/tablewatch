@@ -19,8 +19,8 @@ EVENTS.pop("_comment")
 
 # ---------------------------------------------------------------- site_for
 @pytest.mark.parametrize("url", [
-    "https://www.opentable.com/r/x", "https://opentable.com/r/x", "https://www.opentable.ca/r/y",
-    "https://www.opentable.co.uk/r/z", "https://www.opentable.com.au/r/z", "https://WWW.OpenTable.COM/r/x",
+    # URL shapes; every manifest domain is covered by test_site_for_every_extension_domain.
+    "https://www.opentable.com/r/x", "https://WWW.OpenTable.COM/r/x",
     "https://www.opentable.com:443/r/x", "https://www.opentable.com/r/x?covers=2#frag",
 ])
 def test_site_for_opentable_hosts(url):
@@ -156,7 +156,7 @@ def test_booked_records_ledger_and_alerts_once(handler, alerts):
     res = handler.handle(EVENTS["booked"])
     assert res == {"ok": True, "booked": True}
     assert handler.booked.data["a"]["slot"] == "2026-12-20T19:00:00"
-    assert EVENTS["booked"]["href"] in json.dumps(handler.booked.data["a"])
+    assert EVENTS["booked"]["href"] not in json.dumps(handler.booked.data["a"])  # booking URL stays out of the ledger
     handler.handle(EVENTS["booked"])  # a repeat doesn't alert again
     assert [a.title for a in alerts] == ["Booked a!"]
     assert "for 2" in alerts[0].message and "Cancel 24h ahead." in alerts[0].message
