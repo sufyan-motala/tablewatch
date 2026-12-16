@@ -13,6 +13,15 @@ settings:
   # ntfy_token: tk_...             # only for access-controlled topics
   webhook_url: null            # Slack/Discord incoming webhook
 
+# Rules (all checked at startup; a bad value stops the program with a message naming the field):
+#  - Quote every time: "19:30". YAML reads an unquoted 19:30 as the number 1170;
+#    the program tolerates that only when it fits in a day, and rejects 25:00 (1500) with a "quote it" message.
+#  - party_size, poll_interval_seconds, jitter_seconds, next_days and release numbers are whole numbers
+#    (3 or "3"); 2.5 and true/false are rejected. page_gap_seconds is [min, max] whole seconds, min <= max.
+#  - earliest must not be after latest (equal = one exact time); preferred must lie between them (inclusive).
+#  - party_size >= 1; poll_interval_seconds >= 30; release.retry_seconds >= 20; for_minutes 1-30.
+#  - Each target needs at least one of dates / date_range / next_days / release; target names are unique.
+
 targets:
   # Watch for last-minute cancellations over the next 3 days
   - name: carbone-this-weekend

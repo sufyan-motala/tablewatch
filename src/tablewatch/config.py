@@ -18,9 +18,26 @@ MODES = ("alert", "rehearse", "book")
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 
 
+def _int(value, what: str, default=None) -> int:
+    """A real integer (3 or "3"), not a bool/float/list; the error names the field and the value."""
+    if value is None and default is not None:
+        return default
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError(f"{what}: expected a whole number, got {value!r}")
+    try:
+        return int(value)
+    except ValueError:
+        raise ValueError(f"{what}: expected a whole number, got {value!r}") from None
+
+
 def _parse_time(value) -> time:
-    if isinstance(value, int):  # YAML 1.1 reads unquoted 19:00 as base-60 1140
-        return time(value // 60, value % 60)
+    if isinstance(value, bool) or not isinstance(value, (int, str)):
+        raise ValueError(f"bad time {value!r}, expected HH:MM")
+    if isinstance(value, int):  # YAML 1.1 reads an unquoted 19:30 as base-60 1170: accepted when it fits a day
+        if 0 <= value < 24 * 60:
+            return time(value // 60, value % 60)
+        hint = f' like "{value // 60}:{value % 60:02d}"' if 60 <= value < 3600 else ' as "HH:MM"'
+        raise ValueError(f"got {value}, which YAML read from an unquoted time; quote it{hint}")
     try:
         return datetime.strptime(str(value), "%H:%M").time()
     except ValueError:
@@ -137,16 +154,27 @@ class Config:
     targets: list[Target]
 
 
+def _field(parse, value, where: str, name: str):
+    """Run a parser, prefixing its error with the target and field."""
+    try:
+        return parse(value)
+    except ValueError as e:
+        raise ValueError(f"{where}: {name}: {e}") from None
+
+
 def _parse_target(raw: dict, where: str = "target") -> Target:
     if not isinstance(raw, dict):
         raise ValueError(f"{where}: expected a mapping of target settings, got {raw!r}")
     name = str(_require(raw, "name", where))
     where = f"target {name!r}"
-    url, party_size = str(_require(raw, "url", where)), int(_require(raw, "party_size", where))
-    earliest = _parse_time(raw.get("earliest", "17:00"))
-    latest = _parse_time(raw.get("latest", "21:30"))
+    url = _require(raw, "url", where)
+    if not isinstance(url, str):
+        raise ValueError(f"{where}: url must be text, got {url!r}")
+    party_size = _int(_require(raw, "party_size", where), f"{where}: party_size")
+    earliest = _field(_parse_time, raw.get("earliest", "17:00"), where, "earliest")
+    latest = _field(_parse_time, raw.get("latest", "21:30"), where, "latest")
     if "preferred" in raw:
-        preferred = _parse_time(raw["preferred"])
+        preferred = _field(_parse_time, raw["preferred"], where, "preferred")
     else:  # midpoint of the window, rounded down to the quarter hour
         mid = (earliest.hour * 60 + earliest.minute + latest.hour * 60 + latest.minute) // 2
         preferred = time(mid // 60, mid % 60 // 15 * 15)
@@ -160,24 +188,30 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         earliest=earliest,
         latest=latest,
         preferred=preferred,
-        dates=[_parse_date(d) for d in _as_list(raw.get("dates"))],
-        date_range=(_parse_date(dr["start"]), _parse_date(dr["end"])) if dr else None,
-        next_days=None if raw.get("next_days") is None else int(raw["next_days"]),
-        next_days_from=int(raw.get("next_days_from", 0)),
-        weekdays={_parse_weekday(w) for w in _as_list(raw["weekdays"])} if "weekdays" in raw else None,
+        dates=[_field(_parse_date, d, where, "dates") for d in _as_list(raw.get("dates"))],
+        date_range=(_field(_parse_date, dr["start"], where, "date_range.start"),
+                    _field(_parse_date, dr["end"], where, "date_range.end")) if dr else None,
+        next_days=None if raw.get("next_days") is None else _int(raw["next_days"], f"{where}: next_days"),
+        next_days_from=_int(raw.get("next_days_from"), f"{where}: next_days_from", 0),
+        weekdays={_field(_parse_weekday, w, where, "weekdays") for w in _as_list(raw["weekdays"])}
+        if "weekdays" in raw else None,
         seating=[str(x).lower() for x in _as_list(raw.get("seating", ["standard"]))],
         release=_parse_release(raw["release"], where) if raw.get("release") else None,
     )
     t.site  # noqa: B018 - raises for a URL no site adapter handles
     if not (t.dates or t.date_range or t.next_days or t.release):
         raise ValueError(f"target {t.name!r}: set at least one of dates / date_range / next_days / release")
+    unquoted = [k for k in ("earliest", "latest", "preferred") if isinstance(raw.get(k), int)]
+    note = (f" (note: {', '.join(unquoted)} came from unquoted YAML times read as numbers; "
+            'quote times like "19:30")') if unquoted else ""
     if earliest > latest:
-        raise ValueError(f"target {t.name!r}: earliest is after latest")
+        raise ValueError(f"target {t.name!r}: earliest is after latest: "
+                         f"earliest {earliest:%H:%M}, latest {latest:%H:%M}{note}")
     if not earliest <= preferred <= latest:
         raise ValueError(f"target {t.name!r}: preferred {preferred:%H:%M} is outside earliest-latest "
-                         f"({earliest:%H:%M}-{latest:%H:%M})")
+                         f"({earliest:%H:%M}-{latest:%H:%M}){note}")
     if t.party_size < 1:
-        raise ValueError(f"target {t.name!r}: party_size must be at least 1")
+        raise ValueError(f"target {t.name!r}: party_size must be at least 1, got {t.party_size!r}")
     if (t.next_days is not None and t.next_days < 0) or t.next_days_from < 0:
         raise ValueError(f"target {t.name!r}: next_days and next_days_from can't be negative")
     if t.date_range and t.date_range[0] > t.date_range[1]:
@@ -189,16 +223,16 @@ def _parse_release(raw: dict, where: str = "target") -> Release:
     if not isinstance(raw, dict):
         raise ValueError(f"{where}: release must be a mapping, got {raw!r}")
     r = Release(
-        days_ahead=int(_require(raw, "days_ahead", f"{where} release")),
-        at=_parse_time(_require(raw, "at", f"{where} release")),
-        retry_seconds=int(raw.get("retry_seconds", Release.retry_seconds)),
-        for_minutes=int(raw.get("for_minutes", Release.for_minutes)),
-        delay_seconds=int(raw.get("delay_seconds", Release.delay_seconds)),
+        days_ahead=_int(_require(raw, "days_ahead", f"{where} release"), f"{where} release: days_ahead"),
+        at=_field(_parse_time, _require(raw, "at", f"{where} release"), f"{where} release", "at"),
+        retry_seconds=_int(raw.get("retry_seconds"), f"{where} release: retry_seconds", Release.retry_seconds),
+        for_minutes=_int(raw.get("for_minutes"), f"{where} release: for_minutes", Release.for_minutes),
+        delay_seconds=_int(raw.get("delay_seconds"), f"{where} release: delay_seconds", Release.delay_seconds),
     )
     if r.retry_seconds < 20:
-        raise ValueError("release.retry_seconds < 20 tends to get you blocked")
+        raise ValueError(f"{where}: release.retry_seconds {r.retry_seconds} < 20 tends to get you blocked")
     if not 1 <= r.for_minutes <= 30:
-        raise ValueError("release.for_minutes must be between 1 and 30")
+        raise ValueError(f"{where}: release.for_minutes must be between 1 and 30, got {r.for_minutes}")
     if r.days_ahead < 0:
         raise ValueError(f"{where}: release.days_ahead can't be negative")
     if r.delay_seconds < 0:
@@ -207,23 +241,36 @@ def _parse_release(raw: dict, where: str = "target") -> Release:
 
 
 def _parse_gap(value) -> tuple[int, int]:
-    try:
-        lo, hi = (int(x) for x in value)
-    except (TypeError, ValueError):
-        raise ValueError(f"page_gap_seconds must be [min, max], got {value!r}") from None
+    if isinstance(value, (str, bytes, dict)) or not isinstance(value, (list, tuple)) or len(value) != 2:
+        raise ValueError(f"page_gap_seconds must be [min, max], got {value!r}")
+    lo, hi = (_int(x, "settings.page_gap_seconds", None) for x in value)  # whole seconds only: no 2.5, no true
     if not 0 <= lo <= hi:
         raise ValueError(f"page_gap_seconds must be [min, max] with 0 <= min <= max, got {value!r}")
     return lo, hi
 
 
 def load_config(path: str | Path) -> Config:
-    raw = yaml.safe_load(Path(path).read_text()) or {}
-    s = raw.get("settings") or {}
+    text = Path(path).read_text()  # outside the try: a UnicodeDecodeError is a ValueError, not a dates problem
+    try:
+        raw = yaml.safe_load(text) or {}
+    except ValueError as e:  # PyYAML builds dates itself: an unquoted 2026-13-45 raises a bare ValueError
+        raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
+    if not isinstance(raw, dict):
+        raise ValueError(f"expected a mapping with 'settings' and 'targets', got {type(raw).__name__}")
+    s = raw.get("settings")
+    if s is None:
+        s = {}
+    if not isinstance(s, dict):
+        raise ValueError(f"settings: expected a mapping, got {s!r}")
+    for k in ("timezone", "mode", "ntfy_server", "ntfy_topic", "ntfy_token", "webhook_url", "data_dir"):
+        if s.get(k) is not None and not isinstance(s[k], str):
+            raise ValueError(f"settings.{k}: expected text, got {s[k]!r}")
     env = os.environ.get
     settings = Settings(
         timezone=s.get("timezone", Settings.timezone),
-        poll_interval_seconds=int(s.get("poll_interval_seconds", Settings.poll_interval_seconds)),
-        jitter_seconds=int(s.get("jitter_seconds", Settings.jitter_seconds)),
+        poll_interval_seconds=_int(s.get("poll_interval_seconds"), "settings.poll_interval_seconds",
+                                   Settings.poll_interval_seconds),
+        jitter_seconds=_int(s.get("jitter_seconds"), "settings.jitter_seconds", Settings.jitter_seconds),
         page_gap_seconds=_parse_gap(s.get("page_gap_seconds", Settings.page_gap_seconds)),
         mode=str(env("TABLEWATCH_MODE") or s.get("mode", Settings.mode)).lower(),
         data_dir=Path(s.get("data_dir", Settings.data_dir)),
@@ -240,10 +287,16 @@ def load_config(path: str | Path) -> Config:
         raise ValueError(f"settings.timezone: unknown timezone {settings.timezone!r}, "
                          "expected e.g. America/New_York") from None
     if settings.jitter_seconds < 0:
-        raise ValueError("settings.jitter_seconds can't be negative")
+        raise ValueError(f"settings.jitter_seconds can't be negative, got {settings.jitter_seconds}")
     if settings.poll_interval_seconds < 30:
-        raise ValueError("poll_interval_seconds < 30 tends to get you blocked")
-    targets = [_parse_target(t, f"target #{i}") for i, t in enumerate(raw.get("targets") or [], 1)]
+        raise ValueError(f"poll_interval_seconds < 30 tends to get you blocked "
+                         f"(settings.poll_interval_seconds is {settings.poll_interval_seconds})")
+    raw_targets = raw.get("targets")
+    if raw_targets is None:
+        raw_targets = []
+    if not isinstance(raw_targets, list):
+        raise ValueError(f"targets: expected a list of targets, got {raw_targets!r}")
+    targets = [_parse_target(t, f"target #{i}") for i, t in enumerate(raw_targets, 1)]
     if not targets:
         raise ValueError("config has no targets")
     names = [t.name for t in targets]
