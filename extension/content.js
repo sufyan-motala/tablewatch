@@ -47,12 +47,20 @@
     await save();
     await flushUnsent();
   }
-  async function flushUnsent() {
-    for (const ev of (st.unsent || []).slice()) {
-      if (!(await event(ev))) return;  // server unreachable: keep the rest for the next flush
-      st.unsent = st.unsent.filter((x) => x !== ev);
-      await save();
-    }
+  // One flush at a time (a second caller shares it), so an event is never sent twice in parallel.
+  // Keeps going until the queue is empty, so events queued during the flush go out too.
+  let flushing = null;
+  function flushUnsent() {
+    return flushing || (flushing = (async () => {
+      try {
+        let ev;
+        while ((ev = (st.unsent || [])[0])) {
+          if (!(await event(ev))) return;  // server unreachable: keep the rest for the next flush
+          st.unsent = (st.unsent || []).filter((x) => x !== ev);
+          await save();
+        }
+      } finally { flushing = null; }
+    })());
   }
 
   // ---------------------------------------------------------------- state
@@ -144,6 +152,8 @@
     await flushUnsent();
     try {
       st.plan = await api("/plan");
+      // The server doesn't know yet about a booking still in st.unsent: never check that target again.
+      st.plan.checks = TW.withoutBooked(st.plan.checks, st.unsent);
     } catch (e) {
       console.error("[tablewatch] /plan failed:", e);
       return later(60000, `${e.message} - retrying in`, startRound, "#ffb3b3");

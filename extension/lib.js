@@ -66,6 +66,12 @@ const TW = {
     }
     return out;
   },
+  // Plan checks minus targets with a "booked" event still in the unsent queue (the server would
+  // replan them until it gets the event: a double booking in book mode).
+  withoutBooked(checks, unsent) {
+    const booked = new Set((unsent || []).filter((e) => e.type === "booked").map((e) => e.target));
+    return checks.filter((c) => !booked.has(c.target));
+  },
   inBar: (el) => !!el.closest("#tablewatch-bar"),  // the bot's own bar, not the site's UI
 };
 

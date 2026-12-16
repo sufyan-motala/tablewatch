@@ -36,3 +36,11 @@ test("capUnsent: a full queue of booked events beats a new non-booked one", () =
   q = TW.capUnsent(q, ev("failed", 3), 2);
   assert.deepEqual(q.map((e) => e.n), [1, 2]);
 });
+
+test("withoutBooked: drops checks for targets with an unsent booked event", () => {
+  const checks = [{ target: "a", date: "2027-01-01" }, { target: "b", date: "2027-01-01" }, { target: "a", date: "2027-01-02" }];
+  const unsent = [{ type: "booked", target: "a" }, { type: "failed", target: "b" }];
+  assert.deepEqual(TW.withoutBooked(checks, unsent).map((c) => c.target), ["b"]);
+  assert.equal(TW.withoutBooked(checks, undefined).length, 3);
+  assert.equal(TW.withoutBooked(checks, []).length, 3);
+});
