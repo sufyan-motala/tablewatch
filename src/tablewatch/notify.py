@@ -12,6 +12,8 @@ import json
 import logging
 import queue
 import threading
+import time
+import urllib.error
 import urllib.parse
 import urllib.request
 from dataclasses import dataclass, field
@@ -81,14 +83,33 @@ def send(settings: Settings, alert: Alert) -> None:
         _post(settings.webhook_url, body, {"Content-Type": "application/json"})
 
 
+# Seconds to wait before each retry: 3 attempts in all. Runs on the worker thread; tests may zero it.
+RETRY_DELAYS = (2, 5)
+
+
+def _retryable(e: Exception) -> bool:
+    if isinstance(e, urllib.error.HTTPError):
+        return e.code >= 500 or e.code == 429
+    return isinstance(e, (urllib.error.URLError, OSError))  # network errors, timeouts; not bad config (ValueError)
+
+
 def _post(url: str, data: bytes, headers: dict) -> None:
-    try:
-        req = urllib.request.Request(url, data=data, headers=headers, method="POST")
-        urllib.request.urlopen(req, timeout=10).close()
-    except Exception as e:  # noqa: BLE001 - a failed notification must never break the bot
-        # Webhook URLs carry their secret in the path (Slack /services/T../B../<token>, Discord
-        # /api/webhooks/<id>/<token>), and some errors (e.g. "unknown url type") quote the URL.
-        log.warning("notification to %s failed: %s", _redact(url), str(e).replace(url, _redact(url)))
+    attempts = len(RETRY_DELAYS) + 1
+    for attempt in range(1, attempts + 1):
+        try:
+            req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+            urllib.request.urlopen(req, timeout=10).close()
+            return
+        except Exception as e:  # noqa: BLE001 - a failed notification must never break the bot
+            # Webhook URLs carry their secret in the path (Slack /services/T../B../<token>, Discord
+            # /api/webhooks/<id>/<token>), and some errors (e.g. "unknown url type") quote the URL.
+            log.warning("notification to %s failed (attempt %d/%d): %s", _redact(url), attempt, attempts,
+                        str(e).replace(url, _redact(url)))
+            if attempt == attempts or not _retryable(e):
+                if attempt == attempts:
+                    log.warning("notification to %s: giving up after %d attempts", _redact(url), attempts)
+                return
+            time.sleep(RETRY_DELAYS[attempt - 1])
 
 
 def _redact(url: str) -> str:

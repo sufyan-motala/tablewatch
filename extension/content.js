@@ -33,9 +33,34 @@
     if (!r.ok) throw new Error(r.error);
     return r.data;
   }
+  // Resolves true if the server got the event, false if not (already logged).
   function event(ev) {
     log(ev.type, ev);
-    return api("/event", { url: location.href, ...ev }).catch((e) => log("event failed:", e.message));
+    return api("/event", { url: location.href, ...ev }).then(() => true, (e) => { log("event failed:", e.message); return false; });
+  }
+  // Events that must not be lost (booked: the server ledger stops a double booking; failed: triggers
+  // the manual-book alert). Saved in st.unsent before sending, removed only once the server has them.
+  // The server ignores a repeated "booked" for a booked target, so resending is safe.
+  const MAX_UNSENT = 50;
+  async function reliableEvent(ev) {
+    st.unsent = TW.capUnsent(st.unsent || [], ev, MAX_UNSENT);  // bounded if the server stays down
+    await save();
+    await flushUnsent();
+  }
+  // One flush at a time (a second caller shares it), so an event is never sent twice in parallel.
+  // Keeps going until the queue is empty, so events queued during the flush go out too.
+  let flushing = null;
+  function flushUnsent() {
+    return flushing || (flushing = (async () => {
+      try {
+        let ev;
+        while ((ev = (st.unsent || [])[0])) {
+          if (!(await event(ev))) return;  // server unreachable: keep the rest for the next flush
+          st.unsent = (st.unsent || []).filter((x) => x !== ev);
+          await save();
+        }
+      } finally { flushing = null; }
+    })());
   }
 
   // ---------------------------------------------------------------- state
@@ -124,8 +149,11 @@
   const untilWake = (p, ms) => (p && p.wake_at ? Math.max(0, Math.min(ms, p.wake_at - Date.now())) : ms);
 
   async function startRound() {
+    await flushUnsent();
     try {
       st.plan = await api("/plan");
+      // The server doesn't know yet about a booking still in st.unsent: never check that target again.
+      st.plan.checks = TW.withoutBooked(st.plan.checks, st.unsent);
     } catch (e) {
       console.error("[tablewatch] /plan failed:", e);
       return later(60000, `${e.message} - retrying in`, startRound, "#ffb3b3");
@@ -215,8 +243,8 @@
     // The site confirmed the booking (`href`: the confirmation page).
     async booked(href) {
       const p = st.pending;
-      st.pending = null; save();
-      await event({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+      st.pending = null;
+      await reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
       ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
       // Plan from the server now excludes this target; keep going for the rest.
       later(15000, "booked! continuing with other targets in", startRound);
@@ -226,8 +254,8 @@
   // Give up on the slot: the server sends a "book it manually" alert with the link.
   async function bookingFailed(message) {
     const p = st.pending;
-    st.pending = null; save();
-    await event({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
+    st.pending = null;
+    await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
     nextCheck(false);
   }
 
@@ -255,7 +283,7 @@
     if (st.pending) {
       const p = st.pending;
       st.pending = null;
-      await event({ type: "failed", target: p.target, slot: p.slot, href: p.href,
+      await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
                     message: `page broke before booking: ${reason}` });
     }
     st.breaks = (st.breaks || 0) + 1;
