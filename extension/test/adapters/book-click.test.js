@@ -89,7 +89,7 @@ test("click that changes nothing fails ('still on form') and does not click agai
   assert.match(t.bot.outcome.failed, /still on form/);
 });
 
-test("a disabled Complete button is never effectively clicked: fails, nothing booked", async () => {
+test("a disabled Complete button: no click event reaches the page (jsdom drops it), fails, nothing booked. NOTE the adapter itself does not check .disabled and persists clicked=true", async () => {
   const t = setup();
   t.btn.disabled = true;
   await t.run();
@@ -173,4 +173,53 @@ test("already clicked and still on the form: refuses to click again", async () =
   await t.run();
   assert.equal(t.bot.completeClicks, 0);
   assert.match(t.bot.outcome.failed, /still on booking form after submitting/);
+});
+
+test("opt-in/marketing boxes stay unticked in book mode; terms are ticked before Complete is clicked", async () => {
+  const t = setup();
+  const state = {};
+  t.btn.addEventListener("click", () => {
+    const d = t.window.document;
+    state.terms = d.getElementById("terms").checked;
+    state.marketing = d.getElementById("marketing").checked;
+    state.optin = d.getElementById("optin-agree").checked;
+    t.window.history.pushState({}, "", "/booking/view/1");
+  });
+  await t.run();
+  assert.deepEqual(state, { terms: true, marketing: false, optin: false });
+});
+
+test("if persisting the 'clicked' flag fails, Complete is not clicked", async () => {
+  const t = setup();
+  t.bot.save = async () => { if (t.bot.pending.clicked) throw new Error("storage down"); };  // the earlier un-awaited save (terms) is fine
+  await assert.rejects(t.run(), /storage down/);
+  assert.equal(t.bot.completeClicks, 0);
+});
+
+test("wrong restaurant also reports a WRONG RESTAURANT warn event", async () => {
+  const t = setup({ restaurants: ["Another Place"] });
+  await t.run();
+  assert.match(t.bot.events.find((e) => e.type === "warn").message, /WRONG RESTAURANT/);
+  assert.ok(t.bot.saves.every((s) => s.clicked !== true));
+});
+
+test("booking form appearing on a seating-page navigation without a URL change goes straight to completion", async () => {
+  const { site, window } = load("seating-options.html", "https://www.opentable.com/booking/seating-options");
+  window.TW.waitFor = ((real) => (fn, ms) => real(fn, Math.min(ms, 1500)))(window.TW.waitFor);
+  window.TW.sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10)));
+  const bot = fakeBot(window);
+  let completes = 0;
+  for (const b of window.document.querySelectorAll("button")) {
+    b.addEventListener("click", () => {
+      if (b.id !== "standard") return;
+      window.document.body.innerHTML = `<h2>Some Restaurant</h2><button data-test="complete-reservation-button">Complete reservation</button>`;
+      window.document.querySelector(COMPLETE).addEventListener("click", () => {
+        completes++;
+        window.history.pushState({}, "", "/booking/view/2");
+      });
+    });
+  }
+  await site.routeBooking(bot);
+  assert.equal(completes, 1);
+  assert.match(bot.outcome.booked, /\/booking\/view\/2/);
 });
