@@ -21,6 +21,7 @@ services:
       TZ: ${TZ:-UTC}                        # log timestamps (set TZ in .env)
       NTFY_TOPIC: ${NTFY_TOPIC:-}           # overrides settings.ntfy_topic
       NTFY_TOKEN: ${NTFY_TOKEN:-}
+      TABLEWATCH_EXTENSION_ID: ${TABLEWATCH_EXTENSION_ID:-}  # overrides settings.extension_id
     volumes:
       - ./${TABLEWATCH_CONFIG_FILE:-config.yaml}:/config/config.yaml:ro  # config.test.yaml to rehearse
       - ./data:/data            # booked.json ledger
