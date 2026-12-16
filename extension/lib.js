@@ -55,6 +55,17 @@ const TW = {
   norm: (x) => (x || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(),
   isDisabled: (el) => el.disabled || el.getAttribute("aria-disabled") === "true",
   visible: (el) => !!(el.offsetWidth || el.offsetHeight || el.getClientRects().length),
+  // Add `ev` to the unsent-event queue `list` and trim it to `max`: drop the oldest non-"booked" events
+  // first (a lost "booked" could allow a double booking); only if all are "booked" drop the oldest.
+  // Returns a new array.
+  capUnsent(list, ev, max = 50) {
+    const out = [...list, ev];
+    while (out.length > max) {
+      const i = out.findIndex((e) => e.type !== "booked");
+      out.splice(i === -1 ? 0 : i, 1);
+    }
+    return out;
+  },
   inBar: (el) => !!el.closest("#tablewatch-bar"),  // the bot's own bar, not the site's UI
 };
 

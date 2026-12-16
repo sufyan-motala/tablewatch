@@ -41,8 +41,9 @@
   // Events that must not be lost (booked: the server ledger stops a double booking; failed: triggers
   // the manual-book alert). Saved in st.unsent before sending, removed only once the server has them.
   // The server ignores a repeated "booked" for a booked target, so resending is safe.
+  const MAX_UNSENT = 50;
   async function reliableEvent(ev) {
-    (st.unsent = st.unsent || []).push(ev);
+    st.unsent = TW.capUnsent(st.unsent || [], ev, MAX_UNSENT);  // bounded if the server stays down
     await save();
     await flushUnsent();
   }
