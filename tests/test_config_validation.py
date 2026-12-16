@@ -21,7 +21,6 @@ CASES = [
     (_t(base="name: a, party_size: -3, next_days: 1"), ["party_size", "-3"]),
     (_t(base="name: a, party_size: 0, next_days: 1"), ["party_size", "0"]),
     (_t("earliest: '21:00', latest: '17:00'"), ["earliest", "21:00", "17:00"]),
-    (_t("earliest: '19:00', latest: '19:00'"), ["earliest", "19:00"]),
     (_t("earliest: '25:00'"), ["earliest", "'25:00'"]),
     (_t("earliest: 25:00"), ["earliest", "got 1500", "unquoted time", 'quote it like "25:00"']),
     (_t("earliest: 30:00"), ["earliest", "got 1800", 'quote it like "30:00"']),
@@ -114,3 +113,18 @@ def test_in_range_unquoted_time_still_accepted(tmp_path):
     p.write_text(_t("earliest: 17:00, latest: 21:00, preferred: 19:00"))  # 1020 / 1260 / 1140
     t = load_config(p).targets[0]
     assert (t.earliest.hour, t.latest.hour, t.preferred.hour) == (17, 21, 19)
+
+
+def test_single_time_window_accepted(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(_t("earliest: '19:00', latest: '19:00'"))
+    t = load_config(p).targets[0]
+    assert t.earliest == t.latest == t.preferred
+
+
+def test_non_utf8_file_gets_no_quote_dates_hint(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_bytes(b"targets: []\n# caf\xe9\n")
+    with pytest.raises(UnicodeDecodeError) as e:
+        load_config(p)
+    assert "quote dates" not in str(e.value)

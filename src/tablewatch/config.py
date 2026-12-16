@@ -204,8 +204,8 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     unquoted = [k for k in ("earliest", "latest", "preferred") if isinstance(raw.get(k), int)]
     note = (f" (note: {', '.join(unquoted)} came from unquoted YAML times read as numbers; "
             'quote times like "19:30")') if unquoted else ""
-    if earliest >= latest:
-        raise ValueError(f"target {t.name!r}: earliest is after latest (or equal): "
+    if earliest > latest:
+        raise ValueError(f"target {t.name!r}: earliest is after latest: "
                          f"earliest {earliest:%H:%M}, latest {latest:%H:%M}{note}")
     if not earliest <= preferred <= latest:
         raise ValueError(f"target {t.name!r}: preferred {preferred:%H:%M} is outside earliest-latest "
@@ -250,8 +250,9 @@ def _parse_gap(value) -> tuple[int, int]:
 
 
 def load_config(path: str | Path) -> Config:
+    text = Path(path).read_text()  # outside the try: a UnicodeDecodeError is a ValueError, not a dates problem
     try:
-        raw = yaml.safe_load(Path(path).read_text()) or {}
+        raw = yaml.safe_load(text) or {}
     except ValueError as e:  # PyYAML builds dates itself: an unquoted 2026-13-45 raises a bare ValueError
         raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
