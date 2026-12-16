@@ -21,7 +21,7 @@ Tests: `tests/test_server_input.py` (in-process server on 127.0.0.1, no other ne
 | Body valid JSON but not an object (`[]`, `"x"`, `null`) | `AttributeError` on `ev.get`, no response | 400 |
 | Wrong field types (`slot: 5`, `attempt: "x"`, `boxes: 3`, `agreed: ["x"]`, list `target`) | `TypeError`/`ValueError` partway through `_tab_event`, no response | `clean_event()` coerces the fields `_tab_event` reads: strings to `str` (capped at `MAX_STR` chars), counts to `int` (else 0), lists to `list` (else `[]`), `agreed` to its dict items. Unknown fields are kept (they're only logged). |
 | `booked` event with a non-ISO `slot` | `datetime.fromisoformat` raised *before* the ledger write, so the booking wasn't recorded and could be attempted again | Recorded with the current time as the slot |
-| Web-page `Origin` | Already blocked indirectly (custom header needs a preflight that's never approved) | Also refused explicitly: requests with an `Origin` that isn't `chrome-extension://…` or localhost get 403 (no `Origin` is still fine: curl, healthcheck) |
+| Web-page `Origin` | Already blocked indirectly (custom header needs a preflight that's never approved) | Also refused explicitly: requests with an `Origin` that isn't `chrome-extension://…` or localhost get 403 (no `Origin` is still fine: curl, healthcheck). With `settings.extension_id` (or env `TABLEWATCH_EXTENSION_ID`) set, only that exact `chrome-extension://<id>` origin is accepted, so other installed extensions get 403 too; unset, any extension is allowed and startup logs a warning |
 | Rejection log line | Logged the full raw path | Path repr capped at 200 chars, `Origin` included |
 
 `clean_event` sits in `EventHandler.handle`, so the HTTP path, `notify-test` and the tests all go
