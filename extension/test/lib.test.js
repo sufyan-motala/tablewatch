@@ -73,3 +73,56 @@ test("filterSlots: ties keep input order", () => {
   const got = TW.filterSlots([slot("19:00"), slot("20:00")], c, "");
   assert.deepEqual(times(got), ["19:00", "20:00"]);
 });
+
+// ---- nameMatches: wrong-restaurant guard
+// The old opentable.js logic, kept to show what it wrongly accepted.
+const legacyMatches = (h, n) => { h = TW.norm(h); n = TW.norm(n);
+  return h === n || h.includes(n) || n.includes(h) ||
+    (n.split(" ")[0].length >= 4 && h.split(" ")[0] === n.split(" ")[0]); };
+
+test("nameMatches: legacy logic accepted wrong restaurants (documents the bug)", () => {
+  assert.equal(legacyMatches("Casa Nova", "Casa Bella"), true);
+  assert.equal(legacyMatches("Barolo", "Bar"), true);
+});
+
+test("nameMatches: wrong restaurant rejected", () => {
+  assert.equal(TW.nameMatches("Casa Nova", "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Barolo", "Bar"), false);
+  assert.equal(TW.nameMatches("Bar", "Barolo"), false);
+  assert.equal(TW.nameMatches("Bella", "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Casa", "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Casa Bella Nova Toronto Ontario Canada", "Casa Bella"), false);
+  for (const [h, n] of [["Casa Bella", "Casa Bella Trattoria"], ["Casa Bella", "Casa Bella Nova"], ["Le Bar", "Le Bar Rouge"],
+    ["Sushi Bar", "Sushi Bar Annex"], ["Momofuku Noodle Bar", "Momofuku Noodle"]]) {
+    assert.equal(TW.nameMatches(h, n), false, `${h} vs ${n}`);
+    assert.equal(TW.nameMatches(n, h), false, `${n} vs ${h}`);
+  }
+});
+
+test("nameMatches: same restaurant and variants accepted", () => {
+  assert.equal(TW.nameMatches("Casa Bella", "Casa Bella"), true);
+  assert.equal(TW.nameMatches("CASA  BELLA!", "casa bella"), true);
+  assert.equal(TW.nameMatches("Rôtisserie Léo's", "Rotisserie Leos"), true);
+  assert.equal(TW.nameMatches("Rotisserie Leo's", "Rôtisserie Léo’s"), true);
+  assert.equal(TW.nameMatches("Joe's", "Joes"), true);
+  assert.equal(TW.nameMatches("Fish & Chips", "Fish and Chips"), true);
+  assert.equal(TW.nameMatches("Some Restaurant", TW.stripSuffix("some restaurant toronto", "Toronto")), true);
+  assert.equal(TW.nameMatches("The Keg", "Keg"), true);
+  assert.equal(TW.nameMatches("The Grand Cafe", "Grand Cafe"), true);
+});
+
+test("nameMatches: short/empty never match", () => {
+  assert.equal(TW.nameMatches("", ""), false);
+  assert.equal(TW.nameMatches("Bar", ""), false);
+  assert.equal(TW.nameMatches(null, "Casa Bella"), false);
+  assert.equal(TW.nameMatches("Ab", "Ab"), false);
+  assert.equal(TW.nameMatches("The", "The"), false);
+});
+
+test("stripSuffix: drops only a trailing city", () => {
+  assert.equal(TW.stripSuffix("casa bella toronto", "Toronto"), "casa bella");
+  assert.equal(TW.stripSuffix("casa bella", "Toronto"), null);
+  assert.equal(TW.stripSuffix("toronto", "Toronto"), null);
+  assert.equal(TW.stripSuffix("casa toronto bella", "Toronto"), null);
+  assert.equal(TW.stripSuffix("casa bella new york", "New York"), "casa bella");
+});

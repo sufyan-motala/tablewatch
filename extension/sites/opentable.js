@@ -83,9 +83,11 @@
   // ("Some Restaurant - Toronto, ON | OpenTable") and the URL slug ("some-restaurant-toronto").
   function restaurantNames() {
     const title = document.title.split(/ [-|–] /)[0];
+    const slug = pagePath().split("/").pop().replace(/-/g, " ");
+    const city = (document.title.match(/ - ([^,|–]+)/) || [])[1];  // "Some Restaurant - Toronto, ON | OpenTable"
     const names = [(document.querySelector("h1") || {}).innerText, title,
-                   title.replace(/\b(restaurant|bar|ristorante)\b/gi, ""), pagePath().split("/").pop().replace(/-/g, " ")];
-    return [...new Set(names.map(TW.norm).filter((n) => n.length >= 3))];
+                   title.replace(/\b(restaurant|bar|ristorante)\b/gi, ""), slug, city && TW.stripSuffix(slug, city)];
+    return [...new Set(names.map((n) => (n || "").replace(/\s+/g, " ").trim()).filter((n) => TW.norm(n).length >= 3))];
   }
 
   // Signed out, the header shows a "Sign in" button.
@@ -104,11 +106,9 @@
   // ("You're almost done! / Some Restaurant").
   function bookingPageMatches(names) {
     if (!names || !names.length) return false;  // can't verify -> don't book
-    const heads = [...document.querySelectorAll("h1, h2, h3, h4")].map((h) => TW.norm(h.innerText))
-      .filter((h) => h.length >= 3 && !/almost done|terms|note from|diner details|reservation details|credit card|regulars/.test(h));
-    return heads.some((h) => names.some((n) => h === n || h.includes(n) || n.includes(h) ||
-      // slug "some restaurant toronto" vs heading "some restaurant": first word must match
-      (n.split(" ")[0].length >= 4 && h.split(" ")[0] === n.split(" ")[0])));
+    const heads = [...document.querySelectorAll("h1, h2, h3, h4")].map((h) => (h.innerText || "").trim())
+      .filter((h) => TW.norm(h).length >= 3 && !/almost done|terms|note from|diner details|reservation details|credit card|regulars/.test(TW.norm(h)));
+    return heads.some((h) => names.some((n) => TW.nameMatches(h, n)));
   }
 
   // Some restaurants add a required "I agree to the restaurant's terms" checkbox. Tick only agreement

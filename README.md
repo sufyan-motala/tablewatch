@@ -261,6 +261,10 @@ uv run tablewatch plan --config config.yaml --data-dir data
 uv run tablewatch serve --config config.yaml --data-dir data   # the server without Docker (127.0.0.1:8765)
 ```
 
+The extension JS has `node --test` suites under `extension/test/` (`npm ci` there first), including a
+localhost end-to-end run of find → alert → rehearse against a fake site: see
+[docs/e2e-local-harness.md](docs/e2e-local-harness.md).
+
 | Path                    | What                                                                          |
 | ----------------------- | ----------------------------------------------------------------------------- |
 | `src/tablewatch/`       | the server: config, plan, events → logs/alerts, ledger, HTTP                  |

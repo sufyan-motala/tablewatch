@@ -75,5 +75,27 @@ const TW = {
   inBar: (el) => !!el.closest("#tablewatch-bar"),  // the bot's own bar, not the site's UI
 };
 
+// Does a page heading name the same restaurant as `name`? Fails closed: after normalising (accents and
+// punctuation dropped, apostrophes removed, "&" -> "and", a leading "the" dropped) the whole-word tokens
+// must be EQUAL. No prefix/substring matching, so "Casa Bella" never matches "Casa Bella Nova" or
+// "Casa Nova" and "Bar" never matches "Barolo". Variants (city suffix, ...) come from the caller
+// offering several candidate names; see TW.stripSuffix.
+TW.nameTokens = (x) => {
+  const t = TW.norm(String(x || "").replace(/['\u2019`\u2018]/g, "").replace(/&/g, " and ")).split(" ").filter(Boolean);
+  if (t[0] === "the") t.shift();
+  return t;
+};
+TW.nameMatches = (heading, name) => {
+  const a = TW.nameTokens(heading), b = TW.nameTokens(name);
+  return a.join(" ").length >= 3 && a.join(" ") === b.join(" ");
+};
+// `name` without a trailing `suffix` (e.g. the city from the page title): "casa bella toronto" - "Toronto"
+// -> "casa bella". null if it doesn't end with it or nothing would be left.
+TW.stripSuffix = (name, suffix) => {
+  const n = TW.nameTokens(name), s = TW.nameTokens(suffix);
+  if (!s.length || n.length <= s.length || !s.every((w, i) => w === n[n.length - s.length + i])) return null;
+  return n.slice(0, n.length - s.length).join(" ");
+};
+
 // Lets `node --test` load this file; in the browser `module` is undefined.
 if (typeof module !== "undefined") module.exports = TW;
