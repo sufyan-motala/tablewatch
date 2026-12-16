@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+import re
 from dataclasses import dataclass, field
 from datetime import date, datetime, time, timedelta
 from pathlib import Path
@@ -263,7 +264,7 @@ def load_config(path: str | Path) -> Config:
         s = {}
     if not isinstance(s, dict):
         raise ValueError(f"settings: expected a mapping, got {s!r}")
-    for k in ("timezone", "mode", "ntfy_server", "ntfy_topic", "ntfy_token", "webhook_url", "data_dir"):
+    for k in ("timezone", "mode", "ntfy_server", "ntfy_topic", "ntfy_token", "webhook_url", "data_dir", "extension_id"):
         if s.get(k) is not None and not isinstance(s[k], str):
             raise ValueError(f"settings.{k}: expected text, got {s[k]!r}")
     env = os.environ.get
@@ -279,8 +280,11 @@ def load_config(path: str | Path) -> Config:
         ntfy_server=s.get("ntfy_server", Settings.ntfy_server),
         ntfy_token=env("NTFY_TOKEN") or s.get("ntfy_token"),
         webhook_url=s.get("webhook_url"),
-        extension_id=env("TABLEWATCH_EXTENSION_ID") or s.get("extension_id"),
+        extension_id=(env("TABLEWATCH_EXTENSION_ID") or s.get("extension_id") or "").strip() or None,
     )
+    if settings.extension_id is not None and not re.fullmatch(r"[a-p]{32}", settings.extension_id):
+        raise ValueError(f"settings.extension_id (or TABLEWATCH_EXTENSION_ID): expected the 32-letter id "
+                         f"from chrome://extensions (a-p), got {settings.extension_id!r}")
     if settings.mode not in MODES:
         raise ValueError(f"settings.mode must be one of {MODES}, got {settings.mode!r}")
     try:

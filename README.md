@@ -118,7 +118,8 @@ numbers (`2.5` and `true` are rejected), `page_gap_seconds` is `[min, max]` whol
 
 Settings: `poll_interval_seconds` (default 60) must be at least 30: faster checking gets you blocked.
 `jitter_seconds` (default 60), `page_gap_seconds` (default `[8, 20]`), `mode` (default `rehearse`),
-`timezone` (default `America/New_York`).
+`timezone` (default `America/New_York`), `extension_id` (the tablewatch extension's 32-letter id from
+chrome://extensions; set it so no other extension can call the server; a malformed id stops startup).
 
 Environment variables (set them in `.env`; compose reads that file):
 
@@ -127,6 +128,7 @@ Environment variables (set them in `.env`; compose reads that file):
 | `TABLEWATCH_CONFIG_FILE` | compose only: config file in the repo mounted as the server's config (default `config.yaml`) |
 | `TABLEWATCH_MODE`       | overrides `settings.mode` (`alert` / `rehearse` / `book`)                    |
 | `NTFY_TOPIC`, `NTFY_TOKEN` | override `settings.ntfy_topic` / `ntfy_token`                             |
+| `TABLEWATCH_EXTENSION_ID` | overrides `settings.extension_id`: the 32-letter id from chrome://extensions; only that extension may call the server (unset: any extension) |
 | `LOG_LEVEL`             | `INFO` (default) or `DEBUG`                                                  |
 | `TZ`, `TABLEWATCH_START_URL` | timezone of the containers, and the page the Docker browser opens (default `https://www.opentable.com`) |
 | `TABLEWATCH_UID`, `TABLEWATCH_GID` | compose only: user the server runs as (default `1000`:`1000`); must own `./data` |

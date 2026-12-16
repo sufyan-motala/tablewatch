@@ -172,11 +172,22 @@ def test_pinned_extension_id_only(srv_pinned):
 def test_extension_id_from_env_and_yaml(tmp_path, monkeypatch):
     from tablewatch.config import load_config
     p = tmp_path / "c.yaml"
-    p.write_text("settings:\n  extension_id: yamlid\ntargets:\n  - {name: a, url: 'https://www.opentable.com/r/x', party_size: 2, next_days: 1}\n")
+    yaml_id, env_id = "a" * 32, "p" * 32
+    p.write_text(f"settings:\n  extension_id: {yaml_id}\ntargets:\n  - {{name: a, url: 'https://www.opentable.com/r/x', party_size: 2, next_days: 1}}\n")
     monkeypatch.delenv("TABLEWATCH_EXTENSION_ID", raising=False)
-    assert load_config(p).settings.extension_id == "yamlid"
-    monkeypatch.setenv("TABLEWATCH_EXTENSION_ID", "envid")
-    assert load_config(p).settings.extension_id == "envid"
+    assert load_config(p).settings.extension_id == yaml_id
+    monkeypatch.setenv("TABLEWATCH_EXTENSION_ID", f"{env_id} ")  # stray whitespace from .env is stripped
+    assert load_config(p).settings.extension_id == env_id
+
+
+@pytest.mark.parametrize("bad", ["id", "a" * 31, "a" * 33, "q" * 32, "A" * 32, "a" * 16 + " " + "a" * 15])
+def test_bad_extension_id_stops_startup(tmp_path, monkeypatch, bad):
+    from tablewatch.config import load_config
+    p = tmp_path / "c.yaml"
+    p.write_text("targets:\n  - {name: a, url: 'https://www.opentable.com/r/x', party_size: 2, next_days: 1}\n")
+    monkeypatch.setenv("TABLEWATCH_EXTENSION_ID", bad)
+    with pytest.raises(ValueError, match="extension_id"):
+        load_config(p)
 
 
 def test_stalled_connection_is_dropped(cfg, sent, monkeypatch):
