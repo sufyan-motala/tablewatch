@@ -134,9 +134,12 @@ Environment variables (set them in `.env`; compose reads that file):
 | `TABLEWATCH_UID`, `TABLEWATCH_GID` | compose only: user the server runs as (default `1000`:`1000`); must own `./data` |
 | `TABLEWATCH_CONFIG`     | CLI default for `--config` (`config.yaml`; the image sets `/config/config.yaml`) |
 
-CLI: `tablewatch {serve,plan,notify-test} [--config FILE] [--data-dir DIR]`; `serve` also takes `--host`
+CLI: `tablewatch {serve,plan,check,notify-test} [--config FILE] [--data-dir DIR]`; `serve` also takes `--host`
 (default `127.0.0.1`; the image uses `0.0.0.0`) and `--port` (default `8765`); `notify-test --all`
-previews every alert.
+previews every alert. `check` validates the config without starting anything and prints a summary (mode,
+each target's dates and next release window, what's already booked, which alerts are set up) plus
+warnings for likely mistakes (all dates in the past, every target booked, no alerts, `book` mode); it
+exits 1 on an invalid config, and with `--strict` on warnings too. `tablewatch --version` prints the version.
 
 ### Using your own Chrome
 
@@ -195,7 +198,7 @@ hermes skills install sufyan-motala/tablewatch/skills/tablewatch
 ```
 
 Then tell Hermes where your tablewatch folder is. The skill edits `config.yaml`, validates it with
-`tablewatch plan`, restarts the server and reads `/status` and the logs. It works only when Hermes runs
+`tablewatch check`, restarts the server and reads `/status` and the logs. It works only when Hermes runs
 on the same machine as the server (the server listens on localhost), and you still do the one-time
 sign-in at <http://localhost:6080>. The skill never switches to `book` mode unless you ask for it in
 that conversation, and keeps the pacing limits. Its rules are in [skills/tablewatch/SKILL.md](skills/tablewatch/SKILL.md).
@@ -279,6 +282,8 @@ tabs can run a minute late); the Docker browser is never throttled.
     (`script error ...`) carry no target, so they appear only in `last_event` and the logs.
   - Only targets in your config appear; events naming other targets are ignored. `targets` is still
     the plain list of names.
+- `docker compose run --rm server tablewatch check`: is `config.yaml` valid, and what will it watch?
+  Run it after every edit, before `docker compose restart server`.
 - `docker compose run --rm server tablewatch plan`: the current round of checks.
 
 ## Development
@@ -286,6 +291,7 @@ tabs can run a minute late); the Docker browser is never throttled.
 ```bash
 uv sync                  # Python 3.12+, creates .venv from uv.lock
 uv run pytest -q
+uv run tablewatch check --config config.yaml --data-dir data   # validate + summarise, no network
 uv run tablewatch plan --config config.yaml --data-dir data
 uv run tablewatch serve --config config.yaml --data-dir data   # the server without Docker (127.0.0.1:8765)
 ```
