@@ -219,6 +219,11 @@ then every 30 min** while pages stay broken (one good page resets that). If rese
 site is probably objecting to the pace: raise `poll_interval_seconds` / `page_gap_seconds`. Clearing
 cookies can sign you out, which the signed-out check then reports.
 
+If the times box keeps showing up with no slots readable in it (twice in a row), the site has probably
+changed its markup: you get a "can't read slots!" alert (at most every 6 hours) naming the adapter in
+`extension/sites/` to fix, and the logs have the box's markup. A page with no times box at all is how a
+fully booked day looks, so that alone never alerts.
+
 ### Auto-recovery
 
 If the bot tab goes quiet for 10 minutes without Stop (hung, closed, computer asleep), the extension
