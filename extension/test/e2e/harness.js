@@ -18,9 +18,31 @@ const PAGES = path.join(__dirname, "pages");
 const read = (p) => fs.readFileSync(p, "utf8");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The adapter only needs a hostname matching /(^|\.)opentable\./. This name is never resolved: the
-// harness maps it to 127.0.0.1 itself (see Browser.navigate) and refuses every other host.
-const FAKE_HOST = "opentable.localhost";
+// The target URL has to pass the server's real validation (src/tablewatch/sites.py: https:// and an
+// OpenTable host), so the fake site is addressed as https://<FAKE_HOST>/... . That name is NEVER
+// resolved or contacted: the harness's "browser" maps exactly this origin to the local fake site on
+// 127.0.0.1 (see Browser.navigate) and hard-refuses every other host. Every network path in this
+// process is guarded too (guardedFetch below): only 127.0.0.1 is reachable.
+const FAKE_HOST = "tablewatch-e2e.opentable.com";
+const FAKE_ORIGIN = `https://${FAKE_HOST}`;
+
+// ---------------------------------------------------------------- network guard
+// Every fetch the harness (or background.js in its vm) makes goes through this: loopback only, and
+// optionally only the given ports. Anything else throws and is recorded in `blocked`.
+const blocked = [];
+const realFetch = globalThis.fetch;
+function guardedFetch(allowPorts) {
+  return (input, init) => {
+    const u = new URL(typeof input === "string" ? input : input.url);
+    const ok = u.protocol === "http:" && u.hostname === "127.0.0.1" && (!allowPorts || allowPorts().includes(Number(u.port)));
+    if (!ok) {
+      blocked.push(u.href);
+      return Promise.reject(new Error(`e2e harness refuses to fetch ${u.href}: only the local servers are allowed`));
+    }
+    return realFetch(input, init);
+  };
+}
+globalThis.fetch = guardedFetch();  // the test file's own fetches too
 
 async function waitUntil(fn, ms, what) {
   const end = Date.now() + ms;
@@ -38,9 +60,13 @@ const canListen = (port) => new Promise((resolve) => {
   s.once("error", () => resolve(false));
   s.listen(port, "127.0.0.1", () => s.close(() => resolve(true)));
 });
-async function freePort(from = 8791) {  // spare port for the tablewatch server (8765 is the real one)
-  for (let p = from; p < from + 200; p++) if (await canListen(p)) return p;
-  throw new Error(`no free port from ${from}`);
+// Spare port for the tablewatch server: 18810-18819 (never 8765, the real one). The fake site and the
+// webhook sink take ephemeral ports from the OS.
+const SERVER_PORTS = [18810, 18819];
+async function freePort([from, to] = SERVER_PORTS) {
+  const n = to - from + 1, start = Math.floor(Math.random() * n);  // random start: parallel runs spread out
+  for (let i = 0; i < n; i++) { const p = from + ((start + i) % n); if (await canListen(p)) return p; }
+  throw new Error(`no free port in ${from}-${to} for the e2e tablewatch server`);
 }
 
 const listen = (server) => new Promise((resolve) => server.listen(0, "127.0.0.1", () => resolve(server.address().port)));
@@ -88,7 +114,7 @@ const running = new Set();
 const killAll = () => { for (const p of running) { try { process.kill(-p.pid, "SIGKILL"); } catch { /* gone */ } } };
 process.on("exit", killAll);  // last resort if a test run is interrupted
 
-function configYaml({ mode, dataDir, fakePort, webhook }) {
+function configYaml({ mode, dataDir, webhook }) {
   return `settings:
   timezone: America/Toronto
   mode: ${mode}
@@ -100,7 +126,7 @@ function configYaml({ mode, dataDir, fakePort, webhook }) {
   webhook_url: ${webhook}
 targets:
   - name: e2e-fake-restaurant
-    url: http://${FAKE_HOST}:${fakePort}/r/some-restaurant-toronto
+    url: ${FAKE_ORIGIN}/r/some-restaurant-toronto
     party_size: 2
     next_days: 1
     next_days_from: 1
@@ -111,13 +137,14 @@ targets:
 `;
 }
 
-async function startServer({ mode, dataDir, fakePort, webhook, workDir }) {
+async function startServerOnce({ mode, dataDir, webhook, workDir }) {
   if (mode !== "alert" && mode !== "rehearse") throw new Error(`refusing to run the e2e server in mode ${mode}`);
+  if (!/^http:\/\/127\.0\.0\.1:\d+\//.test(webhook)) throw new Error(`refusing a non-local webhook ${webhook}`);
   const port = await freePort();
   const cfg = path.join(workDir, `config-${mode}.yaml`);
-  fs.writeFileSync(cfg, configYaml({ mode, dataDir, fakePort, webhook }));
+  fs.writeFileSync(cfg, configYaml({ mode, dataDir, webhook }));
   const env = { ...process.env, LOG_LEVEL: "INFO" };
-  for (const k of ["TABLEWATCH_MODE", "NTFY_TOPIC", "NTFY_TOKEN", "TABLEWATCH_CONFIG"]) delete env[k];  // config file decides
+  for (const k of Object.keys(env)) if (/^(TABLEWATCH_|NTFY_|WEBHOOK)/.test(k)) delete env[k];  // config file decides
   const child = spawn("uv", ["run", "--offline", "python", "-m", "tablewatch", "serve", "--config", cfg,
     "--data-dir", dataDir, "--host", "127.0.0.1", "--port", String(port)],
   { cwd: REPO, env, detached: true, stdio: ["ignore", "pipe", "pipe"] });  // own process group: kill uv + python together
@@ -127,7 +154,8 @@ async function startServer({ mode, dataDir, fakePort, webhook, workDir }) {
   const onData = (c) => lines.push(...String(c).split("\n").filter(Boolean));
   child.stdout.on("data", onData);
   child.stderr.on("data", onData);
-  child.on("exit", (code, sig) => { exited = { code, sig }; running.delete(child); });
+  // "close", not "exit": fires after stdout/stderr are drained, so the log (e.g. a bind error) is complete.
+  child.on("close", (code, sig) => { exited = { code, sig }; running.delete(child); });
   const srv = {
     port, mode, lines, child,
     log: () => lines.join("\n"),
@@ -138,13 +166,27 @@ async function startServer({ mode, dataDir, fakePort, webhook, workDir }) {
       try { await waitUntil(() => exited, 4000, "server exit"); } catch { try { process.kill(-child.pid, "SIGKILL"); } catch { /* gone */ } await waitUntil(() => exited, 4000, "server kill"); }
     },
   };
+  // Ready = OUR child logged that it bound the port (it does so after bind), then /health answers. Just
+  // polling /health could reach another run's server if two runs raced for the same port.
+  const bound = `tablewatch server on http://127.0.0.1:${port} `;
   try {
     await waitUntil(async () => {
-      if (exited) throw new Error(`server exited early (${JSON.stringify(exited)}):\n${srv.log()}`);
-      return httpJson(port, "/health").then((j) => j.ok, () => false);
-    }, 20000, "/health");
+      if (exited) throw Object.assign(new Error(`server exited early (${JSON.stringify(exited)}):\n${srv.log()}`), { exited: true });
+      return lines.some((l) => l.includes(bound)) && httpJson(port, "/health").then((j) => j.ok, () => false);
+    }, 60000, `the server to bind ${port} and answer /health`);
   } catch (e) { await srv.stop(); throw e; }
   return srv;
+}
+
+// The port check and the server's bind aren't atomic: if another process takes the port in between,
+// the server exits with "Address already in use" and we try the next free one.
+async function startServer(opts, attempts = 10) {
+  for (let i = 1; ; i++) {
+    try { return await startServerOnce(opts); } catch (e) {
+      if (!(e.exited && /Address already in use/i.test(e.message)) || i >= attempts) throw e;
+      await sleep(200 + Math.random() * 500);
+    }
+  }
 }
 
 // Same headers background.js sends. (No Origin, like curl.)
@@ -179,7 +221,7 @@ function loadBackground(serverPort, manifest) {
   const needle = 'const SERVER = "http://127.0.0.1:8765";';
   if (!src.includes(needle)) throw new Error("background.js no longer has the SERVER line the e2e harness patches");
   vm.runInNewContext(src.replace(needle, `const SERVER = "http://127.0.0.1:${serverPort}";`),
-    { chrome, fetch, AbortSignal, URL, console, setTimeout, clearTimeout, Promise, JSON });
+    { chrome, fetch: guardedFetch(() => [serverPort]), AbortSignal, URL, console, setTimeout, clearTimeout, Promise, JSON });
   return {
     store,
     send: (msg) => new Promise((resolve) => {  // what chrome.runtime.sendMessage does from a tab
@@ -199,14 +241,16 @@ class Browser {
     this.completeClicks = 0; // clicks on the booking form's Complete button (must stay 0)
     this.consoleErrors = [];
     this.pageErrors = [];
+    this.refused = [];       // page loads refused because they weren't the fake origin (must stay empty)
   }
 
-  // Load `url` (http://opentable.localhost:<fakePort>/...) as a fresh page. The HTML comes from
-  // 127.0.0.1:<fakePort>; any other host is refused, so nothing can reach a live site.
+  // Load `url` (https://<FAKE_HOST>/...) as a fresh page. The HTML comes from 127.0.0.1:<fakePort>;
+  // any other origin (another host, http://, an explicit port) is refused, so nothing can reach a live site.
   async navigate(url) {
     const u = new URL(url);
-    if (!(u.hostname === FAKE_HOST || u.hostname === "127.0.0.1") || Number(u.port) !== this.fakePort) {
-      throw new Error(`harness refuses to load ${url}: only the local fake site is allowed`);
+    if (u.origin !== FAKE_ORIGIN) {
+      this.refused.push(url);
+      throw new Error(`harness refuses to load ${url}: only ${FAKE_ORIGIN} (the local fake site) is allowed`);
     }
     if (this.window) { this.window.close(); this.window = null; }  // like leaving the page: its timers die
     const html = await (await fetch(`http://127.0.0.1:${this.fakePort}${u.pathname}${u.search}`)).text();
@@ -220,6 +264,11 @@ class Browser {
     const P = w.HTMLElement.prototype;  // jsdom has no layout
     if (!Object.getOwnPropertyDescriptor(P, "innerText")) Object.defineProperty(P, "innerText", { get() { return this.textContent; }, configurable: true });
     Object.defineProperty(P, "offsetWidth", { get() { return 1; }, configurable: true });
+    // No network from the page: jsdom's XHR/WebSocket would really connect, so replace them before any
+    // script runs. (jsdom loads no subresources here and can't submit forms or follow links.)
+    const refuse = (what) => function () { blocked.push(`${what} from ${url}`); throw new Error(`e2e harness: ${what} is not allowed`); };
+    for (const k of ["fetch", "XMLHttpRequest", "WebSocket", "EventSource"]) w[k] = refuse(k);
+    w.navigator.sendBeacon = refuse("sendBeacon");
 
     // The trap: nothing may click the final booking button. Capture phase, so nothing can hide it.
     for (const b of w.document.querySelectorAll("[data-test='complete-reservation-button']")) {
@@ -248,4 +297,4 @@ class Browser {
   close() { if (this.window) { this.window.close(); this.window = null; } }
 }
 
-module.exports = { FAKE_HOST, sleep, waitUntil, freePort, tomorrowIn, startFakeSite, startSink, startServer, Browser };
+module.exports = { FAKE_HOST, FAKE_ORIGIN, SERVER_PORTS, blocked, sleep, waitUntil, freePort, tomorrowIn, startFakeSite, startSink, startServer, Browser };

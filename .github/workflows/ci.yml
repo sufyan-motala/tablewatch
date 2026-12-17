@@ -15,5 +15,7 @@ jobs:
         run: node --test extension/test/*.test.js
       - name: Extension adapter fixture tests
         run: cd extension/test && npm ci && node --test adapters/*.test.js
+      - name: Extension end-to-end test (fake site on 127.0.0.1, real server in alert/rehearse)
+        run: cd extension/test && node --test e2e/*.test.js
       - name: Build images
         run: docker compose build

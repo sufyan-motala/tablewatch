@@ -15,7 +15,7 @@ const dataDir = path.join(workDir, "data");  // shared by both server runs, like
 fs.mkdirSync(dataDir);
 
 async function bootServer(mode) {
-  state.server = await H.startServer({ mode, dataDir, fakePort: state.fake.port, webhook: state.sink.url, workDir });
+  state.server = await H.startServer({ mode, dataDir, webhook: state.sink.url, workDir });
   state.browser = new H.Browser({ serverPort: state.server.port, fakePort: state.fake.port });
   return state.server;
 }
@@ -24,7 +24,9 @@ async function shutServer() {
   if (state.server) await state.server.stop();
   state.browser = state.server = null;
 }
-const home = () => `http://${H.FAKE_HOST}:${state.fake.port}/`;
+const diag = (srv) => `server log:\n${srv.log()}\nvisited: ${state.browser.visited.join(" ")}\nbar: ${state.browser.barText()}\n` +
+  `page errors: ${state.browser.pageErrors.join(" | ")}\nconsole errors: ${state.browser.consoleErrors.join(" | ")}\nblocked: ${H.blocked.join(" ")}`;
+const home = () => `${H.FAKE_ORIGIN}/`;
 const status = () => state.server.get("/status");
 async function watch() {  // open the fake home page, press Start
   await state.browser.navigate(home());
@@ -41,7 +43,13 @@ test.after(async () => {
   await state.sink.close();
   fs.rmSync(workDir, { recursive: true, force: true });
 });
-test.afterEach(async () => { await shutServer(); });
+test.afterEach(async () => {
+  // Nothing may have tried to leave 127.0.0.1 or the fake origin during the test.
+  const refused = state.browser ? state.browser.refused.slice() : [];
+  await shutServer();
+  assert.deepEqual(H.blocked, [], "blocked network attempts");
+  assert.deepEqual(refused, [], "refused page loads");
+});
 
 const DATE = H.tomorrowIn("America/Toronto");
 
@@ -51,7 +59,8 @@ test("alert mode, page with no tables: the check is reported and nothing is aler
   assert.equal((await status()).mode, "alert");
   await watch();
   // The adapter keeps looking for slots for 15 s before giving up on a page.
-  await H.waitUntil(() => /0 slots shown/.test(srv.log()), 40000, "the 'no slots' check in the server log");
+  await H.waitUntil(() => /0 slots shown/.test(srv.log()), 40000, "the 'no slots' check in the server log")
+    .catch((e) => { e.message += `\n${diag(srv)}`; throw e; });
 
   const log = srv.log();
   assert.match(log, /browser connected: extension v/);
@@ -124,9 +133,29 @@ test("rehearse mode: walks to the booking form, ticks the terms box only, stops 
   assert.deepEqual(b.pageErrors, []);
 });
 
-test("teardown: no tablewatch server is left listening on the spare port", async () => {
+test("teardown: the server's whole process group (uv + python) is gone after stop()", async () => {
   const srv = await bootServer("alert");
-  const { port } = srv;
+  const { pid } = srv.child;
+  assert.equal((await srv.get("/health")).ok, true);
   await shutServer();
-  await assert.rejects(fetch(`http://127.0.0.1:${port}/health`), "server still answering after stop()");
+  assert.ok(srv.child.exitCode !== null || srv.child.signalCode !== null, "child still running");
+  // Signal 0 to the group only checks it exists. (Not a port probe: a parallel run may reuse the port.)
+  await H.waitUntil(() => { try { process.kill(-pid, 0); return false; } catch (e) { return e.code === "ESRCH"; } }, 5000, `process group ${pid} to be gone`);
+});
+
+test("network guard: other hosts, http:// and explicit ports are refused before any request", async () => {
+  const srv = await bootServer("alert");
+  const b = state.browser;
+  for (const u of ["https://www.opentable.com/", "http://tablewatch-e2e.opentable.com/", `${H.FAKE_ORIGIN}:${state.fake.port}/`,
+    `http://127.0.0.1:${state.fake.port}/`, "https://tablewatch-e2e.opentable.com.evil.example/"]) {
+    await assert.rejects(b.navigate(u), /harness refuses to load/, u);
+  }
+  assert.equal(b.visited.length, 0);
+  assert.equal(b.refused.length, 5);
+  b.refused.length = 0;  // expected here; afterEach checks it is otherwise empty
+  await assert.rejects(fetch("https://www.opentable.com/"), /refuses to fetch/);
+  await assert.rejects(fetch(`http://localhost:${srv.port}/health`), /refuses to fetch/);
+  assert.equal(H.blocked.length, 2);
+  H.blocked.length = 0;
+  assert.ok(srv.port >= H.SERVER_PORTS[0] && srv.port <= H.SERVER_PORTS[1], `server port ${srv.port}`);
 });
