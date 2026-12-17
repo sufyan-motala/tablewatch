@@ -239,6 +239,19 @@ def test_site_for_rejects_lookalike_hosts(url):
         site_for(url)
 
 
+@pytest.mark.parametrize("url", [
+    "http://www.opentable.com/r/x", "ftp://www.opentable.com/r/x", "javascript://www.opentable.com/r/x",
+    "data://www.opentable.com/r/x",
+])
+def test_site_for_rejects_non_https(url):
+    with pytest.raises(ValueError, match="https://"):
+        site_for(url)
+
+
+def test_site_for_scheme_is_case_insensitive():
+    assert site_for("HTTPS://www.opentable.com/r/x").name == "opentable"
+
+
 @pytest.mark.parametrize("host", [
     "opentable.com", "www.opentable.com", "www.opentable.ca", "www.opentable.co.uk", "www.opentable.com.au",
     "www.opentable.ie", "www.opentable.de", "www.opentable.nl", "www.opentable.es", "www.opentable.it",

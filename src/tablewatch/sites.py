@@ -39,9 +39,13 @@ SITES = [
 
 
 def site_for(url: str) -> Site:
-    host = urlsplit(url).hostname or ""
+    parts = urlsplit(url)
+    host = parts.hostname or ""
     for site in SITES:
         if site.host.search(host):
+            # Content scripts only run on https:// pages, and the URL ends up in alert click links.
+            if parts.scheme.lower() != "https":
+                raise ValueError(f"target url must start with https://, got {url!r}")
             return site
     raise ValueError(f"no site adapter for {url!r} (supported: {', '.join(s.name for s in SITES)}); "
                      "see docs/adding-a-site.md")
