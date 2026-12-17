@@ -108,6 +108,18 @@ def test_notification_urls_accept_http_and_https(tmp_path):
     assert cfg.settings.webhook_url == "https://hooks.example.com/x"
 
 
+@pytest.mark.parametrize("ntfy, webhook", [("null", "null"), ("''", "''"), ("'  '", "'  '")])
+def test_empty_notification_urls_mean_default_and_off(tmp_path, ntfy, webhook):
+    cfg = _load(tmp_path, f"settings: {{ntfy_server: {ntfy}, webhook_url: {webhook}}}\ntargets: [{TARGET}, next_days: 1}}]\n")
+    assert cfg.settings.ntfy_server == "https://ntfy.sh"
+    assert cfg.settings.webhook_url is None
+
+
+def test_notification_urls_are_stored_stripped(tmp_path):
+    cfg = _load(tmp_path, f"settings: {{ntfy_server: ' https://ntfy.example.com/ '}}\ntargets: [{TARGET}, next_days: 1}}]\n")
+    assert cfg.settings.ntfy_server == "https://ntfy.example.com/"
+
+
 def test_duplicate_names_and_no_targets(tmp_path):
     with pytest.raises(ValueError, match="unique"):
         _load(tmp_path, f"targets: [{TARGET}, next_days: 1}}, {TARGET}, next_days: 2}}]\n")

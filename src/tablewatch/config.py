@@ -292,10 +292,13 @@ def load_config(path: str | Path) -> Config:
                          f"from chrome://extensions (a-p), got {settings.extension_id!r}")
     # A missing scheme ("ntfy.sh") only fails at send time, inside notify's catch-all: every alert,
     # including a real booking's, would be dropped with just a log line.
+    # Empty/null means "off" for the webhook and "default" for the ntfy server.
+    settings.ntfy_server = (settings.ntfy_server or "").strip() or Settings.ntfy_server
+    settings.webhook_url = (settings.webhook_url or "").strip() or None
     for name in ("ntfy_server", "webhook_url"):
         value = getattr(settings, name)
         if value is not None:
-            parts = urlsplit(value.strip())
+            parts = urlsplit(value)
             if parts.scheme not in ("http", "https") or not parts.hostname:
                 raise ValueError(f"settings.{name}: expected an http(s) URL like https://ntfy.sh, got {value!r}")
     if settings.mode not in MODES:
