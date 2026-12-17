@@ -89,6 +89,25 @@ def test_bad_settings_are_readable(tmp_path, settings, match, monkeypatch):
         _one(tmp_path, "next_days: 1", settings)
 
 
+@pytest.mark.parametrize("settings, match", [
+    ("ntfy_server: ntfy.sh", "settings.ntfy_server"),
+    ("ntfy_server: 'ftp://ntfy.sh'", "settings.ntfy_server"),
+    ("ntfy_server: 'https://'", "settings.ntfy_server"),
+    ("webhook_url: hooks.example.com/x", "settings.webhook_url"),
+    ("webhook_url: 'file:///etc/passwd'", "settings.webhook_url"),
+])
+def test_notification_urls_need_an_http_scheme(tmp_path, settings, match):
+    with pytest.raises(ValueError, match=match):
+        _one(tmp_path, "next_days: 1", settings)
+
+
+def test_notification_urls_accept_http_and_https(tmp_path):
+    cfg = _load(tmp_path, f"settings: {{ntfy_server: 'http://ntfy.lan:8080', webhook_url: 'https://hooks.example.com/x'}}\n"
+                          f"targets: [{TARGET}, next_days: 1}}]\n")
+    assert cfg.settings.ntfy_server == "http://ntfy.lan:8080"
+    assert cfg.settings.webhook_url == "https://hooks.example.com/x"
+
+
 def test_duplicate_names_and_no_targets(tmp_path):
     with pytest.raises(ValueError, match="unique"):
         _load(tmp_path, f"targets: [{TARGET}, next_days: 1}}, {TARGET}, next_days: 2}}]\n")
