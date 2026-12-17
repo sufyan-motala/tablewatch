@@ -335,12 +335,19 @@ class EventHandler:
                         when = datetime.fromisoformat(slot)
                     except ValueError:  # still record it: the ledger is what stops a double booking
                         when = datetime.now()
-                    self.booked.add(name, when)  # no URL: it can carry a booking token
+                    unsaved = ""
+                    try:
+                        self.booked.add(name, when)  # no URL: it can carry a booking token
+                    except OSError as e:  # the booking is real: still tell the user, and that it isn't saved
+                        log.error("BOOKED %s but writing %s failed: %s", name, self.booked.path, e)
+                        unsaved = (f"\nCouldn't save it to {self.booked.path.name} ({e.strerror or e}): after a "
+                                   f"restart tablewatch could book {name} again. Remove the target or fix the data "
+                                   "directory now.")
                     t = self._target(name)
                     terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
                     self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
-                                f"Check your email for the confirmation.{terms}",
-                                HIGH, "tada")  # no click URL: ntfy topics may be public
+                                f"Check your email for the confirmation.{terms}{unsaved}",
+                                URGENT if unsaved else HIGH, "tada")  # no click URL: ntfy topics may be public
             case "blocked":
                 blog.warning("%s busy page - browser backing off 5 min", sites.label(ev.get("site"), "site"))
                 if _time.time() - self.last_blocked_alert > BLOCKED_ALERT_EVERY:
