@@ -128,3 +128,34 @@ def test_non_utf8_file_gets_no_quote_dates_hint(tmp_path):
     with pytest.raises(UnicodeDecodeError) as e:
         load_config(p)
     assert "quote dates" not in str(e.value)
+
+
+@pytest.mark.parametrize("field", ["dates: [2026-12-24T19:00:00]",
+                                   "date_range: {start: 2026-12-24 19:00:00, end: '2026-12-26'}",
+                                   "date_range: {start: '2026-12-24', end: 2026-12-26T00:00:00}"])
+def test_unquoted_datetime_in_dates_rejected_at_load(tmp_path, field):
+    """YAML reads an unquoted 2026-12-24T19:00:00 as a datetime. It used to load fine and then crash
+    every /plan (datetime >= date TypeError), so the bot never checked anything."""
+    p = tmp_path / "c.yaml"
+    p.write_text(_t(field))
+    with pytest.raises(ValueError, match="date") as e:
+        load_config(p)
+    assert "YYYY-MM-DD" in str(e.value)
+
+
+def test_datetime_error_names_target_and_field(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text(_t("dates: [2026-12-24T19:00:00]"))
+    with pytest.raises(ValueError) as e:
+        load_config(p)
+    assert "'a'" in str(e.value) and "dates" in str(e.value)
+
+
+@pytest.mark.parametrize("field", ["dates: [2026-12-24]", "dates: ['2026-12-24']",
+                                   "date_range: {start: 2026-12-24, end: '2026-12-26'}"])
+def test_plain_dates_still_load_and_plan(tmp_path, field):
+    from datetime import date
+    p = tmp_path / "c.yaml"
+    p.write_text(_t(field, base="name: a, party_size: 2"))
+    days = load_config(p).targets[0].resolve_dates(date(2026, 12, 20))
+    assert date(2026, 12, 24) in days and all(type(d) is date for d in days)

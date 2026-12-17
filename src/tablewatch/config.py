@@ -46,6 +46,10 @@ def _parse_time(value) -> time:
 
 
 def _parse_date(value) -> date:
+    if isinstance(value, datetime):  # unquoted 2026-12-24T19:00:00: YAML builds a datetime, which can't
+        # be compared with the plan's dates (every /plan would raise TypeError)
+        raise ValueError(f"got date and time {value.isoformat(sep=' ')!r}, expected a date YYYY-MM-DD; "
+                         "put times in earliest/latest/preferred")
     if isinstance(value, date):
         return value
     try:
