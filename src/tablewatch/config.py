@@ -273,14 +273,19 @@ def load_config(path: str | Path) -> Config:
         if s.get(k) is not None and not isinstance(s[k], str):
             raise ValueError(f"settings.{k}: expected text, got {s[k]!r}")
     env = os.environ.get
+
+    def opt(k: str, default):  # an empty YAML key (`timezone:`) is null: same as leaving it out
+        v = s.get(k)
+        return default if v is None else v
+
     settings = Settings(
-        timezone=s.get("timezone", Settings.timezone),
+        timezone=opt("timezone", Settings.timezone),
         poll_interval_seconds=_int(s.get("poll_interval_seconds"), "settings.poll_interval_seconds",
                                    Settings.poll_interval_seconds),
         jitter_seconds=_int(s.get("jitter_seconds"), "settings.jitter_seconds", Settings.jitter_seconds),
-        page_gap_seconds=_parse_gap(s.get("page_gap_seconds", Settings.page_gap_seconds)),
-        mode=str(env("TABLEWATCH_MODE") or s.get("mode", Settings.mode)).lower(),
-        data_dir=Path(s.get("data_dir", Settings.data_dir)),
+        page_gap_seconds=_parse_gap(opt("page_gap_seconds", Settings.page_gap_seconds)),
+        mode=str(env("TABLEWATCH_MODE") or opt("mode", Settings.mode)).lower(),
+        data_dir=Path(opt("data_dir", Settings.data_dir)),
         ntfy_topic=env("NTFY_TOPIC") or s.get("ntfy_topic"),
         ntfy_server=s.get("ntfy_server", Settings.ntfy_server),
         ntfy_token=env("NTFY_TOKEN") or s.get("ntfy_token"),
