@@ -185,6 +185,9 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     else:  # midpoint of the window, rounded down to the quarter hour
         mid = (earliest.hour * 60 + earliest.minute + latest.hour * 60 + latest.minute) // 2
         preferred = time(mid // 60, mid % 60 // 15 * 15)
+    for key, default in (("weekdays", "to allow any day"), ("seating", 'for the default ["standard"]')):
+        if raw.get(key) is not None and not _as_list(raw[key]):  # [] would check no day / accept no seating
+            raise ValueError(f"{where}: {key} is empty: list at least one, or remove it {default}")
     dr = raw.get("date_range")
     if dr is not None and not (isinstance(dr, dict) and dr.get("start") and dr.get("end")):
         raise ValueError(f"{where}: date_range needs both start and end")
@@ -200,9 +203,10 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
                     _field(_parse_date, dr["end"], where, "date_range.end")) if dr else None,
         next_days=None if raw.get("next_days") is None else _int(raw["next_days"], f"{where}: next_days"),
         next_days_from=_int(raw.get("next_days_from"), f"{where}: next_days_from", 0),
+        # null (a blank `weekdays:` / `seating:`) means the default, like the settings; [] is refused above
         weekdays={_field(_parse_weekday, w, where, "weekdays") for w in _as_list(raw["weekdays"])}
-        if "weekdays" in raw else None,
-        seating=[str(x).lower() for x in _as_list(raw.get("seating", ["standard"]))],
+        if raw.get("weekdays") is not None else None,
+        seating=[str(x).lower() for x in _as_list(raw.get("seating"))] or ["standard"],
         release=_parse_release(raw["release"], where) if raw.get("release") else None,
     )
     t.site  # noqa: B018 - raises for a URL no site adapter handles

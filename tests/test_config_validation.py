@@ -41,6 +41,8 @@ CASES = [
     (_t("dates: ['2026-13-45']"), ["dates", "2026-13-45"]),
     (_t("dates: [2026-13-45]"), ["month must be in 1..12", "quote"]),
     (_t("weekdays: funday"), ["weekdays", "'funday'"]),
+    (_t("weekdays: []"), ["weekdays is empty", "any day"]),
+    (_t("seating: []"), ["seating is empty", "standard"]),
     (_t("release: {days_ahead: x, at: '09:00'}"), ["days_ahead", "'x'"]),
     (_t("release: {days_ahead: 7, at: 'noon'}"), ["release", "at", "'noon'"]),
     (_t("release: {days_ahead: 7, at: '09:00', retry_seconds: 5}"), ["retry_seconds", "5"]),
