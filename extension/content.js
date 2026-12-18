@@ -51,8 +51,8 @@
     await save();
     await flushUnsent();
   }
-  // Network failure/5xx keeps the event for the next flush; a 4xx (server rejected it, no retry will fix
-  // it) drops it, else it would block everything behind it. One flush at a time (TW.flushQueue).
+  // A failed send keeps the event for the next flush; only a 400/413 (no retry will fix it) drops it,
+  // else it would block everything behind it ("booked" is never dropped). One flush at a time (TW.flushQueue).
   const outbox = { queue: () => (st.unsent = st.unsent || []), send: eventResult, save: () => save(),
                    warn: (...a) => console.warn("[tablewatch]", ...a) };
   const flushUnsent = () => TW.flushQueue(outbox);

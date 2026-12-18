@@ -11,14 +11,49 @@ const mk = (events, send) => {
   return { st, ctx: { queue: () => st.unsent, send, save: async () => { saves++; }, warn: () => {} }, saves: () => saves };
 };
 
-test("4xx poison event is dropped and later events still go out", async () => {
+test("400/413 poison event is dropped and later events still go out", async () => {
+  for (const status of [400, 413]) {
+    const sent = [];
+    const { st, ctx } = mk([{ id: 1 }, { id: 2 }], async (ev) => { sent.push(ev.id); return ev.id === 1 ? { ok: false, status } : { ok: true }; });
+    let warned = 0; ctx.warn = () => warned++;
+    await TW.flushQueue(ctx);
+    assert.deepStrictEqual(sent, [1, 2]);
+    assert.deepStrictEqual(st.unsent, []);
+    assert.strictEqual(warned, 1);
+  }
+});
+
+test("403 (auth/config) and retryable 4xx keep the event queued", async () => {
+  for (const status of [403, 404, 408, 429]) {
+    const sent = [];
+    const { st, ctx } = mk([{ id: 1, type: "booked", target: "t" }, { id: 2 }], async (ev) => { sent.push(ev.id); return { ok: false, status }; });
+    await TW.flushQueue(ctx);
+    assert.deepStrictEqual(sent, [1]);
+    assert.deepStrictEqual(st.unsent.map((e) => e.id), [1, 2]);
+  }
+});
+
+test("a rejected booked event is never dropped (warned, skipped, later events still go out)", async () => {
   const sent = [];
-  const { st, ctx } = mk([{ id: 1 }, { id: 2 }], async (ev) => { sent.push(ev.id); return ev.id === 1 ? { ok: false, status: 422 } : { ok: true }; });
+  const { st, ctx } = mk([{ id: 1, type: "booked", target: "t" }, { id: 2 }], async (ev) => { sent.push(ev.id); return ev.id === 1 ? { ok: false, status: 400 } : { ok: true }; });
   let warned = 0; ctx.warn = () => warned++;
   await TW.flushQueue(ctx);
   assert.deepStrictEqual(sent, [1, 2]);
-  assert.deepStrictEqual(st.unsent, []);
+  assert.deepStrictEqual(st.unsent.map((e) => e.id), [1]);
   assert.strictEqual(warned, 1);
+  assert.deepStrictEqual(TW.withoutBooked([{ target: "t" }, { target: "u" }], st.unsent), [{ target: "u" }]);
+});
+
+test("a sent event is removed even if the queue was replaced during the send", async () => {
+  const sent = [];
+  const { st, ctx } = mk([{ id: 1 }], async (ev) => {
+    sent.push(ev.id);
+    if (ev.id === 1) st.unsent = TW.capUnsent(st.unsent, { id: 2 }, 50);  // reliableEvent swaps the array
+    return { ok: true };
+  });
+  await TW.flushQueue(ctx);
+  assert.deepStrictEqual(sent, [1, 2]);
+  assert.deepStrictEqual(st.unsent, []);
 });
 
 test("5xx and network failures keep the event queued", async () => {
