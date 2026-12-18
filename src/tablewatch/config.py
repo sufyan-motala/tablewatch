@@ -188,6 +188,9 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     for key, default in (("weekdays", "to allow any day"), ("seating", 'for the default ["standard"]')):
         if raw.get(key) is not None and not _as_list(raw[key]):  # [] would check no day / accept no seating
             raise ValueError(f"{where}: {key} is empty: list at least one, or remove it {default}")
+    # A blank entry matches every label (substring match in the extension): it would mean "any", unasked.
+    if any(x is None or not str(x).strip() for x in _as_list(raw.get("seating"))):
+        raise ValueError(f"{where}: seating has a blank entry: name the seating, or use \"any\" for anything")
     dr = raw.get("date_range")
     if dr is not None and not (isinstance(dr, dict) and dr.get("start") and dr.get("end")):
         raise ValueError(f"{where}: date_range needs both start and end")
@@ -206,7 +209,7 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         # null (a blank `weekdays:` / `seating:`) means the default, like the settings; [] is refused above
         weekdays={_field(_parse_weekday, w, where, "weekdays") for w in _as_list(raw["weekdays"])}
         if raw.get("weekdays") is not None else None,
-        seating=[str(x).lower() for x in _as_list(raw.get("seating"))] or ["standard"],
+        seating=[str(x).strip().lower() for x in _as_list(raw.get("seating"))] or ["standard"],
         release=_parse_release(raw["release"], where) if raw.get("release") else None,
     )
     t.site  # noqa: B018 - raises for a URL no site adapter handles

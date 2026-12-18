@@ -44,6 +44,7 @@ def test_blank_weekdays_and_seating_mean_the_defaults(tmp_path):
     t = _one(tmp_path, "next_days: 7, weekdays: null, seating: null")
     assert t.weekdays is None and t.seating == ["standard"]
     assert len(t.resolve_dates(date(2026, 12, 18))) == 7
+    assert _one(tmp_path, "next_days: 1, seating: [' Bar ', any]").seating == ["bar", "any"]  # matched as a substring
 
 
 def test_preferred_on_the_window_edges_is_fine(tmp_path):
