@@ -53,6 +53,9 @@ and `stopped`. Report it in plain words:
 - `stopped: true`: the user pressed Stop. Don't restart it for them.
 - A "Sign in" alert or log line: they must log in to the booking site in the browser at :6080.
 - `booked` lists targets already booked; those are no longer watched.
+- A "can't read slots!" alert means the site's markup changed and the adapter in `extension/sites/` needs a
+  code fix; config edits won't help. Tell the user. A "Booked …!" alert saying it couldn't save
+  `booked.json` means the data directory isn't writable: tell the user to fix it right away.
 
 `curl` only works if Hermes runs on the same machine as the server (it binds to localhost). If it
 doesn't, say so and ask the user to run the commands, or to use `docker compose logs` over SSH.
@@ -63,7 +66,7 @@ doesn't, say so and ask the user to run the commands, or to use `docker compose 
    `?`), party size, which dates, and the earliest/latest time. Ask only for what's missing.
 2. Edit `config.yaml` under `targets:` following `config.example.yaml`. Dates are one of:
    `next_days` (rolling window, good for cancellations), `dates`, or `date_range`
-   (+ optional `weekdays`). Times are restaurant-local; `preferred` must sit inside the window.
+   (+ optional `weekdays`). The `url` must start with `https://`. Times are restaurant-local; `preferred` must sit inside the window.
 3. For restaurants that release new dates at a fixed time ("opens 60 days ahead at 9:00 a.m."), add a
    `release:` block (`days_ahead`, `at`, `retry_seconds`, `for_minutes`). See the README section
    "Release-time booking" for how to check `days_ahead`.

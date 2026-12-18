@@ -84,7 +84,8 @@ You need Docker (Docker Desktop on a Mac) and an account on the booking site.
 ## Watching your restaurants
 
 1. `cp config.example.yaml config.yaml` and set your targets. A target's `url` is the restaurant's page
-   on the booking site, up to (not including) the `?`; the site is recognized from it.
+   on the booking site, up to (not including) the `?`; the site is recognized from it. It must start with
+   `https://` (`http://` is rejected at startup).
 2. Phone alerts: see [Notifications](#notifications).
 3. Rehearse: `TABLEWATCH_MODE=rehearse docker compose up -d --build`, then **Start** at
    <http://localhost:6080>.
@@ -114,12 +115,12 @@ Quote times (`"19:30"`): YAML reads an unquoted `19:30` as the number 1170. Numb
 tolerated, but an unquoted `25:00` (1500) is rejected with a "quote it" message, and so is a window that
 comes out reversed because of it. `party_size`, `poll_interval_seconds` and the other counts must be whole
 numbers (`2.5` and `true` are rejected), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,
-`earliest` must not be after `latest` (equal means a single time), and `preferred` must fall between them.
+dates in `dates` / `date_range` are plain `YYYY-MM-DD` (an unquoted date-time such as `2026-12-24T19:00:00` is rejected: put the time in `earliest`/`latest`), `earliest` must not be after `latest` (equal means a single time), and `preferred` must fall between them.
 
 Settings: `poll_interval_seconds` (default 60) must be at least 30: faster checking gets you blocked.
 `jitter_seconds` (default 60), `page_gap_seconds` (default `[8, 20]`), `mode` (default `rehearse`),
 `timezone` (default `America/New_York`), `extension_id` (the tablewatch extension's 32-letter id from
-chrome://extensions; set it so no other extension can call the server; a malformed id stops startup).
+chrome://extensions; set it so no other extension can call the server; a malformed id stops startup). A setting left empty (`timezone:`, `mode:`, `data_dir:`, `page_gap_seconds:`) counts as not set and gets its default. `ntfy_server` and `webhook_url` must be `http(s)://` URLs (a bare `ntfy.sh` stops startup); empty `webhook_url` means off, empty `ntfy_server` means `https://ntfy.sh`.
 
 Environment variables (set them in `.env`; compose reads that file):
 
@@ -170,6 +171,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | ------------------------------------------- | ---------------------------------------------------------------------------- | ---------- |
 | 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now                                  | high       |
 | 🎉 **Booked …!**                            | booking confirmed; the target is no longer watched                           | high       |
+| 🎉 **Booked …!** (urgent variant)          | the booking went through but `booked.json` couldn't be written; the alert says so. Fix the data directory or remove the target, or a restart could book it again | **urgent** |
 | ⚠️ **Book … manually!**                     | a slot is open but booking failed (card, checkbox, slot taken, ...)          | **urgent** |
 | 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
 | ✅ Rehearsal OK (`rehearse`)                | reached the booking form without booking                                     | low        |
@@ -179,6 +181,8 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🧹 tablewatch blocked: cleared data         | a [broken page](#broken-pages); data cleared, retrying in 2 / 5 min          | high       |
 | 🚨 **tablewatch still blocked!**            | the 3rd broken page in a row, then every 4th (about every 2 h)               | **urgent** |
 | ✅ tablewatch unblocked                     | a page loaded normally again after a reset                                   | low        |
+| 🚨 **tablewatch can't read slots!**         | the times box shows with no readable slots twice in a row for a date (markup drift); at most every 6 h | high       |
+| ✅ tablewatch reading slots again           | slots were read again after that alert                                       | low        |
 | 💤 tablewatch stopped checking              | no activity from the bot tab for 10 min (not after Stop)                     | high       |
 | 🧹 tablewatch cleared data & restarted      | the extension [restarted the tab](#auto-recovery)                            | high       |
 | ✅ tablewatch running again                 | the bot tab checked in after a restart                                       | low        |
@@ -186,7 +190,8 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **tablewatch can't restart itself!**     | 5 min after "stopped checking", no restart (browser closed, extension off, computer asleep, or it already tried in the last 30 min) | **urgent** |
 
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
-time and party size, in case the link expired) buttons. Each slot alerts once.
+time and party size, in case the link expired) buttons. Each slot alerts once. The extension keeps `booked` and `failed` events it couldn't deliver and resends
+them; a 400/413 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
 
 ## Use it from Hermes
 
