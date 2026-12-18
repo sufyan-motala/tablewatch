@@ -97,5 +97,31 @@ TW.stripSuffix = (name, suffix) => {
   return n.slice(0, n.length - s.length).join(" ");
 };
 
+// Flush the unsent-event queue in order. `ctx`: { queue() -> array (live), send(ev) -> Promise<{ok, status?}>
+// (never rejects), save(), warn? }. A network failure or 5xx keeps the event and stops (retry next flush); a
+// 4xx is a server rejection that no retry will fix, so the event is dropped with a warning (else it would
+// block everything behind it). Only one flush runs at a time: a concurrent call joins the running one,
+// which re-reads the queue each step, so it also sends anything queued meanwhile.
+TW.flushQueue = function (ctx) {
+  if (ctx.flushing) return ctx.flushing;
+  ctx.flushing = (async () => {
+    try {
+      for (;;) {
+        const q = ctx.queue();
+        if (!q.length) return;
+        const ev = q[0];
+        const r = await ctx.send(ev);
+        const rejected = !r.ok && r.status >= 400 && r.status < 500;
+        if (!r.ok && !rejected) return;
+        if (rejected) (ctx.warn || console.warn)(`dropping event rejected by server (HTTP ${r.status}):`, ev);
+        const i = q.indexOf(ev);
+        if (i >= 0) q.splice(i, 1);
+        await ctx.save();
+      }
+    } finally { ctx.flushing = null; }
+  })();
+  return ctx.flushing;
+};
+
 // Lets `node --test` load this file; in the browser `module` is undefined.
 if (typeof module !== "undefined") module.exports = TW;

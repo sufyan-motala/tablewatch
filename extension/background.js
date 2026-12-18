@@ -42,7 +42,7 @@ async function server(path, body) {
   } catch (e) {
     throw new Error(`can't reach ${SERVER} (${e.message}) - is the container up? (docker compose ps)`);
   }
-  if (!r.ok) throw new Error(`tablewatch server HTTP ${r.status}`);
+  if (!r.ok) throw Object.assign(new Error(`tablewatch server HTTP ${r.status}`), { status: r.status });
   return r.json();
 }
 const report = (type, message, extra = {}) =>
@@ -102,7 +102,7 @@ async function handle(msg, sender) {
     case "api":
       if (!API[`${msg.body ? "POST" : "GET"} ${msg.path}`]) return { ok: false, error: `api ${msg.path} not allowed` };
       try { return { ok: true, data: await server(msg.path, msg.body) }; }
-      catch (e) { return { ok: false, error: e.message }; }
+      catch (e) { return { ok: false, error: e.message, status: e.status }; }
     default:
       return { ok: false, error: `unknown op ${msg.op}` };
   }
