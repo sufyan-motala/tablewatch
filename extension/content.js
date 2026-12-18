@@ -34,9 +34,13 @@
     return r.data;
   }
   // Resolves true if the server got the event, false if not (already logged).
-  function event(ev) {
+  function event(ev) { return eventResult(ev).then((r) => r.ok); }
+  // Like event() but resolves { ok, status? } (status: the server's HTTP code, when it answered).
+  async function eventResult(ev) {
     log(ev.type, ev);
-    return api("/event", { url: location.href, ...ev }).then(() => true, (e) => { log("event failed:", e.message); return false; });
+    const r = await send({ op: "api", path: "/event", body: { url: location.href, ...ev } }).catch((e) => ({ ok: false, error: e.message }));
+    if (!r.ok) log("event failed:", r.error);
+    return r;
   }
   // Events that must not be lost (booked: the server ledger stops a double booking; failed: triggers
   // the manual-book alert). Saved in st.unsent before sending, removed only once the server has them.
@@ -47,21 +51,11 @@
     await save();
     await flushUnsent();
   }
-  // One flush at a time (a second caller shares it), so an event is never sent twice in parallel.
-  // Keeps going until the queue is empty, so events queued during the flush go out too.
-  let flushing = null;
-  function flushUnsent() {
-    return flushing || (flushing = (async () => {
-      try {
-        let ev;
-        while ((ev = (st.unsent || [])[0])) {
-          if (!(await event(ev))) return;  // server unreachable: keep the rest for the next flush
-          st.unsent = (st.unsent || []).filter((x) => x !== ev);
-          await save();
-        }
-      } finally { flushing = null; }
-    })());
-  }
+  // A failed send keeps the event for the next flush; only a 400/413 (no retry will fix it) drops it,
+  // else it would block everything behind it ("booked" is never dropped). One flush at a time (TW.flushQueue).
+  const outbox = { queue: () => (st.unsent = st.unsent || []), send: eventResult, save: () => save(),
+                   warn: (...a) => console.warn("[tablewatch]", ...a) };
+  const flushUnsent = () => TW.flushQueue(outbox);
 
   // ---------------------------------------------------------------- state
   // `st` is the rotation state of the bot tab, kept by background.js across page loads.
