@@ -1,4 +1,6 @@
 """Bad config values give one clear message naming the field and the value, not a traceback."""
+from pathlib import Path
+
 import pytest
 
 from tablewatch import __main__ as cli
@@ -159,3 +161,14 @@ def test_plain_dates_still_load_and_plan(tmp_path, field):
     p.write_text(_t(field, base="name: a, party_size: 2"))
     days = load_config(p).targets[0].resolve_dates(date(2026, 12, 20))
     assert date(2026, 12, 24) in days and all(type(d) is date for d in days)
+
+
+@pytest.mark.parametrize("key", ["timezone", "data_dir", "mode", "page_gap_seconds"])
+def test_empty_setting_means_default(tmp_path, monkeypatch, key):
+    # `timezone:` with no value is YAML null: use the default, like the other settings, not a TypeError
+    monkeypatch.delenv("TABLEWATCH_MODE", raising=False)
+    p = tmp_path / "c.yaml"
+    p.write_text(f"settings:\n  {key}:\n" + _t())
+    s = load_config(p).settings
+    assert (s.timezone, s.data_dir, s.mode, s.page_gap_seconds) == (
+        "America/New_York", Path("/data"), "rehearse", (8, 20))
