@@ -36,11 +36,20 @@ test("readSlots: ignores times boxes of 'you may also like' cards", () => {
 });
 
 test("readSlots: unreadable own box returns its markup for debugging", () => {
-  const { site } = load("restaurant-empty-box.html");
+  const { site } = load("restaurant-unreadable-box.html");
   const r = site.readSlots(check);
   assert.equal(r.found, true);
   assert.equal(r.slots.length, 0);
-  assert.match(r.html, /Notify me/);
+  assert.match(r.html, /new-slot/);
+});
+
+test("readSlots: a fully booked day (only 'Notify me' or disabled times) sends no markup", () => {
+  for (const f of ["restaurant-empty-box.html", "restaurant-disabled-slots.html"]) {
+    const r = load(f).site.readSlots(check);
+    assert.equal(r.found, true, f);
+    assert.equal(r.slots.length, 0, f);
+    assert.equal(r.html, undefined, f);  // the server would count it as markup drift
+  }
 });
 
 test("signedOut: 'Sign in' shown vs. account button", () => {

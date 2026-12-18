@@ -39,8 +39,8 @@ def clock(monkeypatch):
     return now
 
 
-def unreadable(h):
-    h.handle({"type": "check", "target": "a", "date": "2026-11-10", "container_found": True, "shown": 0,
+def unreadable(h, date="2026-11-10", target="a"):
+    h.handle({"type": "check", "target": target, "date": date, "container_found": True, "shown": 0,
               "shown_times": [], "acceptable": [], "slot": "", "html": MARKUP, "url": SECRET})
 
 
@@ -121,3 +121,28 @@ def test_broken_page_is_not_drift(h, sent, clock):
         h.handle({"type": "check", "target": "a", "date": "2026-11-10", "broken": "Access Denied",
                   "container_found": False, "html": MARKUP})
     assert titles(sent) == []
+
+
+def test_streak_is_per_target_and_date(h, sent, clock):
+    # One unreadable (e.g. half-rendered) page on each of several dates in a round is no drift...
+    unreadable(h, "2026-11-10"); unreadable(h, "2026-11-11"); unreadable(h, "2026-11-12")
+    unreadable(h, "2026-11-10", target="unknown"); unreadable(h, "2026-11-10", target="unknown")
+    assert titles(sent) == []
+    # ...but the same date unreadable again next round is, even with other dates checked in between.
+    unreadable(h, "2026-11-11")
+    assert titles(sent) == [TITLE]
+    assert "a 2026-11-11" in sent[0].message
+
+
+def test_readable_anywhere_clears_every_streak(h, sent, clock):
+    unreadable(h, "2026-11-10"); unreadable(h, "2026-11-11")
+    readable(h)
+    unreadable(h, "2026-11-10"); unreadable(h, "2026-11-11")
+    assert titles(sent) == []
+
+
+def test_streak_keys_are_capped(h, sent, clock, monkeypatch):
+    monkeypatch.setattr(server_mod, "DRIFT_KEYS", 3)
+    for d in range(1, 10):
+        unreadable(h, f"2026-11-{d:02}")
+    assert len(h.unreadable) == 3 and titles(sent) == []

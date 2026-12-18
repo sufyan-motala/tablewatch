@@ -36,10 +36,12 @@ RECOVERY_GRACE = 3 * 60  # after the extension restarts the tab, it should check
 NO_RECOVERY_AFTER = 5 * 60  # the extension should have tried a restart this long after the stale alert
 BLOCKED_ALERT_EVERY = 60 * 60
 LOGIN_ALERT_EVERY = 30 * 60
-# Markup drift: a slots box found with nothing readable in it. Alert after this many such checks with no
-# readable check in between (one half-rendered page is no reason to page anyone), then at most this often.
+# Markup drift: a slots box found with nothing readable in it. Alert after this many such checks of the same
+# target and date with no readable check in between (one half-rendered page is no reason to page anyone, nor
+# are a few of them on different dates in one round), then at most this often.
 DRIFT_AFTER = 2
 DRIFT_ALERT_EVERY = 6 * 60 * 60
+DRIFT_KEYS = 256
 QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long before a release
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 MAX_BODY = 256 * 1024  # bytes; real events are a few KB (the largest carries 3000 chars of markup)
@@ -214,7 +216,9 @@ class EventHandler:
         self.reset_streak = 0  # broken pages in a row
         self.login_paused = False
         self.last_login_alert = self.last_blocked_alert = self.last_drift_alert = 0.0
-        self.unreadable_streak = 0  # checks with a slots box but no readable slots, since the last readable one
+        # (target, date) -> checks with a slots box but no readable slots, since the last readable check anywhere.
+        # Only configured target names, at most DRIFT_KEYS of them, so this can't grow from what the browser sends.
+        self.unreadable: dict[tuple[str, str], int] = {}
         self.drift_alerted = False  # the "can't read" alert went out and slots haven't been read since
         # Only configured target names are ever keys, so this can't grow from what the browser sends.
         self.activity: dict[str, dict] = {t.name: {"last_poll": None, "last_error": None}
@@ -409,7 +413,7 @@ class EventHandler:
                 blog.warning("%s: time slots box found but no slots readable in it; markup:\n%s",
                              where, ev["html"])
             if ev.get("html") or ev.get("shown"):  # an empty box without markup says nothing either way
-                self._on_readability(name, where, readable=not ev.get("html"))
+                self._on_readability(name, day, where, readable=not ev.get("html"))
             if len(ev.get("boxes") or []) > 1:
                 blog.info("%s: times boxes on page: %s", where, ev["boxes"])
             acceptable = ev.get("acceptable") or []
@@ -427,7 +431,7 @@ class EventHandler:
                         "reset(s). Back to checking.", LOW, "white_check_mark")
             self.reset_streak, self.quiet_until = 0, 0.0  # the back-off is over
 
-    def _on_readability(self, name: str, where: str, readable: bool) -> None:
+    def _on_readability(self, name: str, day: str, where: str, readable: bool) -> None:
         """Alert when the slots box keeps showing up with nothing readable in it: the site has probably changed
         its markup and the bot is watching nothing. (No slots box at all is not counted: that is also how a fully
         booked day looks.) Rate-limited; a LOW all-clear once slots are read again, only if the alert went out."""
@@ -436,20 +440,25 @@ class EventHandler:
                 blog.info("%s: time slots readable again", where)
                 self._alert("tablewatch reading slots again", "Time slots are readable again - back to "
                             "watching normally.", LOW, "white_check_mark")
-            self.unreadable_streak, self.drift_alerted = 0, False
+            self.unreadable, self.drift_alerted = {}, False
             return
-        self.unreadable_streak += 1
+        t = self._target(name)
+        if not t:
+            return
+        key = (name, day)
+        if key not in self.unreadable and len(self.unreadable) >= DRIFT_KEYS:
+            del self.unreadable[next(iter(self.unreadable))]  # the oldest
+        n = self.unreadable[key] = self.unreadable.get(key, 0) + 1
         now = _time.time()
-        if self.unreadable_streak < DRIFT_AFTER or now - self.last_drift_alert <= DRIFT_ALERT_EVERY:
+        if n < DRIFT_AFTER or now - self.last_drift_alert <= DRIFT_ALERT_EVERY:
             return
         self.last_drift_alert, self.drift_alerted = now, True
-        t = self._target(name)
-        site = t.site.name if t else "<site>"
-        log.error("%d checks in a row found the time slots box but couldn't read any slots in it (last: %s): "
-                  "the site's markup has probably changed", self.unreadable_streak, where)
+        site = t.site.name
+        log.error("%d checks in a row of %s found the time slots box but couldn't read any slots in it: "
+                  "the site's markup has probably changed", n, where)
         # No URL: it can carry tokens, and ntfy topics may be public.
         self._alert("tablewatch can't read slots!",
-                    f"{self.unreadable_streak} checks in a row (last: {where}) found {sites.label(site)}'s time "
+                    f"{n} checks in a row of {where} found {sites.label(site)}'s time "
                     "slots box but no slots readable in it, so tablewatch may be watching nothing. The site "
                     f"probably changed its markup: the adapter extension/sites/{site}.js needs fixing. The "
                     "server logs have the box's markup.", HIGH, "construction")
