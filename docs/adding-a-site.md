@@ -46,6 +46,8 @@ so the extension can read the slots without filling in a form. Add a test to `te
         .filter((el) => !TW.isDisabled(el))
         .map((el) => ({ when: TW.parseTime(el.innerText, check.date), el, href: el.href || null }))
         .filter((s) => s.when) : [];
+      // html: only when the box shows nothing readable; the server alerts on it as markup drift, so leave it
+      // out for the site's own "fully booked" look (e.g. only disabled times).
       return { found: !!box, slots, html: box && !slots.length ? box.outerHTML.slice(0, 3000) : undefined };
     },
 

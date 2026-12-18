@@ -42,6 +42,13 @@
     return [...seen].map(([when, el]) => ({ when, el, href: el.href || null }));
   }
 
+  // OpenTable's own way of showing a fully booked day: only disabled times, or a "Notify me" button.
+  // Not markup drift, so readSlots sends no markup for it.
+  function fullyBooked(box, date) {
+    return [...box.querySelectorAll("a, button, [role='button'], [role='link']")].some((el) =>
+      /^\s*notify me\s*$/i.test(el.innerText || el.textContent || "") || (TW.isDisabled(el) && slotTime(el, date)));
+  }
+
   // Restaurant pages also show "Restaurants you may also like" cards with the same times-box markup.
   // A box is this restaurant's only if BOTH:
   //  - its card doesn't link to another restaurant (a same-site link that isn't this page or /booking),
@@ -257,8 +264,10 @@
       const own = boxes.find((b) => b.own);
       const slots = own ? slotsIn(own.el, check.date) : [];
       return { found: !!own, slots, boxes: boxes.map((b) => b.why),
-               // nothing readable: send the markup so the selectors can be fixed from the logs
-               html: own && !slots.length ? own.el.outerHTML.slice(0, 3000) : undefined };
+               // nothing readable (and not a fully booked day): send the markup so the selectors can be
+               // fixed from the logs; the server alerts when this keeps happening
+               html: own && !slots.length && !fullyBooked(own.el, check.date)
+                 ? own.el.outerHTML.slice(0, 3000) : undefined };
     },
     signedOut: () => !!signInButton(),
     restaurantNames,
