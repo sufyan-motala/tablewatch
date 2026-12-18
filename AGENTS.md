@@ -22,6 +22,8 @@ uv sync && uv run pytest -q                        # Python tests
 for f in extension/*.js extension/sites/*.js; do node --check "$f"; done
 node --test extension/test/*.test.js                         # extension unit tests (no dependencies)
 (cd extension/test && npm ci && node --test adapters/*.test.js)   # adapter fixture tests (jsdom, dev-only)
+(cd extension/test && node --test e2e/*.test.js)               # local end-to-end (docs/e2e-local-harness.md; CI runs it)
+uv run tablewatch check --config config.test.yaml --data-dir /tmp/tw  # validate + summarise config
 uv run tablewatch plan --config config.test.yaml --data-dir /tmp/tw   # print a plan
 TABLEWATCH_MODE=alert TABLEWATCH_CONFIG_FILE=config.test.yaml docker compose up -d --build   # live, never books
 ```
