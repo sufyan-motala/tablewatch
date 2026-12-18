@@ -38,6 +38,15 @@ def test_single_values_are_accepted_where_lists_are_expected(tmp_path):
     assert t.dates == [date(2026, 12, 24)]
 
 
+def test_blank_weekdays_and_seating_mean_the_defaults(tmp_path):
+    # `weekdays:` / `seating:` left blank are YAML null: any day and the default seating, not "no day" /
+    # "no seating" (which silently checked nothing / failed every seating page).
+    t = _one(tmp_path, "next_days: 7, weekdays: null, seating: null")
+    assert t.weekdays is None and t.seating == ["standard"]
+    assert len(t.resolve_dates(date(2026, 12, 18))) == 7
+    assert _one(tmp_path, "next_days: 1, seating: [' Bar ', any]").seating == ["bar", "any"]  # matched as a substring
+
+
 def test_preferred_on_the_window_edges_is_fine(tmp_path):
     for pref in ("18:00", "21:00"):
         _one(tmp_path, f"next_days: 1, earliest: '18:00', latest: '21:00', preferred: '{pref}'")
