@@ -67,9 +67,13 @@ doesn't, say so and ask the user to run the commands, or to use `docker compose 
 3. For restaurants that release new dates at a fixed time ("opens 60 days ahead at 9:00 a.m."), add a
    `release:` block (`days_ahead`, `at`, `retry_seconds`, `for_minutes`). See the README section
    "Release-time booking" for how to check `days_ahead`.
-4. Validate: `uv run tablewatch plan --config config.yaml --data-dir /tmp/tw` (or `docker compose run
-   --rm server tablewatch plan`). It prints the dates it would check, or a readable error. Fix and
-   re-run until it's clean.
+4. Validate after every edit: `docker compose run --rm server tablewatch check` (or `uv run tablewatch
+   check --config config.yaml --data-dir data` from the checkout). It exits 1 with a readable error
+   for an invalid config; otherwise it prints the mode, each target's upcoming dates and next release
+   window, what's already booked, and WARNINGS (dates all in the past, everything booked, no alerts,
+   `book` mode). Fix and re-run until it's clean, and mention any warning you leave in place. It never
+   touches the network or the ledger, and hides secrets, so its output is safe to show the user.
+   `tablewatch plan` prints the raw JSON of the current round if you need more.
 5. Apply: `docker compose restart server`. The config is read only at startup and mounted read-only in
    the container, so a restart is required.
 6. Tell the user what changed and the current mode. If they have never run a rehearsal on that site,
