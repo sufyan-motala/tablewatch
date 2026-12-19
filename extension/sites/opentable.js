@@ -153,6 +153,16 @@
     return h.parentElement.innerText.replace(h.innerText, "").trim().replace(/\s+/g, " ").slice(0, 300) || null;
   }
 
+  // Experience / prepaid / ticketed / deposit bookings charge you at booking, unlike the usual
+  // card-on-file cancellation hold. Never auto-press Complete on one: return the matching line so the
+  // alert says what it would charge. Text-based on purpose (no selectors to drift).
+  const RE_CHARGE = /\b(due (today|now)|(charged|pay(ment)?) (today|now|at (the )?time of (booking|reservation))|pay now|prepa(id|yment)|pre-paid|deposit|non-?refundable|tickets?)\b/i;
+  function chargeNotice() {
+    const text = (document.body.innerText || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
+    const line = text.find((l) => RE_CHARGE.test(l) && l.length < 400);
+    return line ? line.slice(0, 200) : null;
+  }
+
   // OpenTable often moves between booking steps without a full page load (client-side routing), so
   // the script isn't re-run. Wait for the path to change, then route as if it were a new page. (If it
   // *is* a full page load, this context dies and the fresh script routes instead.)
@@ -175,7 +185,7 @@
       type: "booking_page", target: p.target, slot: p.slot, href: p.href, title: document.title,
       button: !!button, button_text: button ? button.innerText.trim() : null,
       button_disabled: button ? !!button.disabled : null, needs_card: !!document.querySelector(SEL_CARD),
-      agreed, terms: p.terms,
+      agreed, terms: p.terms, charge: chargeNotice(),
     });
     if (!button) {
       const broken = bot.brokenPage(true);
@@ -192,6 +202,13 @@
                         message: `WRONG RESTAURANT? booking page headings ${JSON.stringify(heads.slice(0, 5))} ` +
                                  `don't match ${JSON.stringify(p.restaurants)} - not booking, skipping` });
       return bot.skip();
+    }
+    // Prepaid / deposit / ticketed: never press Complete; hand the link back (book mode only, so a
+    // rehearsal still completes and the alert/log shows the notice).
+    const charge = chargeNotice();
+    if (charge && bot.mode === "book") {
+      return bot.failed(`this booking may charge you now (${JSON.stringify(charge)}) - not booked automatically, ` +
+                        "finish by hand if you want it");
     }
     if (bot.mode === "rehearse") return bot.rehearsed();
 

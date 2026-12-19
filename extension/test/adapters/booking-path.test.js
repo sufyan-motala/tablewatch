@@ -240,3 +240,38 @@ test("routeBooking: unknown path fails; already-clicked form never completes twi
   assert.match(t.bot.outcome.failed, /still on booking form after submitting/);
   assert.equal(t.complete.clicks, 0);
 });
+
+// ---------------------------------------------------------------- prepaid / deposit guard
+function withLine(t, text) {
+  const el = t.window.document.createElement("p");
+  el.textContent = text;
+  t.window.document.body.appendChild(el);
+}
+
+test("a prepaid/deposit line stops book mode before Complete, and says what it would charge", async () => {
+  for (const line of ["Total due today: $85.00", "A $50 per person deposit is charged at time of booking",
+                      "This experience is non-refundable", "Tickets are prepaid"]) {
+    const t = booking(["Some Restaurant"], null, "book");
+    withLine(t, line);
+    await t.run();
+    assert.match(t.bot.outcome.failed, /may charge you now/, line);
+    assert.equal(t.complete.clicks, 0, line);
+    assert.ok(t.bot.events.find((e) => e.type === "booking_page").charge, line);
+  }
+});
+
+test("rehearse still completes on a prepaid page, reporting the charge notice", async () => {
+  const t = booking(["Some Restaurant"], null, "rehearse");
+  withLine(t, "Total due today: $85.00");
+  await t.run();
+  assert.deepEqual(t.bot.outcome, { rehearsed: true });
+  assert.match(t.bot.events.find((e) => e.type === "booking_page").charge, /due today/);
+});
+
+test("an ordinary booking page has no charge notice and book mode presses Complete", async () => {
+  const t = booking(["Some Restaurant"], null, "book");
+  t.window.document.querySelector("[data-test='complete-reservation-button']").addEventListener("click", (e) => e.preventDefault());
+  await t.run();
+  assert.equal(t.bot.events.find((e) => e.type === "booking_page").charge, null);
+  assert.equal(t.complete.clicks, 1);
+});
