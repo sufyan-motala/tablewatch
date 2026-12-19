@@ -338,7 +338,7 @@ class EventHandler:
                 if ev.get("terms"):
                     blog.info("%s: restaurant terms: %s", at, ev["terms"])
                 if ev.get("charge"):
-                    blog.warning("%s: booking page mentions a charge: %r (book mode won't press Complete)",
+                    blog.warning("%s: booking page mentions a charge: %r (book mode would not press Complete)",
                                  at, ev["charge"])
             case "seating":
                 blog.info("%s: seating options %s -> %s", at, ev.get("options"),

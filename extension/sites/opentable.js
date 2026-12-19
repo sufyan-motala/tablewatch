@@ -250,12 +250,41 @@
   }
 
   // Experience / prepaid / ticketed / deposit bookings charge you at booking, unlike the usual
-  // card-on-file cancellation hold. Never auto-press Complete on one: return the matching line so the
-  // alert says what it would charge. Text-based on purpose (no selectors to drift).
-  const RE_CHARGE = /\b(due (today|now)|(charged|pay(ment)?) (today|now|at (the )?time of (booking|reservation))|pay now|prepa(id|yment)|pre-paid|deposit|non-?refundable|tickets?)\b/i;
+  // card-on-file cancellation hold. Never auto-press Complete on one: return the matching sentence so the
+  // alert says what it would charge. Text-based on purpose (no selectors to drift). It is a keyword
+  // match, not real charge detection, so it errs towards the signals that mean "money moves now":
+  //  - sentences with a negation ("will not be charged today", "no deposit required") are skipped;
+  //  - bare "deposit", "tickets" and "non-refundable" don't count: they need a price / "required" /
+  //    "prepaid" / a buy-style verb alongside;
+  //  - header, nav, footer and script/style text is ignored (restaurant blurbs, site chrome);
+  //  - the text is split into sentences, so a long policy paragraph is checked piece by piece.
+  const RE_NEGATED = /\b(not|never|n't|no|without|nothing)\b[^.]{0,40}\b(charged?|charges?|deposits?|payments?|prepa(id|yment)|pay|due)\b|\bwon['\u2019]t be charged\b|\bfree of charge\b/i;
+  const PRICE = String.raw`(?:[$\u20ac\u00a3]\s?\d|\d+\s?(?:usd|cad|dollars))`;
+  const CHARGE_SIGNALS = [
+    /\b(total )?(amount )?due (today|now|at (the )?time of (booking|reservation))\b/i,
+    /\b(you will be |you['\u2019]ll be |will be |is |are )?(charged|billed) (today|now|immediately|at (the )?time of (booking|reservation))\b/i,
+    /\bpay (today|now|in full|up ?front)\b|\bpayment (is |are )?(required|due|taken|collected) (today|now|in full|up ?front)\b/i,
+    /\bprepa(id|yment)\b|\bpre-paid\b|\bprepay\b/i,
+    new RegExp(`\\bdeposits?\\b[^.]{0,60}\\b(required|due|charged|non-?refundable)\\b|${PRICE}[^.]{0,40}\\bdeposit\\b|\\bdeposit\\b[^.]{0,40}${PRICE}`, "i"),
+    new RegExp(`\\bnon-?refundable\\b[^.]{0,60}(${PRICE}|prepa(id|yment)|deposit|tickets?)|(${PRICE}|prepa(id|yment)|deposit|tickets?)[^.]{0,60}\\bnon-?refundable\\b`, "i"),
+    /\b(buy|purchase|select|choose|reserve|book|requires?|required|prepaid|your) tickets?\b|\btickets? (are |is )?(required|prepaid|non-?refundable|sold|purchased|charged)\b/i,
+    new RegExp(`${PRICE}[^.]{0,40}(per (person|guest|seat)|pp)[^.]{0,40}\\b(is |are )?(required|due|charged)\\b`, "i"),
+  ];
+  function isChargeSentence(s) {
+    return s.length < 400 && !RE_NEGATED.test(s) && CHARGE_SIGNALS.some((re) => re.test(s));
+  }
+  function pageSentences() {
+    const skip = "header, nav, footer, script, style, noscript, [role='banner'], [role='navigation'], [role='contentinfo']";
+    const out = [];
+    for (const el of document.body.querySelectorAll("*")) {
+      if (el.children.length || el.closest(skip)) continue; // leaf elements only, outside site chrome
+      const text = (el.textContent || "").replace(/\s+/g, " ").trim();
+      if (text) out.push(...text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean));
+    }
+    return out;
+  }
   function chargeNotice() {
-    const text = (document.body.innerText || "").split(/\n+/).map((l) => l.trim()).filter(Boolean);
-    const line = text.find((l) => RE_CHARGE.test(l) && l.length < 400);
+    const line = pageSentences().find(isChargeSentence);
     return line ? line.slice(0, 200) : null;
   }
 
@@ -283,11 +312,12 @@
     const agreed = button ? await agreeToRequiredBoxes(bot, p) : [];
     if (bot.pending !== p) return;
     p.terms = restaurantTerms(); bot.save();
+    const charge = chargeNotice();
     await bot.event({
       type: "booking_page", target: p.target, slot: p.slot, href: p.href, title: document.title,
       button: !!button, button_text: button ? button.innerText.trim() : null,
       button_disabled: button ? !!button.disabled : null, needs_card: !!document.querySelector(SEL_CARD),
-      agreed, terms: p.terms, charge: chargeNotice(),
+      agreed, terms: p.terms, charge,
     });
     if (bot.pending !== p) return;
     if (!button) {
@@ -308,7 +338,6 @@
     }
     // Prepaid / deposit / ticketed: never press Complete; hand the link back (book mode only, so a
     // rehearsal still completes and the alert/log shows the notice).
-    const charge = chargeNotice();
     if (charge && bot.mode === "book") {
       return bot.failed(`this booking may charge you now (${JSON.stringify(charge)}) - not booked automatically, ` +
                         "finish by hand if you want it");

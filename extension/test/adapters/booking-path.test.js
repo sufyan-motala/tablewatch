@@ -250,7 +250,8 @@ function withLine(t, text) {
 
 test("a prepaid/deposit line stops book mode before Complete, and says what it would charge", async () => {
   for (const line of ["Total due today: $85.00", "A $50 per person deposit is charged at time of booking",
-                      "This experience is non-refundable", "Tickets are prepaid"]) {
+                      "This experience is non-refundable, $40 per person", "Tickets are prepaid",
+                      "Please buy tickets to reserve", "$50 per person is required to reserve", "Payment is due now"]) {
     const t = booking(["Some Restaurant"], null, "book");
     withLine(t, line);
     await t.run();
@@ -258,6 +259,42 @@ test("a prepaid/deposit line stops book mode before Complete, and says what it w
     assert.equal(t.complete.clicks, 0, line);
     assert.ok(t.bot.events.find((e) => e.type === "booking_page").charge, line);
   }
+});
+
+test("reassurance / ordinary policy wording does not block book mode", async () => {
+  for (const line of ["Your card will not be charged today", "You will not be charged today; no payment due now",
+                      "Cancellation policy: no deposit required", "Gift cards and tickets available",
+                      "Cancellations are non-refundable within 24h", "Payment now accepted: Visa",
+                      "You won't be charged today.", "A cancellation fee of $25 per person applies if you cancel.",
+                      "$25 no-show fee"]) {
+    const t = booking(["Some Restaurant"], null, "book");
+    withLine(t, line);
+    t.window.document.querySelector("[data-test='complete-reservation-button']").addEventListener("click", (e) => e.preventDefault());
+    await t.run();
+    assert.equal(t.bot.events.find((e) => e.type === "booking_page").charge, null, line);
+    assert.equal(t.complete.clicks, 1, line);
+  }
+});
+
+test("charge words in the footer / nav / header are ignored", async () => {
+  const t = booking(["Some Restaurant"], null, "book");
+  for (const tag of ["footer", "nav", "header"]) {
+    const el = t.window.document.createElement(tag);
+    el.innerHTML = "<p>Tickets are prepaid. Deposit required.</p>";
+    t.window.document.body.appendChild(el);
+  }
+  t.window.document.querySelector("[data-test='complete-reservation-button']").addEventListener("click", (e) => e.preventDefault());
+  await t.run();
+  assert.equal(t.bot.events.find((e) => e.type === "booking_page").charge, null);
+  assert.equal(t.complete.clicks, 1);
+});
+
+test("a long policy paragraph is checked per sentence", async () => {
+  const t = booking(["Some Restaurant"], null, "book");
+  withLine(t, "Welcome to our dining room. ".repeat(20) + "A $50 per person deposit is charged at time of booking.");
+  await t.run();
+  assert.match(t.bot.outcome.failed, /may charge you now/);
+  assert.equal(t.complete.clicks, 0);
 });
 
 test("rehearse still completes on a prepaid page, reporting the charge notice", async () => {

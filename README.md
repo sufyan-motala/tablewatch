@@ -43,8 +43,11 @@ picks the one closest to `preferred`. What happens next depends on `mode`:
 | `book`               | presses it; the confirmation records the target in `data/booked.json` and it's no longer watched |
 
 If booking fails (card required, slot gone, ...), you get the link to finish by hand. In `book` mode it also
-refuses to press the final button when the form mentions an immediate charge (prepaid experience, deposit,
-tickets, non-refundable, "due today"), and sends you the link with the matching line instead.
+refuses to press the final button when the booking form text suggests an immediate charge (prepaid, "due
+today", a deposit with a price, ticket purchase, non-refundable with a price), and sends you the link with
+the matching line instead. It is a keyword match, not real charge detection: sentences like "you will not be
+charged today" or "no deposit required" are ignored, as are header/nav/footer text, and it can miss unusual
+wording, so only use `book` for restaurants you've checked.
 
 ## Quick start (rehearsal: never books)
 

@@ -115,6 +115,9 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 - **Only tick boxes the booking requires** (terms, cancellation policy), never marketing opt-ins.
 - **Fail loudly.** Anything unexpected → `bot.failed(...)` with a message saying what was seen; before the click
   the user gets the link and can book by hand.
+- **Don't auto-book a form that charges now.** In `book` mode, stop before the final button when the form
+  mentions a prepaid / deposit / ticket charge (see `chargeNotice()` in `opentable.js`); ignore negated
+  reassurance text and site chrome, and send the link instead.
 - **Don't add speed.** Pace is set centrally (`poll_interval_seconds` ≥ 30); don't add extra page loads
   or retries.
 
