@@ -42,6 +42,7 @@ LOGIN_ALERT_EVERY = 30 * 60
 DRIFT_AFTER = 2
 DRIFT_ALERT_EVERY = 6 * 60 * 60
 DRIFT_KEYS = 256
+MAX_RESET_BACKOFF = 60  # minutes a "reset" event may ask the server to stay quiet (content.js RESET_BACKOFF_MIN tops out at 30)
 QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long before a release
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 MAX_BODY = 256 * 1024  # bytes; real events are a few KB (the largest carries 3000 chars of markup)
@@ -465,7 +466,10 @@ class EventHandler:
 
     def _on_reset(self, ev: dict, where: str) -> None:
         """The bot tab hit a broken page (Access Denied, ...), cleared browsing data and is backing off."""
-        n, mins = int(ev.get("attempt") or 1), int(ev.get("backoff_minutes") or 0)
+        # Clamped: a huge back-off would overflow below (the request dies unanswered, so the extension resends
+        # it forever) or silence the stale alert for good.
+        n = max(1, int(ev.get("attempt") or 1))
+        mins = min(max(0, int(ev.get("backoff_minutes") or 0)), MAX_RESET_BACKOFF)
         reason = ev.get("reason", "broken page")
         cleared = ("cleared the last hour of browsing data" if ev.get("cleared")
                    else f"clearing browsing data FAILED ({ev.get('error')})")
