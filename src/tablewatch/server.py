@@ -42,7 +42,7 @@ LOGIN_ALERT_EVERY = 30 * 60
 DRIFT_AFTER = 2
 DRIFT_ALERT_EVERY = 6 * 60 * 60
 DRIFT_KEYS = 256
-MAX_RESET_BACKOFF = 60  # minutes a "reset" event may ask the server to stay quiet (content.js uses up to 30)
+MAX_RESET_BACKOFF = 60  # minutes a "reset" event may ask the server to stay quiet (content.js RESET_BACKOFF_MIN tops out at 30)
 QUIET_BEFORE_RELEASE = timedelta(minutes=5)  # no regular checks this long before a release
 LOCAL_HOSTS = {"127.0.0.1", "localhost", "[::1]"}
 MAX_BODY = 256 * 1024  # bytes; real events are a few KB (the largest carries 3000 chars of markup)
