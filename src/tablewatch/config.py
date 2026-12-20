@@ -189,6 +189,9 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         if raw.get(key) is not None and not _as_list(raw[key]):  # [] would check no day / accept no seating
             raise ValueError(f"{where}: {key} is empty: list at least one, or remove it {default}")
     # A blank entry matches every label (substring match in the extension): it would mean "any", unasked.
+    # A mapping or nested list became a label like "{'bar': 1}" that no seating option ever matches.
+    if isinstance(raw.get("seating"), dict) or any(isinstance(x, (dict, list)) for x in _as_list(raw.get("seating"))):
+        raise ValueError(f"{where}: seating: expected a seating name or a list of names, got {raw['seating']!r}")
     if any(x is None or not str(x).strip() for x in _as_list(raw.get("seating"))):
         raise ValueError(f"{where}: seating has a blank entry: name the seating, or use \"any\" for anything")
     dr = raw.get("date_range")
