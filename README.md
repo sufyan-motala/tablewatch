@@ -193,7 +193,8 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
 time and party size, in case the link expired) buttons. Each slot alerts once. The extension keeps `booked` and `failed` events it couldn't deliver and resends
-them; a 400/413 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
+them, also across browser restarts, stale recovery and Start (Stop keeps only the `booked` ones); a 400/413
+reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
 
 ## Use it from Hermes
 

@@ -1,0 +1,111 @@
+// Tiny loader for the REAL extension/background.js in a node vm with stubbed chrome.* APIs (no jsdom,
+// no network). Set TABLEWATCH_BG_FILE to load another copy of background.js (e.g. an older version).
+// fetch is stubbed: by default every call fails; tests may pass `status` to answer GET /status only.
+const fs = require("node:fs");
+const path = require("node:path");
+const vm = require("node:vm");
+
+const EXT = path.join(__dirname, "..");
+const BG_FILE = process.env.TABLEWATCH_BG_FILE || path.join(EXT, "background.js");
+const MANIFEST = JSON.parse(fs.readFileSync(path.join(EXT, "manifest.json"), "utf8"));
+const EXT_ID = "tablewatch-test-ext";
+const clone = (v) => (v === undefined ? undefined : structuredClone(v));
+const flush = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
+
+// storage: initial chrome.storage.local contents; tabs: [{id, url}] open at worker start.
+function makeWorld({ storage = {}, tabs = [], status = null } = {}) {
+  const store = clone(storage);
+  const openTabs = new Map(tabs.map((t) => [t.id, { ...t }]));
+  let nextTab = 1000;
+  const log = { windowsCreated: [], tabUpdates: [], tabMessages: [], fetches: [], browsingData: 0 };
+  const timers = [];
+  const listeners = { message: [], removed: [], replaced: [], alarm: [] };
+  const alarms = new Map();
+
+  const chrome = {
+    runtime: {
+      id: EXT_ID,
+      getManifest: () => clone(MANIFEST),
+      onMessage: { addListener: (f) => listeners.message.push(f) },
+    },
+    storage: {
+      local: {
+        get: async (keys) => {
+          const ks = keys == null ? Object.keys(store) : Array.isArray(keys) ? keys : [keys];
+          const out = {};
+          for (const k of ks) if (k in store) out[k] = clone(store[k]);
+          return out;
+        },
+        set: async (obj) => { for (const [k, v] of Object.entries(obj)) store[k] = clone(v); },
+        remove: async (keys) => { for (const k of [].concat(keys)) delete store[k]; },
+      },
+    },
+    tabs: {
+      get: async (id) => {
+        if (!openTabs.has(id)) throw new Error(`No tab with id: ${id}`);
+        return { ...openTabs.get(id) };
+      },
+      query: async () => [...openTabs.values()].map((t) => ({ ...t })),
+      update: async (id, props) => {
+        log.tabUpdates.push({ id, ...props });
+        if (openTabs.has(id) && props.url) openTabs.get(id).url = props.url;
+        return { ...(openTabs.get(id) || { id }) };
+      },
+      sendMessage: async (id, msg) => { log.tabMessages.push({ id, msg }); },
+      onRemoved: { addListener: (f) => listeners.removed.push(f) },
+      onReplaced: { addListener: (f) => listeners.replaced.push(f) },
+    },
+    windows: {
+      create: async (opts) => {
+        const id = nextTab++;
+        openTabs.set(id, { id, url: opts.url });
+        log.windowsCreated.push(opts);
+        return { id: id + 50000, tabs: [{ id, url: opts.url }] };
+      },
+    },
+    alarms: {
+      get: (name, cb) => cb(alarms.get(name)),
+      create: (name, info) => alarms.set(name, { name, ...info }),
+      onAlarm: { addListener: (f) => listeners.alarm.push(f) },
+    },
+    browsingData: { remove: async () => { log.browsingData++; } },
+  };
+
+  const fetch = async (input) => {
+    const u = new URL(typeof input === "string" ? input : input.url);
+    log.fetches.push(u.href);
+    if (u.hostname !== "127.0.0.1") throw new Error(`test refuses to fetch ${u.href}`);
+    if (status && u.pathname === "/status") {
+      return { ok: true, status: 200, json: async () => clone(status) };
+    }
+    throw new Error("network disabled in tests");
+  };
+
+  const ctx = vm.createContext({
+    chrome, fetch, console: { log() {}, warn() {}, error() {}, info() {} },
+    URL, AbortSignal, Promise, JSON, Date, Math, Error, Object, Array, String, Number, RegExp, Set, Map,
+    structuredClone,
+    setTimeout: (fn, ms) => { timers.push({ fn, ms }); return timers.length; },
+    clearTimeout: () => {},
+  });
+  vm.runInContext(fs.readFileSync(BG_FILE, "utf8"), ctx, { filename: BG_FILE });
+
+  const world = {
+    store, openTabs, log, timers, listeners,
+    // Send a content-script message from tab `tabId` and resolve with the reply.
+    send: (msg, tabId) => new Promise((resolve) => {
+      const sender = { id: EXT_ID, tab: { id: tabId, url: openTabs.get(tabId)?.url } };
+      // JSON round trip: the reply's objects come from the vm's realm (deepStrictEqual checks prototypes).
+      const async = listeners.message[0](msg, sender, (r) => resolve(r === undefined ? r : JSON.parse(JSON.stringify(r))));
+      if (!async) resolve(undefined);
+    }),
+    // Fire every pending setTimeout callback (the 5 s startup resume) and let it finish.
+    runTimers: async () => { const t = timers.splice(0); for (const { fn } of t) fn(); await flush(); },
+    alarm: async (name = "check") => { for (const f of listeners.alarm) f({ name }); await flush(); },
+    closeTab: async (id) => { openTabs.delete(id); for (const f of listeners.removed) f(id, {}); await flush(); },
+    ready: () => flush(),
+  };
+  return world;
+}
+
+module.exports = { makeWorld, flush, BG_FILE };
