@@ -2,5 +2,5 @@
   "name": "tablewatch-extension-tests",
   "private": true,
   "description": "Dev-only: jsdom for the adapter fixture tests. The extension itself has no dependencies.",
-  "devDependencies": { "jsdom": "^27.0.0" }
+  "devDependencies": { "jsdom": "^31.3.0" }
 }
