@@ -18,6 +18,9 @@ from .sites import Site, base_url, site_for
 # book:     click it
 MODES = ("alert", "rehearse", "book")
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+# Day counts above this would build dates past year 9999 (OverflowError on every plan) or a plan of
+# millions of checks; no booking site opens tables years ahead, so it's a typo.
+MAX_DAYS_AHEAD = 3650
 _WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
@@ -236,6 +239,9 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         raise ValueError(f"target {t.name!r}: party_size must be at least 1, got {t.party_size!r}")
     if (t.next_days is not None and t.next_days < 0) or t.next_days_from < 0:
         raise ValueError(f"target {t.name!r}: next_days and next_days_from can't be negative")
+    if (t.next_days or 0) + t.next_days_from > MAX_DAYS_AHEAD:
+        raise ValueError(f"target {t.name!r}: next_days_from + next_days can't reach more than {MAX_DAYS_AHEAD} "
+                         f"days ahead, got {t.next_days_from} + {t.next_days or 0}")
     if t.date_range and t.date_range[0] > t.date_range[1]:
         raise ValueError(f"target {t.name!r}: date_range start is after its end")
     return t
@@ -257,6 +263,8 @@ def _parse_release(raw: dict, where: str = "target") -> Release:
         raise ValueError(f"{where}: release.for_minutes must be between 1 and 30, got {r.for_minutes}")
     if r.days_ahead < 0:
         raise ValueError(f"{where}: release.days_ahead can't be negative")
+    if r.days_ahead > MAX_DAYS_AHEAD:
+        raise ValueError(f"{where}: release.days_ahead can't be more than {MAX_DAYS_AHEAD}, got {r.days_ahead}")
     if r.delay_seconds < 0:
         raise ValueError(f"{where}: release.delay_seconds can't be negative")
     return r

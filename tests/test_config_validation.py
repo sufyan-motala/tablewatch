@@ -186,3 +186,28 @@ def test_empty_setting_means_default(tmp_path, monkeypatch, key):
     s = load_config(p).settings
     assert (s.timezone, s.data_dir, s.mode, s.page_gap_seconds) == (
         "America/New_York", Path("/data"), "rehearse", (8, 20))
+
+
+@pytest.mark.parametrize("extra,field", [
+    ("next_days_from: 3000000", "next_days"),
+    ("next_days: 3000000000", "next_days"),
+    ("release: {days_ahead: 3000000, at: '09:00'}", "days_ahead"),
+])
+def test_far_future_day_counts_rejected_at_load(tmp_path, extra, field):
+    # They loaded fine, then every /plan (and `tablewatch check`) died with OverflowError: date value
+    # out of range, so the bot never got a plan.
+    p = tmp_path / "c.yaml"
+    p.write_text(_t(extra))
+    with pytest.raises(ValueError, match=field):
+        load_config(p)
+
+
+def test_far_future_release_plans_without_overflow(tmp_path):
+    from datetime import datetime
+
+    from tablewatch.server import build_plan
+    from tablewatch.store import BookedStore
+    p = tmp_path / "c.yaml"
+    p.write_text(_t("release: {days_ahead: 3650, at: '09:00'}") + f"settings: {{data_dir: '{tmp_path}'}}\n")
+    cfg = load_config(p)
+    build_plan(cfg, BookedStore(tmp_path / "booked.json"), datetime(2026, 12, 21, 9, 1))
