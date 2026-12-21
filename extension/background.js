@@ -27,8 +27,8 @@ const API = { "GET /plan": true, "GET /status": true, "POST /event": true };
 // A fresh rotation for the bot tab. Undelivered events (st.unsent: "booked", "failed", ...) carry
 // over: content.js resends them, and while a "booked" is queued it keeps that target out of the plan
 // (TW.withoutBooked). Dropping them would let book mode book the same target again.
-const freshSt = (origin, prev) => ({ armed: true, plan: null, idx: -1, origin, unsent: keptUnsent(prev) });
 const keptUnsent = (bot) => (bot && bot.st && Array.isArray(bot.st.unsent) ? bot.st.unsent : []);
+const freshSt = (origin, prev) => ({ armed: true, plan: null, idx: -1, origin, unsent: keptUnsent(prev) });
 const HOUR_MS = 60 * 60 * 1000;
 const COOLDOWN_MS = 30 * 60 * 1000;
 // Chrome's own dialog keeps Google cookies while you're signed in to Chrome; do the same.
@@ -100,8 +100,12 @@ async function handle(msg, sender) {
       return { bot: true, st };
     }
     case "stop":
-      // Keep undelivered events (disarmed) so the next Start resends them.
-      if (mine) await setBot(keptUnsent(bot).length ? { tabId: null, armed: false, st: { unsent: keptUnsent(bot) } } : null);
+      // Keep undelivered "booked" events (disarmed) so the next Start resends them and skips their
+      // targets. Other events go: a "failed" sent hours later would raise a stale "book it now" alert.
+      if (mine) {
+        const booked = keptUnsent(bot).filter((e) => e && e.type === "booked");
+        await setBot(booked.length ? { tabId: null, armed: false, st: { unsent: booked } } : null);
+      }
       return { ok: true };
     case "clear":  // the bot tab hit a broken page (Access Denied, error page, ...)
       return mine ? clearData() : { cleared: false, error: "not the bot tab" };

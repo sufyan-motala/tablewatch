@@ -1,6 +1,7 @@
 // node --test extension/test/*.test.js
 // background.js must never drop st.unsent (events content.js couldn't deliver yet, e.g. "booked")
-// when it restarts the rotation: browser-restart resume, stale recovery, Start and Stop.
+// when it restarts the rotation: browser-restart resume, stale recovery and Start. Stop keeps only
+// "booked" events (a "failed" resent long after Stop would raise a stale "book it now" alert).
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { makeWorld } = require("./bgworld.js");
@@ -10,6 +11,7 @@ const QUEUE = [
   { source: "extension", type: "booked", message: "booked Foo 2099-01-02 19:00", restaurant: "foo", date: "2099-01-02", time: "19:00" },
   { source: "extension", type: "failed", message: "booking failed at Bar", restaurant: "bar" },
 ];
+const BOOKED_ONLY = QUEUE.filter((e) => e.type === "booked");
 const oldSt = (extra = {}) => ({
   armed: true, plan: { checks: [{ restaurant: "foo" }] }, idx: 3, origin: SITE,
   pending: { restaurant: "foo" }, unsent: structuredClone(QUEUE), ...extra,
@@ -125,7 +127,7 @@ test("Start after the bot tab closed (tabId null) keeps the queue", async () => 
 });
 
 // ---------------------------------------------------------------- (4) Stop
-test("Stop with a non-empty queue disarms but the next Start gets the queue back", async () => {
+test("Stop with a non-empty queue disarms but the next Start gets its booked events back", async () => {
   const w = makeWorld({
     storage: { bot: { tabId: 5, armed: true, st: oldSt() } },
     tabs: [{ id: 5, url: `${SITE}/` }, { id: 9, url: `${SITE}/` }],
@@ -143,11 +145,11 @@ test("Stop with a non-empty queue disarms but the next Start gets the queue back
   const r = await w.send({ op: "start", origin: SITE }, 9);
   assert.equal(r.bot, true);
   assertFresh(r.st);
-  assert.deepEqual(r.st.unsent, QUEUE);
-  assert.deepEqual(w.store.bot.st.unsent, QUEUE);
+  assert.deepEqual(r.st.unsent, BOOKED_ONLY);
+  assert.deepEqual(w.store.bot.st.unsent, BOOKED_ONLY);
 });
 
-test("Stop with a non-empty queue: no resume after a browser restart, queue still kept", async () => {
+test("Stop with a non-empty queue: no resume after a browser restart, booked events still kept", async () => {
   const w1 = makeWorld({ storage: { bot: { tabId: 5, armed: true, st: oldSt() } }, tabs: [{ id: 5, url: `${SITE}/` }] });
   await w1.ready();
   await w1.send({ op: "stop" }, 5);
@@ -167,7 +169,15 @@ test("Stop with a non-empty queue: no resume after a browser restart, queue stil
   assert.equal(w2.log.browsingData, 0, "no data clearing");
   assert.equal((await w2.send({ op: "load" }, 77)).bot, false);
   const r = await w2.send({ op: "start", origin: SITE }, 77);
-  assert.deepEqual(r.st.unsent, QUEUE);
+  assert.deepEqual(r.st.unsent, BOOKED_ONLY);
+});
+
+test("Stop with only non-booked events queued leaves no bot", async () => {
+  const st = oldSt({ unsent: QUEUE.filter((e) => e.type !== "booked") });
+  const w = makeWorld({ storage: { bot: { tabId: 5, armed: true, st } }, tabs: [{ id: 5, url: `${SITE}/` }] });
+  await w.ready();
+  await w.send({ op: "stop" }, 5);
+  assert.ok(!w.store.bot, `no bot after Stop: ${JSON.stringify(w.store.bot)}`);
 });
 
 test("Stop with a non-empty queue: stale recovery doesn't run (same session)", async () => {
