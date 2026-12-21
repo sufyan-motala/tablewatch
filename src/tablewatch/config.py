@@ -18,6 +18,7 @@ from .sites import Site, base_url, site_for
 # book:     click it
 MODES = ("alert", "rehearse", "book")
 WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
+_WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
 def _int(value, what: str, default=None) -> int:
@@ -73,10 +74,14 @@ def _require(raw: dict, key: str, where: str):
 
 
 def _parse_weekday(value) -> int:
-    try:
-        return WEEKDAYS.index(str(value).lower()[:3])
-    except ValueError:
-        raise ValueError(f"unknown weekday {value!r}, expected one of {WEEKDAYS}") from None
+    # A day name or any start of it from three letters (mon, tues, thursday). Matching only the first
+    # three letters let "mon-fri" or "Thursday, Friday" silently become one day.
+    word = str(value).strip().lower()
+    for i, name in enumerate(_WEEKDAY_NAMES):
+        if len(word) >= 3 and name.startswith(word):
+            return i
+    raise ValueError(f"unknown weekday {value!r}, expected one of {WEEKDAYS} (or the full name); "
+                     "list several as [mon, fri]")
 
 
 @dataclass

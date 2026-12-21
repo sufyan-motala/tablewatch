@@ -41,6 +41,11 @@ CASES = [
     (_t("dates: ['2026-13-45']"), ["dates", "2026-13-45"]),
     (_t("dates: [2026-13-45]"), ["month must be in 1..12", "quote"]),
     (_t("weekdays: funday"), ["weekdays", "'funday'"]),
+    # only the first three letters used to count: these silently became one day
+    (_t("weekdays: mon-fri"), ["weekdays", "'mon-fri'", "[mon, fri]"]),
+    (_t("weekdays: 'Thursday, Friday'"), ["weekdays", "'Thursday, Friday'"]),
+    (_t("weekdays: monkey"), ["weekdays", "'monkey'"]),
+    (_t("weekdays: [fri, mo]"), ["weekdays", "'mo'"]),
     (_t("weekdays: []"), ["weekdays is empty", "any day"]),
     (_t("seating: []"), ["seating is empty", "standard"]),
     (_t("seating: {}"), ["seating: expected a seating name or a list of names", "{}"]),

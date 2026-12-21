@@ -102,7 +102,7 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 
 - **Dates:** `next_days` (rolling window from today, good for last-minute cancellations;
   `next_days_from: 1` starts at tomorrow), `dates`, `date_range`, optionally filtered by `weekdays`.
-- **Weekdays:** `weekdays` takes `mon`..`sun` (first three letters, any case). Left blank it means any
+- **Weekdays:** `weekdays` takes `mon`..`sun` or full day names (any case; a start of the name from three letters, like `tues`, also works). List several days as `[mon, fri]`, not `mon-fri`. Left blank it means any
   day; an empty list `[]` is refused (it would check no day at all).
 - **Times:** `earliest` (default `17:00`), `latest` (default `21:30`), `preferred` (within the window;
   default: its middle, rounded down to the quarter hour), restaurant-local (`settings.timezone`). Quote
