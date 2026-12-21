@@ -5,16 +5,19 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { makeWorld } = require("./bgworld.js");
+global.TW = undefined;
+const TW = require("../lib.js");
 
 const SITE = "https://www.opentable.ca";
 const QUEUE = [
-  { source: "extension", type: "booked", message: "booked Foo 2099-01-02 19:00", restaurant: "foo", date: "2099-01-02", time: "19:00" },
-  { source: "extension", type: "failed", message: "booking failed at Bar", restaurant: "bar" },
+  // Shaped like content.js's reliableEvent() calls.
+  { type: "booked", target: "foo", slot: "2099-01-02T19:00", href: "https://www.opentable.ca/booking/x" },
+  { type: "failed", target: "bar", slot: "2099-01-03T20:00", href: "https://www.opentable.ca/booking/y", message: "booking failed" },
 ];
 const BOOKED_ONLY = QUEUE.filter((e) => e.type === "booked");
 const oldSt = (extra = {}) => ({
-  armed: true, plan: { checks: [{ restaurant: "foo" }] }, idx: 3, origin: SITE,
-  pending: { restaurant: "foo" }, unsent: structuredClone(QUEUE), ...extra,
+  armed: true, plan: { checks: [{ target: "foo" }] }, idx: 3, origin: SITE,
+  pending: { target: "foo" }, unsent: structuredClone(QUEUE), ...extra,
 });
 const STALE = { stale: true, browser_last_seen_seconds_ago: 900, origins: [SITE] };
 
@@ -116,6 +119,15 @@ test("Start from a different tab returns and persists the previous queue", async
   assert.deepEqual(w.store.bot.st.unsent, QUEUE);
   assert.ok(w.log.tabMessages.some((m) => m.id === 5 && m.msg.op === "disarmed"), "old bot tab told to stop");
   assert.equal((await w.send({ op: "load" }, 5)).bot, false);
+});
+
+test("after Start, a carried booked event keeps its target out of the next plan", async () => {
+  const w = makeWorld({ storage: { bot: { tabId: 5, armed: true, st: oldSt() } }, tabs: [{ id: 5, url: `${SITE}/` }] });
+  await w.ready();
+  const r = await w.send({ op: "start", origin: SITE }, 5);
+  // What startRound() does with the server's next plan, which still lists "foo".
+  const checks = [{ target: "foo" }, { target: "bar" }];
+  assert.deepEqual(TW.withoutBooked(checks, r.st.unsent), [{ target: "bar" }]);
 });
 
 test("Start after the bot tab closed (tabId null) keeps the queue", async () => {
