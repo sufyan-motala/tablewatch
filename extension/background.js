@@ -24,6 +24,11 @@ const siteOrigin = (o) => {
 };
 // What content.js may ask the server for: these and nothing else (path is appended to SERVER).
 const API = { "GET /plan": true, "GET /status": true, "POST /event": true };
+// A fresh rotation for the bot tab. Undelivered events (st.unsent: "booked", "failed", ...) carry
+// over: content.js resends them, and while a "booked" is queued it keeps that target out of the plan
+// (TW.withoutBooked). Dropping them would let book mode book the same target again.
+const freshSt = (origin, prev) => ({ armed: true, plan: null, idx: -1, origin, unsent: keptUnsent(prev) });
+const keptUnsent = (bot) => (bot && bot.st && Array.isArray(bot.st.unsent) ? bot.st.unsent : []);
 const HOUR_MS = 60 * 60 * 1000;
 const COOLDOWN_MS = 30 * 60 * 1000;
 // Chrome's own dialog keeps Google cookies while you're signed in to Chrome; do the same.
@@ -90,12 +95,13 @@ async function handle(msg, sender) {
       if (bot && bot.tabId != null && bot.tabId !== tabId) {
         chrome.tabs.sendMessage(bot.tabId, { op: "disarmed" }).catch(() => {});
       }
-      const st = { armed: true, plan: null, idx: -1, origin: siteOrigin(msg.origin) || DEFAULT_ORIGIN };
+      const st = freshSt(siteOrigin(msg.origin) || DEFAULT_ORIGIN, bot);
       await setBot({ tabId, armed: true, st });
       return { bot: true, st };
     }
     case "stop":
-      if (mine) await setBot(null);
+      // Keep undelivered events (disarmed) so the next Start resends them.
+      if (mine) await setBot(keptUnsent(bot).length ? { tabId: null, armed: false, st: { unsent: keptUnsent(bot) } } : null);
       return { ok: true };
     case "clear":  // the bot tab hit a broken page (Access Denied, error page, ...)
       return mine ? clearData() : { cleared: false, error: "not the bot tab" };
@@ -167,14 +173,15 @@ async function recover(status, bot) {
          { quiet_minutes: quiet, cleared: r.cleared, reloaded: tab ? "tab" : "window" });
 }
 
-// Make `tab` the bot tab with a fresh rotation (a half-done booking is dropped) and load the resume
-// page, or open a new window if there's no tab: a window of its own avoids background-tab throttling.
+// Make `tab` the bot tab with a fresh rotation (a half-done booking is dropped, undelivered events are
+// kept) and load the resume page, or open a new window if there's no tab: a window of its own avoids
+// background-tab throttling.
 // The tab is registered before the page loads, so content.js knows it's the bot when it starts.
 async function relaunch(bot, tab, fallbackOrigin) {
   const origin = siteOrigin(bot.st && bot.st.origin) || siteOrigin(fallbackOrigin) || DEFAULT_ORIGIN;
   const url = `${origin}/?tablewatch=resume`;
   const tabId = tab ? tab.id : (await chrome.windows.create({ url: "about:blank" })).tabs[0].id;
-  await setBot({ tabId, armed: true, st: { armed: true, plan: null, idx: -1, origin } });
+  await setBot({ tabId, armed: true, st: freshSt(origin, bot) });
   await chrome.tabs.update(tabId, { url });
   return url;
 }
