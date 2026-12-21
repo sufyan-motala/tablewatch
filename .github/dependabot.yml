@@ -1,0 +1,30 @@
+version: 2
+updates:
+  # Python server (pyproject.toml + uv.lock).
+  - package-ecosystem: uv
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      python:
+        patterns: ['*']
+  # Dev-only jsdom for the adapter fixture tests; the extension itself has no dependencies.
+  - package-ecosystem: npm
+    directory: /extension/test
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 1
+    groups:
+      extension-test:
+        patterns: ['*']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule:
+      interval: weekly
+    open-pull-requests-limit: 2
+    groups:
+      actions:
+        patterns: ['*']
+# No docker entry: both Dockerfiles use floating base tags (python3.13-bookworm-slim, bookworm-slim) that
+# pick up patches on rebuild, and a tag bump could move the runtime Python off .python-version.
