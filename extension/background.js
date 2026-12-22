@@ -99,16 +99,30 @@ async function orphan(which, why) {
 // Queued like "booked" until the server has it: it may be a real booking the ledger doesn't know.
 async function unknownOutcome({ pending: p }, why) {
   await update("owed", (l) => [...l, { type: "failed", unknown: true, late: true, target: p.target, slot: p.slot,
-                                       message: why }]);
+                                       message: why, clicked_at: p.clickedAt }]);
   flushOwed();
 }
 let flushing = null;
+const POISON_STATUS = new Set([400, 413]);  // as TW.POISON_STATUS: malformed/too big, no retry fixes it
 function flushOwed() {
   flushing = flushing || (async () => {
-    // A failure (server down or refusing) stops here; "booked" is never dropped.
-    for (let ev; (ev = (await update("owed", (l) => l))[0]); ) {
-      await server("/event", ev);
+    // Like TW.flushQueue: any other failure (server down or refusing) stops here, to retry later. A 400/413
+    // drops the event (else it would block everything behind it, and hold its target forever), except
+    // "booked": that one is never dropped; it stays queued (holding its target) and is skipped this flush.
+    const skip = new Set();
+    for (let ev; (ev = (await update("owed", (l) => l)).find((e) => !skip.has(JSON.stringify(e)))); ) {
       const sent = JSON.stringify(ev);
+      try {
+        await server("/event", ev);
+      } catch (e) {
+        if (!POISON_STATUS.has(e.status)) throw e;
+        if (ev.type === "booked") {
+          console.warn(`[tablewatch] server rejected a "booked" event (HTTP ${e.status}); keeping it queued:`, ev);
+          skip.add(sent);
+          continue;
+        }
+        console.warn(`[tablewatch] dropping event rejected by server (HTTP ${e.status}):`, ev);
+      }
       await update("owed", (l) => l.filter((e) => JSON.stringify(e) !== sent));
     }
   })().catch((e) => console.warn("[tablewatch]", e.message)).finally(() => { flushing = null; });

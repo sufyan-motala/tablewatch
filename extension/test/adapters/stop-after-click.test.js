@@ -29,6 +29,7 @@ function setup() {
     tabs: [{ id: 1, url: DETAILS }, { id: 2, url: `${ORIGIN}/` }],
     server: (p, body) => {
       if (server.down && p === "/event") throw new Error("down");
+      if (p === "/event" && server.reject && server.reject(body)) throw Object.assign(new Error("rejected"), { status: 400 });
       if (p === "/plan") {  // the answer is fixed before anything onPlan() lets happen
         const answer = structuredClone(plan);
         return (api.onPlan ? api.onPlan() : Promise.resolve()).then(() => answer);
@@ -167,6 +168,22 @@ test("bot moved to another tab just before the click (not told yet): Complete is
   await until(() => moved, "the save before the click");
   await sleep(300);
   assert.equal(t.clicks, 0);
+});
+
+test("owed event the server rejects (400): a 'failed' is dropped, a 'booked' kept; neither blocks the rest", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const unknown = { type: "failed", unknown: true, late: true, target: "t", slot: "2099-01-02T19:30", message: "x" };
+  const booked = { type: "booked", late: true, target: "u", slot: "2099-01-02T20:00" };
+  const badBooked = { type: "booked", late: true, target: "v", slot: "2099-01-02T21:00" };
+  s.world.store.owed = [badBooked, unknown, booked];
+  s.server.reject = (ev) => ev.type === "failed" || ev.target === "v";
+  assert.deepEqual(await s.planTargets(2), ["t", "u"], "the poison 'failed' no longer holds t; u is delivered");
+  assert.deepEqual(s.booked().map((e) => e.target), ["u"]);
+  assert.deepEqual(s.world.store.owed, [badBooked], "a rejected 'booked' is never dropped");
+  s.server.reject = null;
+  await s.planTargets(2);
+  assert.deepEqual(s.booked().map((e) => e.target), ["u", "v"]);
+  assert.deepEqual(s.world.store.owed, []);
 });
 
 const unknowns = (s) => s.server.events.filter((e) => e.type === "failed" && e.unknown);
@@ -349,4 +366,50 @@ test("failure before the click is still 'book it manually' and holds nothing", a
   assert.equal(unknowns(s).length, 0);
   assert.equal(t.clicks, 0);
   assert.deepEqual(await s.planTargets(1), ["t", "u"]);
+});
+
+test("a second unclear click on the same slot is reported as a different click", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const plan = structuredClone(s.world.store.bot.st.plan);
+  const first = await clicked(s);
+  first.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => unknowns(s).length === 1, "the first report");
+  first.window.close();
+  s.world.store.inflight[0].at -= 2 * 60 * 60 * 1000;  // the hold has run out
+  const { st } = await s.world.send({ op: "start", origin: ORIGIN }, 1);
+  const pending = { target: "t", slot: unknowns(s)[0].slot, href: DETAILS, clicked: false, restaurants: ["Some Restaurant"] };
+  await s.world.send({ op: "save", st: { ...st, plan, idx: 0, pending } }, 1);
+  const second = s.open();
+  await until(() => second.clicks === 1, "the second click");
+  second.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => unknowns(s).length === 2, "the second report");
+  const [a, b] = unknowns(s);
+  assert.equal(a.slot, b.slot);
+  assert.ok(Number.isInteger(a.clicked_at) && Number.isInteger(b.clicked_at));
+  assert.notEqual(a.clicked_at, b.clicked_at);
+});
+
+test("one click reported twice (the page reloaded before it saved) carries the same click time", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  const before = structuredClone(s.world.store.bot.st);
+  t.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => unknowns(s).length === 1, "the first report");
+  await flush();
+  t.window.close();
+  await s.world.send({ op: "save", st: before }, 1);  // as if the cleared booking was never saved
+  s.open();  // the form again, with the click recorded
+  await until(() => unknowns(s).length === 2, "the repeated report");
+  const [a, b] = unknowns(s);
+  assert.ok(Number.isInteger(a.clicked_at));
+  assert.equal(a.clicked_at, b.clicked_at);
+});
+
+test("a closed tab's report carries the click time", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  t.window.close();
+  await s.world.closeTab(1);
+  await until(() => unknowns(s).length === 1, "the report");
+  assert.ok(Number.isInteger(unknowns(s)[0].clicked_at));
 });

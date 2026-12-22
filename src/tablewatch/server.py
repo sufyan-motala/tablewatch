@@ -139,7 +139,7 @@ def _times(slots) -> str:
 # Anything else is kept as is: it's only logged.
 _STR_FIELDS = ("type", "source", "target", "slot", "href", "message", "date", "site", "url", "title",
                "reason", "error", "stack", "terms", "version", "mode", "html", "picked", "reloaded")
-_INT_FIELDS = ("attempt", "backoff_minutes", "shown", "checks", "quiet_minutes")
+_INT_FIELDS = ("attempt", "backoff_minutes", "shown", "checks", "quiet_minutes", "clicked_at")
 _LIST_FIELDS = ("acceptable", "shown_times", "boxes", "agreed", "options", "wanted")
 
 
@@ -338,7 +338,8 @@ class EventHandler:
                                  click=href, actions=self._book_actions(name, slot, href))
             case "failed" if ev.get("unknown"):  # clicked, then lost sight: it may well be booked
                 blog.warning("%s: booking outcome UNKNOWN: %s", at, msg)
-                self._alert_once("unknown", name, slot, f"Check your reservations: {name}",
+                # Once per click, not per slot: the slot may be clicked again after the hour's hold.
+                self._alert_once(f"unknown {ev.get('clicked_at')}", name, slot, f"Check your reservations: {name}",
                                  f"{_fmt(slot)}: the booking button was pressed, but {msg}. It may be booked - "
                                  "check before booking it yourself; if it is, remove the target now (it's watched again within an hour).",
                                  URGENT, "warning")

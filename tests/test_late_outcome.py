@@ -37,3 +37,16 @@ def test_unknown_outcome_does_not_tell_the_user_to_book(stopped):
     _late(h, "failed", unknown=True, message="the tab was closed before the confirmation showed")
     [alert] = sent
     assert alert.title == "Check your reservations: a" and not alert.click and not alert.actions
+
+
+def test_second_unclear_click_on_the_same_slot_alerts_again(stopped):
+    h, sent = stopped
+    first = {"unknown": True, "clicked_at": 1_000, "message": "no confirmation was seen"}
+    _late(h, "failed", **first)
+    _late(h, "failed", **first)  # the same report again (its reply was lost): no repeat
+    assert len(sent) == 1
+    # An hour later the slot is still open, is picked and clicked again, and is unclear again.
+    h.handle({"type": "check", "target": "a", "date": "2026-11-10", "container_found": True, "shown": 1,
+              "acceptable": ["2026-11-10T19:00"], "slot": "2026-11-10T19:00"})
+    _late(h, "failed", **{**first, "clicked_at": 3_700_000})
+    assert [a.title for a in sent if a.title.startswith("Check")] == ["Check your reservations: a"] * 2
