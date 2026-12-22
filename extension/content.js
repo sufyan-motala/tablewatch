@@ -34,7 +34,9 @@
     return r.data;
   }
   // Resolves true if the server got the event, false if not (already logged).
-  function event(ev) { return eventResult(ev).then((r) => r.ok); }
+  // Nothing is reported once this tab stopped being the bot: a check still in flight at Stop would otherwise
+  // report after "stopped", and the server would take the tab for running again ("stopped checking" alert).
+  function event(ev) { return isBot ? eventResult(ev).then((r) => r.ok) : Promise.resolve(false); }
   // Like event() but resolves { ok, status? } (status: the server's HTTP code, when it answered).
   async function eventResult(ev) {
     log(ev.type, ev);
@@ -132,6 +134,7 @@
   // Report any exception to the server instead of dying silently, then keep the rotation alive.
   const guard = (fn) => async (...a) => {
     try { return await fn(...a); } catch (e) {
+      if (!isBot) return;  // stopped mid-step: the rotation state is gone, nothing to report or retry
       await event({ type: "error", message: String(e && e.message || e), stack: e && e.stack });
       ui(`error: ${e.message} - retrying in 1m`, "#ffb3b3");
       setTimeout(() => go(resumeUrl()), 60000);
@@ -187,6 +190,7 @@
     // Times often render after the page (they're fetched separately): look until some show up.
     let r = { found: false, slots: [] };
     await TW.waitFor(() => (r = site.readSlots(c)).slots.length > 0, SLOTS_WAIT_MS);
+    if (!isBot) return;  // stopped (or moved to another tab) while waiting
 
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
