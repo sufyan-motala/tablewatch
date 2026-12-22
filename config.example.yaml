@@ -59,4 +59,4 @@ targets:
       at: "09:00"              # restaurant-local (settings.timezone)
       retry_seconds: 30        # default 30; >= 20
       for_minutes: 5           # default 5; 1-30
-      # delay_seconds: 2       # first check this long after `at` (default 2)
+      # delay_seconds: 2       # first check this long after `at` (default 2, at most 3600)

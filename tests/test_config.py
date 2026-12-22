@@ -75,6 +75,9 @@ def test_preferred_defaults_to_the_middle_quarter_hour(tmp_path):
     ("next_days: 1, earliest: '18:00', latest: '21:00', preferred: '21:15'", "preferred 21:15 is outside"),
     ("release: {days_ahead: -1, at: '09:00'}", "days_ahead can't be negative"),
     ("release: {days_ahead: 60, at: '09:00', delay_seconds: -5}", "delay_seconds can't be negative"),
+    # a day or more skips open windows; a huge one overflows every plan
+    ("release: {days_ahead: 60, at: '09:00', delay_seconds: 172800}", "delay_seconds can't be more than 3600"),
+    ("release: {days_ahead: 60, at: '09:00', delay_seconds: 1000000000000}", "delay_seconds can't be more"),
 ])
 def test_bad_target_values_are_readable(tmp_path, extra, match):
     with pytest.raises(ValueError, match=match):
