@@ -21,6 +21,10 @@ WEEKDAYS = ["mon", "tue", "wed", "thu", "fri", "sat", "sun"]
 # Day counts above this would build dates past year 9999 (OverflowError on every plan) or a plan of
 # millions of checks; no booking site opens tables years ahead, so it's a typo.
 MAX_DAYS_AHEAD = 3650
+# release.delay_seconds is a few seconds of slack after `at`. Kept under an hour so every window ends
+# within two days of its `at` day, which is all server.release_window looks at (a day or more
+# made it skip a window that was open; a huge one overflowed every plan). For later, move `at`.
+MAX_RELEASE_DELAY = 3600
 _WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
@@ -267,6 +271,9 @@ def _parse_release(raw: dict, where: str = "target") -> Release:
         raise ValueError(f"{where}: release.days_ahead can't be more than {MAX_DAYS_AHEAD}, got {r.days_ahead}")
     if r.delay_seconds < 0:
         raise ValueError(f"{where}: release.delay_seconds can't be negative")
+    if r.delay_seconds > MAX_RELEASE_DELAY:
+        raise ValueError(f"{where}: release.delay_seconds can't be more than {MAX_RELEASE_DELAY} "
+                         f"(an hour), got {r.delay_seconds}: set `at` later instead")
     return r
 
 

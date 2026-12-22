@@ -2,10 +2,11 @@ import json
 import threading
 import time as time_mod
 import urllib.request
-from datetime import date, datetime, time
+from datetime import date, datetime, time, timedelta
 
 import pytest
 
+from tablewatch import config as config_mod
 from tablewatch import notify as notify_mod
 from tablewatch import server as server_mod
 from tablewatch.config import Config, Settings, _parse_target, load_config
@@ -276,6 +277,16 @@ def test_release_window_across_midnight(tmp_path, rel, now, released):
     cfg = Config(Settings(data_dir=tmp_path), [_target(name="late", next_days=2, release=rel)])
     plan = build_plan(cfg, BookedStore(cfg.settings.booked_path), now)
     assert plan["release"] and [c["date"] for c in plan["checks"]] == [released]
+
+
+def test_release_window_finds_the_open_window_at_the_longest_delay():
+    # The latest-ending window config allows (at 23:59, max delay, 30 min) is still open the next
+    # morning: release_window must return yesterday's window, not the next one.
+    r = _target(release={"days_ahead": 60, "at": "23:59", "for_minutes": 30,
+                         "delay_seconds": config_mod.MAX_RELEASE_DELAY}).release
+    start = datetime(2026, 11, 10, 23, 59) + timedelta(seconds=r.delay_seconds)
+    now = start + timedelta(minutes=29)
+    assert server_mod.release_window(r, now) == (start, start + timedelta(minutes=30))
 
 
 def test_release_window_after_midnight_window_closes(tmp_path):
