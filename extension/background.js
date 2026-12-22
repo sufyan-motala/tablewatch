@@ -6,7 +6,8 @@
 //   between sites and their busy pages, and clearing site data.
 // - Talks to the tablewatch server for content.js (pages can't reach 127.0.0.1 themselves).
 // - Recovery: every minute it asks the server for /status. When the bot tab has been quiet for
-//   10 min (and you didn't press Stop) on two checks in a row, it clears the last hour of cookies and
+//   10 min (longer if the configured pauses are; not after Stop) on two checks in a row, it clears the
+//   last hour of cookies and
 //   other site data, cached images and files, download history and autofill form data (browsing
 //   history, site settings and hosted app data are kept), then reloads the bot tab, or opens a new
 //   window if it was closed. It then waits at least 30 min before doing that again.
@@ -254,7 +255,7 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
   const bot = await getBot();
   if (!bot || bot.tabId !== tabId) return;
   await setBot({ ...bot, tabId: null });
-  report("warn", "bot tab was closed while watching - it'll be reopened if nothing happens for 10 min " +
+  report("warn", "bot tab was closed while watching - it'll be reopened if it stays quiet (10 min or more) " +
                  "(press Stop on the bar first to stop for good)");
 });
 chrome.tabs.onReplaced.addListener(async (added, removed) => {
@@ -330,7 +331,7 @@ async function relaunch(bot, tab, fallbackOrigin) {
 }
 
 // The browser restarted while the bot was running: carry on in a site's tab (or a new window)
-// instead of waiting for the 10-minute stale recovery.
+// instead of waiting for the stale recovery.
 async function resume() {
   const bot = await getBot();
   if (!bot || !bot.armed || bot.tabId != null) return;  // stopped, or Start was pressed meanwhile
