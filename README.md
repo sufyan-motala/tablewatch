@@ -252,7 +252,7 @@ Many restaurants open new dates at a fixed time ("Bookings open 60 days in advan
       for_minutes: 5     # ...for 5 minutes
 ```
 
-5 minutes before `at`, regular checks pause. At `at` + 2 s (`delay_seconds`, default 2) the bot loads the new date and books the best
+5 minutes before `at`, regular checks pause. At `at` + 2 s (`delay_seconds`, default 2, at most 3600) the bot loads the new date and books the best
 slot; if nothing shows yet it retries every `retry_seconds` (default 30, minimum 20) until `for_minutes`
 (default 5, 1–30) is up (about 10 page loads at the defaults, with a 2–4 s gap between pages), then goes
 back to regular checks. A target can have only `release`, or also dates to catch

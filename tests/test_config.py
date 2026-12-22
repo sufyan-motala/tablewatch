@@ -84,6 +84,12 @@ def test_bad_target_values_are_readable(tmp_path, extra, match):
         _one(tmp_path, extra)
 
 
+def test_release_delay_boundary(tmp_path):
+    assert _one(tmp_path, "release: {days_ahead: 60, at: '09:00', delay_seconds: 3600}").release.delay_seconds == 3600
+    with pytest.raises(ValueError, match="delay_seconds can't be more than 3600"):
+        _one(tmp_path, "release: {days_ahead: 60, at: '09:00', delay_seconds: 3601}")
+
+
 @pytest.mark.parametrize("target, match", [
     ("{url: https://www.opentable.com/r/x, party_size: 2, next_days: 1}", "missing 'name'"),
     ("{name: a, party_size: 2, next_days: 1}", "missing 'url'"),
