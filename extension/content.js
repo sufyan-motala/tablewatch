@@ -283,10 +283,28 @@
     },
   };
 
-  // Give up on the slot: the server sends a "book it manually" alert with the link.
+  // The final button was pressed and this page can't tell whether it went through: never "book it manually".
+  // background.js holds the target and queues the "check your reservations" alert. Keeps `pending` if that
+  // fails, so the next page load tries again.
+  async function unclearClick(message) {
+    const p = st.pending;
+    const r = await send({ op: "settle", ev: { type: "failed", target: p.target, slot: p.slot, href: p.href,
+                                               url: location.href, message } });
+    if (!r.ok) throw new Error(r.error);
+    // Nor its other dates, later in this round.
+    if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== p.target);
+    st.pending = null;
+  }
+
+  // Give up on the slot. Before the click the server sends a "book it manually" alert with the link.
   async function bookingFailed(message) {
     const p = st.pending;
     if (!p) return;
+    if (p.clicked) {
+      await unclearClick(message);
+      if (isBot) return nextCheck(false);
+      return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
+    }
     st.pending = null;
     if (await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message })) return nextCheck(false);
     ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
@@ -313,6 +331,7 @@
 
   async function handleBroken(reason) {
     const c = st.plan && st.plan.checks && st.plan.checks[st.idx];
+    if (awaiting()) await unclearClick(`the page broke afterwards: ${reason}`);
     if (st.pending) {
       const p = st.pending;
       st.pending = null;
@@ -368,6 +387,8 @@
     if (!site) return ui("no site adapter for this page");
     if (!armed()) return st.pending ? site.routeBooking(bot) : ui("idle");
     if (onBusyPage()) {  // the site's "busy" / kicked-out page
+      // Report a clicked booking now: after the back-off there is nothing left to read it from.
+      if (awaiting()) await unclearClick(`${site.label} showed its busy page afterwards`);
       st.expect = null;
       st.busy = (st.busy || 0) + 1;
       save();

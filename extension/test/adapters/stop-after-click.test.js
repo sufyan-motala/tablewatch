@@ -39,8 +39,9 @@ function setup() {
   });
   const windows = [];
   // A page load in tab 1: fresh jsdom, fresh content.js.
-  function open(fixture = "booking-details.html", url = DETAILS) {
+  function open(fixture = "booking-details.html", url = DETAILS, prepare = () => {}) {
     const { window } = load(fixture, url);
+    prepare(window);
     windows.push(window);
     const t = { window, clicks: 0, navigations: [], onClick: () => {} };
     const realWait = window.TW.waitFor;
@@ -275,4 +276,77 @@ test("unclear result while the server is down: kept and delivered later", async 
   await s.world.alarm();
   assert.equal(unknowns(s).length, 1);
   assert.deepEqual(s.world.store.owed, []);
+});
+
+// The same, in a tab that is still the bot: unclear is never "Book it manually" (that releases the target,
+// and the next round books it again).
+async function assertHeld(s) {
+  await until(() => unknowns(s).length >= 1, "the unknown-outcome report");
+  await sleep(200);
+  assert.equal(unknowns(s).length, 1, "alerted once");
+  assert.equal(s.server.events.filter((e) => e.type === "failed" && !e.unknown).length, 0, "no 'book it manually'");
+  assert.equal(s.booked().length, 0);
+  assert.deepEqual(await s.planTargets(1), ["u"], "target held");
+}
+
+for (const [what, after, path] of [
+  ["an unrecognised page", (t) => t.window.history.pushState({}, "", "/somewhere-else"), "somewhere-else"],
+  ["a sign-in page", (t) => t.window.history.pushState({}, "", "/authenticate/login"), "sign in"],
+  ["no change until the timeout", () => {}, "still on form"],
+]) {
+  test(`running tab, click ends on ${what}: 'check your reservations', target held`, async (ctx) => {
+    const s = setup(); ctx.after(s.close);
+    const t = await clicked(s);
+    after(t);
+    await assertHeld(s);
+    assert.match(unknowns(s)[0].message, new RegExp(path));
+    assert.equal(t.clicks, 1);
+  });
+}
+
+for (const [what, url, prepare] of [
+  ["a broken page", `${ORIGIN}/booking/error`, (w) => { w.document.body.innerHTML = "<h1>Access Denied</h1>"; }],
+  ["the busy page", "https://cdn.otstatic.com/busy.html", (w) => { w.document.body.innerHTML = "<h1>We're busy</h1>"; }],
+  ["the booking form again", DETAILS, () => {}],
+]) {
+  test(`running tab, click followed by a page load of ${what}: 'check your reservations', target held`, async (ctx) => {
+    const s = setup(); ctx.after(s.close);
+    const t = await clicked(s);
+    t.window.close();
+    const next = s.open("booking-details.html", url, prepare);
+    await assertHeld(s);
+    assert.equal(next.clicks, 0);
+  });
+}
+
+test("running tab, unclear result: the current round skips the target's other dates too", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const { checks } = s.world.store.bot.st.plan;
+  checks.push({ ...checks[0], date: "2099-01-03" });
+  const t = await clicked(s);
+  t.window.history.pushState({}, "", "/somewhere-else");
+  await assertHeld(s);
+  assert.deepEqual(s.world.store.bot.st.plan.checks.map((c) => c.target), ["t", "u"]);
+});
+
+test("running tab, unclear result while the server is down: target held, delivered later", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  s.server.down = true;
+  t.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => (s.world.store.owed || []).length === 1, "the report to be stored");
+  assert.deepEqual(await s.planTargets(1), ["u"]);
+  s.server.down = false;
+  await s.world.alarm();
+  await assertHeld(s);
+});
+
+test("failure before the click is still 'book it manually' and holds nothing", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = s.open("booking-details.html", DETAILS, (w) =>
+    w.document.querySelector("[data-test='complete-reservation-button']").remove());
+  await until(() => s.server.events.some((e) => e.type === "failed"), "the failed report");
+  assert.equal(unknowns(s).length, 0);
+  assert.equal(t.clicks, 0);
+  assert.deepEqual(await s.planTargets(1), ["t", "u"]);
 });
