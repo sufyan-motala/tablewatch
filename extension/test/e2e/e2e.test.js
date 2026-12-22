@@ -133,6 +133,23 @@ test("rehearse mode: walks to the booking form, ticks the terms box only, stops 
   assert.deepEqual(b.pageErrors, []);
 });
 
+test("Stop while a page is still being checked: nothing more is reported, so no false 'stopped checking'", { timeout: 90000 }, async () => {
+  state.fake.state.open = false;  // no slots: the bot keeps looking for 15 s, plenty of time to press Stop
+  const srv = await bootServer("alert");
+  await watch();
+  await H.waitUntil(() => state.browser.visited.length === 2 && /checking e2e-fake-restaurant/.test(state.browser.barText()),
+    20000, "the restaurant page check to start");
+  await state.browser.start();  // the same button now says Stop
+  await H.waitUntil(async () => (await status()).stopped, 5000, "the server to hear about Stop");
+  await H.sleep(17000);  // past the slot wait, when the abandoned check resumes
+
+  const st = await status();
+  assert.equal(st.last_event.type, "stopped", JSON.stringify(st.last_event));
+  assert.equal(st.stopped, true);  // false would arm the watchdog: "tablewatch stopped checking" 10 min later
+  assert.doesNotMatch(srv.log(), /script error/);
+  assert.match(state.browser.barText(), /stopped$/);
+});
+
 test("teardown: the server's whole process group (uv + python) is gone after stop()", async () => {
   const srv = await bootServer("alert");
   const { pid } = srv.child;
