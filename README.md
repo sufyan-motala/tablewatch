@@ -186,7 +186,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | ✅ tablewatch unblocked                     | a page loaded normally again after a reset                                   | low        |
 | 🚨 **tablewatch can't read slots!**         | the times box shows with no readable slots twice in a row for a date (markup drift); at most every 6 h | high       |
 | ✅ tablewatch reading slots again           | slots were read again after that alert                                       | low        |
-| 💤 tablewatch stopped checking              | no activity from the bot tab for 10 min (not after Stop)                     | high       |
+| 💤 tablewatch stopped checking              | no activity from the bot tab for 10 min, or [longer with long pauses](#auto-recovery) (not after Stop) | high       |
 | 🧹 tablewatch cleared data & restarted      | the extension [restarted the tab](#auto-recovery)                            | high       |
 | ✅ tablewatch running again                 | the bot tab checked in after a restart                                       | low        |
 | 🚨 **tablewatch didn't restart!**           | still nothing 3 min after the restart                                        | **urgent** |
@@ -243,6 +243,9 @@ clears the last hour of browsing data (cookies and site data, cache, downloads, 
 settings and Google sign-in are kept) and reloads the tab, or opens a new window. It then waits at least
 30 minutes before doing that again. A half-done booking is dropped; the next round finds the slot again if
 it's still open. If the whole browser restarts while watching, the bot resumes within seconds.
+
+The tab is silent while it waits, so with pauses over 5 minutes (`poll_interval_seconds` + `jitter_seconds`,
+`page_gap_seconds` or `retry_seconds`) "quiet" means the longest pause plus 5 minutes instead of 10.
 
 ## Release-time booking
 

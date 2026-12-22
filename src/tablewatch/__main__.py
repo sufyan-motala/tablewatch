@@ -15,7 +15,7 @@ import yaml
 
 from .config import Config, load_config
 from .notify import Alert, flush, notify
-from .server import (NO_RECOVERY_AFTER, RECOVERY_GRACE, STALE_AFTER, EventHandler, build_plan, release_day,
+from .server import (NO_RECOVERY_AFTER, RECOVERY_GRACE, EventHandler, build_plan, release_day,
                      release_window, serve)
 from .store import BookedStore, LedgerError
 
@@ -175,7 +175,7 @@ def _notify_test(cfg: Config, preview_all: bool) -> None:
         ):
             h.handle(ev)
         # the tab goes quiet -> the extension restarts it -> it doesn't come back
-        h.last_seen -= STALE_AFTER + 1
+        h.last_seen -= h.stale_after + 1
         h.check_stale()
         h.handle({"source": "extension", "type": "recovered", "quiet_minutes": 11, "cleared": True,
                   "reloaded": "tab", "message": "TEST"})
@@ -183,7 +183,7 @@ def _notify_test(cfg: Config, preview_all: bool) -> None:
         h.check_stale()
         # it comes back, goes quiet again, and the extension never acts
         h.handle({"type": "round"})
-        h.last_seen -= STALE_AFTER + 1
+        h.last_seen -= h.stale_after + 1
         h.check_stale()
         h.stale_at -= NO_RECOVERY_AFTER + 1
         h.check_stale()

@@ -47,7 +47,7 @@ docker compose logs --tail 50 server
 `/status` returns `mode`, `targets`, `booked` (the ledger), `browser_last_seen_seconds_ago`, `stale`
 and `stopped`. Report it in plain words:
 
-- `stale: true`, or the browser not seen for 10+ minutes: the bot tab has stopped checking. Check
+- `stale: true` (quiet for more than `stale_after_seconds`, without Stop or a back-off): the bot tab has stopped checking. Check
   `docker compose ps`; the user may need to press **Start watching in this tab** at
   <http://localhost:6080>.
 - `stopped: true`: the user pressed Stop. Don't restart it for them.

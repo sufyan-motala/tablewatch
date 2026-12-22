@@ -31,7 +31,8 @@ from .store import BookedStore
 log = logging.getLogger("tablewatch")
 blog = logging.getLogger("tablewatch.browser")  # what the extension reports
 
-STALE_AFTER = 10 * 60  # alert when the bot tab is quiet this long
+STALE_AFTER = 10 * 60  # alert when the bot tab is quiet this long (longer with long pauses: stale_after())
+PAUSE_GRACE = 5 * 60  # on top of the longest configured pause: page loads, throttled background timers
 RECOVERY_GRACE = 3 * 60  # after the extension restarts the tab, it should check in within this long
 NO_RECOVERY_AFTER = 5 * 60  # the extension should have tried a restart this long after the stale alert
 BLOCKED_ALERT_EVERY = 60 * 60
@@ -126,6 +127,15 @@ def build_plan(cfg: Config, booked: BookedStore, now: datetime) -> dict:
     }
 
 
+def stale_after(cfg: Config) -> int:
+    """Seconds without an event before the bot tab counts as dead. The tab reports nothing while it waits
+    between rounds or pages, so this must outlast the longest wait the config asks for."""
+    s = cfg.settings
+    pauses = [s.poll_interval_seconds + s.jitter_seconds, s.page_gap_seconds[1],
+              *(t.release.retry_seconds for t in cfg.targets if t.release)]
+    return max(STALE_AFTER, max(pauses) + PAUSE_GRACE)
+
+
 # ---------------------------------------------------------------- events
 def _fmt(slot: str) -> str:
     try:
@@ -207,6 +217,7 @@ class EventHandler:
 
     def __init__(self, cfg: Config, booked: BookedStore):
         self.cfg, self.booked = cfg, booked
+        self.stale_after = stale_after(cfg)
         self.lock = threading.Lock()
         self._tl = threading.local()  # alerts queued while the lock is held, sent after it's released
         self.alerted: set[tuple[str, str, str]] = set()  # (kind, target, slot) already alerted
@@ -520,7 +531,7 @@ class EventHandler:
         """The bot tab was running but has gone quiet (closed, hung, Mac asleep), and not because of Stop."""
         if not self.last_seen or self.stopped:
             return False
-        return _time.time() - max(self.last_seen, self.quiet_until) > STALE_AFTER
+        return _time.time() - max(self.last_seen, self.quiet_until) > self.stale_after
 
     def check_stale(self) -> None:
         """Runs every minute: alert when the tab goes quiet, and when it doesn't come back."""
@@ -529,8 +540,8 @@ class EventHandler:
             if self.stale_at is None and self.is_stale():
                 self.stale_at = now
                 log.warning("no activity from the browser for %d min - tab closed, hung, or Mac asleep?",
-                            STALE_AFTER // 60)
-                self._alert("tablewatch stopped checking", f"No activity from the bot tab for {STALE_AFTER // 60} min. "
+                            self.stale_after // 60)
+                self._alert("tablewatch stopped checking", f"No activity from the bot tab for {self.stale_after // 60} min. "
                             "The extension should clear the last hour of browsing data and restart it in a "
                             "minute or two.", HIGH, "zzz")
             if self.recovered_at and not self.recovery_failed_warned and now - self.recovered_at > RECOVERY_GRACE:
@@ -607,7 +618,7 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
                         "last_event": events.last_event,
                         "stale": events.is_stale(),
                         "stopped": events.stopped,
-                        "stale_after_seconds": STALE_AFTER,
+                        "stale_after_seconds": events.stale_after,
                         "origins": sorted({urlsplit(t.url)._replace(path="", query="", fragment="").geturl() for t in cfg.targets}),
                     }
                 self._send(200, status)
