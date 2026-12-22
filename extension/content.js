@@ -198,10 +198,17 @@
                    p && p.release ? "release window: retrying in" : "round done, next round in", startRound);
     }
     const c = p.checks[st.idx];
+    // A long round must not run into a release: once the quiet minutes before it start, drop the rest of
+    // the round and ask for a new plan. (A release-window plan has no quiet time: give way at wake_at.)
+    const gap = immediate ? 0 : rand(p.page_gap_ms);
+    const stop = p.quiet_at || p.wake_at;
+    if (!immediate && stop && Date.now() + gap >= stop) {
+      return later(gap, "release coming up - next look in", startRound);
+    }
     // Remember we're expecting check #idx, so a redirect to a different path still gets scanned.
     const goCheck = () => { st.expect = st.idx; return go(c.url); };
     if (immediate) return goCheck();
-    later(rand(p.page_gap_ms), `next: ${c.target} ${c.date} (${st.idx + 1}/${p.checks.length}) in`, goCheck);
+    later(gap, `next: ${c.target} ${c.date} (${st.idx + 1}/${p.checks.length}) in`, goCheck);
   }
 
   // ---------------------------------------------------------------- restaurant page

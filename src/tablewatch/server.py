@@ -105,18 +105,21 @@ def build_plan(cfg: Config, booked: BookedStore, now: datetime) -> dict:
         else:
             wakes.append(start)
     wake = min(wakes, default=None)
+    ms = lambda t: int(t.replace(tzinfo=s.tz).timestamp() * 1000)  # noqa: E731
     plan = {
         "mode": s.mode,
         "not_before": f"{now:%Y-%m-%dT%H:%M}",
         "release": bool(releasing),
         # epoch ms of the next release window: the tab never sleeps past it
-        "wake_at": int(wake.replace(tzinfo=s.tz).timestamp() * 1000) if wake else None,
+        "wake_at": ms(wake) if wake else None,
     }
     if releasing:
         gap = min(retries) * 1000
         return plan | {"checks": releasing, "round_gap_ms": [gap, gap + 3000], "page_gap_ms": [2000, 4000]}
     quiet = wake is not None and wake - now <= QUIET_BEFORE_RELEASE
     return plan | {
+        # epoch ms the quiet minutes before it start: a round already running stops there
+        "quiet_at": ms(wake - QUIET_BEFORE_RELEASE) if wake else None,
         "checks": [] if quiet else [_check(t, d) for t in targets for d in t.resolve_dates(now.date())],
         "round_gap_ms": [s.poll_interval_seconds * 1000, (s.poll_interval_seconds + s.jitter_seconds) * 1000],
         "page_gap_ms": [s.page_gap_seconds[0] * 1000, s.page_gap_seconds[1] * 1000],

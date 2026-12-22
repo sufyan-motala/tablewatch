@@ -200,6 +200,8 @@ def test_release_plan(tmp_path):
     assert len(plan["checks"]) == 2 and not plan["release"]
     assert plan["wake_at"] == int(datetime.fromisoformat("2026-11-11T14:00:02+00:00").timestamp() * 1000)
 
+    assert plan["quiet_at"] == plan["wake_at"] - 5 * 60 * 1000  # a running round stops there
+
     # 3 min before: quiet, no checks
     assert build_plan(cfg, booked, datetime(2026, 11, 11, 8, 57))["checks"] == []
 
