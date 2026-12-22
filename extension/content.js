@@ -254,6 +254,7 @@
       const p = st.pending;
       if (!isBot || !p) return false;
       p.clicked = true;
+      p.clickedAt = Date.now();  // tells the server this click from a later one on the same slot
       const r = await send({ op: "save", st }).catch((e) => ({ bot: false, error: e.message }));
       if (r.bot && isBot) return true;
       p.clicked = false;
@@ -289,7 +290,7 @@
   async function unclearClick(message) {
     const p = st.pending;
     const r = await send({ op: "settle", ev: { type: "failed", target: p.target, slot: p.slot, href: p.href,
-                                               url: location.href, message } });
+                                               url: location.href, message, clicked_at: p.clickedAt } });
     if (!r.ok) throw new Error(r.error);
     // Nor its other dates, later in this round.
     if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== p.target);

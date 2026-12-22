@@ -99,7 +99,7 @@ async function orphan(which, why) {
 // Queued like "booked" until the server has it: it may be a real booking the ledger doesn't know.
 async function unknownOutcome({ pending: p }, why) {
   await update("owed", (l) => [...l, { type: "failed", unknown: true, late: true, target: p.target, slot: p.slot,
-                                       message: why }]);
+                                       message: why, clicked_at: p.clickedAt }]);
   flushOwed();
 }
 let flushing = null;
