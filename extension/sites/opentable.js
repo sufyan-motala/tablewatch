@@ -196,8 +196,8 @@
     if (bot.mode === "rehearse") return bot.rehearsed();
 
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
-    p.clicked = true;
-    await bot.save();  // must be stored before clicking: never click Complete twice for one slot
+    // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
+    if (!(await bot.confirming())) return;
     const formPath = location.pathname;
     button.click();
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).

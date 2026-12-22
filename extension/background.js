@@ -53,6 +53,98 @@ async function server(path, body) {
 const report = (type, message, extra = {}) =>
   server("/event", { source: "extension", type, message, ...extra }).catch((e) => console.warn("[tablewatch]", e.message));
 
+// ---------------------------------------------------------------- clicked bookings
+// `inflight`: [{ tabId, pending, at }], final button pressed, outcome unknown. Kept apart from the bot
+// state so it outlives Stop and Start: meanwhile the target is left out of every plan, and the tab that
+// clicked can still report. `owed`: "booked" events from a tab that was no longer the bot, not yet on
+// the server; their targets stay out of the plan too.
+const INFLIGHT_MS = HOUR_MS;  // no outcome after this long (tab closed, ...): watch the target again
+let ledgerP = Promise.resolve();
+// One read-modify-write of storage[key] at a time.
+function update(key, fn) {
+  const p = ledgerP.then(async () => {
+    const list = (await chrome.storage.local.get(key))[key] || [];
+    const next = fn(list);
+    if (next !== list) await chrome.storage.local.set({ [key]: next });
+    return next;
+  });
+  ledgerP = p.catch(() => {});
+  return p;
+}
+const expired = (e) => Date.now() - e.at > INFLIGHT_MS;
+async function inflight() {
+  let gone = [];
+  const list = await update("inflight", (l) => {
+    gone = l.filter(expired);
+    return gone.length ? l.filter((e) => !expired(e)) : l;
+  });
+  for (const e of gone) if (!e.orphan) await unknownOutcome(e, "no confirmation was seen");
+  return list;
+}
+const sameClick = (e, tabId, target) => e.tabId === tabId && e.pending.target === target;
+const addInflight = (tabId, pending) => update("inflight", (l) =>
+  [...l.filter((e) => !sameClick(e, tabId, pending.target)), { tabId, pending, at: Date.now() }]);
+const clearInflight = (tabId, target) => update("inflight", (l) =>
+  (l.some((e) => sameClick(e, tabId, target)) ? l.filter((e) => !sameClick(e, tabId, target)) : l));
+// Clicks that can't be reported by their page any more: tell the user, and keep the target held. The tab
+// id is forgotten, so a later tab or page that has it can't answer for the click.
+async function orphan(which, why) {
+  let lost = [];
+  await update("inflight", (l) => {
+    lost = l.filter((e) => !e.orphan && which(e));
+    return lost.length ? l.map((e) => (lost.includes(e) ? { ...e, tabId: null, orphan: true } : e)) : l;
+  });
+  for (const e of lost) await unknownOutcome(e, why);
+}
+// Queued like "booked" until the server has it: it may be a real booking the ledger doesn't know.
+async function unknownOutcome({ pending: p }, why) {
+  await update("owed", (l) => [...l, { type: "failed", unknown: true, late: true, target: p.target, slot: p.slot,
+                                       message: why }]);
+  flushOwed();
+}
+let flushing = null;
+function flushOwed() {
+  flushing = flushing || (async () => {
+    // A failure (server down or refusing) stops here; "booked" is never dropped.
+    for (let ev; (ev = (await update("owed", (l) => l))[0]); ) {
+      await server("/event", ev);
+      const sent = JSON.stringify(ev);
+      await update("owed", (l) => l.filter((e) => JSON.stringify(e) !== sent));
+    }
+  })().catch((e) => console.warn("[tablewatch]", e.message)).finally(() => { flushing = null; });
+  return flushing;
+}
+// The outcome of a click, from a tab that isn't the bot (any more). `late`: not a sign of life.
+async function settle(tabId, ev) {
+  if (!ev || (ev.type !== "booked" && ev.type !== "failed")) return { ok: false, error: "not an outcome" };
+  // "failed" from here is never "go book it": this tab wasn't being watched, so it may be booked.
+  const late = { ...ev, late: true, ...(ev.type === "failed" && { unknown: true }) };
+  // Queue before forgetting the click, so the target is never in neither list.
+  if (ev.type === "booked") await update("owed", (l) => [...l, late]);
+  await update("inflight", (l) => {
+    // "booked" also clears an orphaned entry: the outcome turned up after all.
+    if (ev.type === "booked") return l.filter((e) => !(e.pending.target === ev.target && (e.tabId === tabId || e.orphan)));
+    // Unclear is not "not booked": keep holding the target, for the rest of the hour since the click.
+    const old = l.find((e) => sameClick(e, tabId, ev.target));
+    return [...l.filter((e) => e !== old),
+            { tabId: null, orphan: true, pending: { target: ev.target, slot: ev.slot }, at: old ? old.at : Date.now() }];
+  });
+  // Queued too: an "unknown" alert stays true however late it arrives.
+  if (ev.type === "failed") await update("owed", (l) => [...l, late]);
+  await flushOwed();
+  return { ok: true };
+}
+const heldTargets = async () => [...(await inflight()).map((e) => e.pending.target),
+                                 ...(await update("owed", (l) => l)).map((e) => e.target)];
+async function plan() {
+  await flushOwed();
+  // Before and after: a click may be resolved while /plan is in flight, and that answer predates it.
+  const before = await heldTargets();
+  const data = await server("/plan");
+  const held = new Set([...before, ...await heldTargets()]);
+  return held.size ? { ...data, checks: data.checks.filter((c) => !held.has(c.target)) } : data;
+}
+
 // ---------------------------------------------------------------- bot tab state
 // { tabId, armed, st } - st is content.js's rotation state (plan, idx, pending booking, ...).
 // Kept in memory and mirrored to storage.local, so writes from content.js apply in order.
@@ -86,16 +178,37 @@ async function handle(msg, sender) {
   const bot = await getBot();
   const mine = !!bot && bot.armed && bot.tabId === tabId;
   switch (msg.op) {
-    case "load":
-      return { bot: mine, st: mine ? bot.st : null };
+    case "load": {
+      if (mine) return { bot: true, st: bot.st };
+      const e = (await inflight()).find((x) => x.tabId === tabId);
+      return { bot: false, st: null, ...(e && { pending: e.pending }) };
+    }
     case "save":
-      if (mine) await setBot({ ...bot, st: msg.st });
+      if (mine) {
+        const p = msg.st && msg.st.pending;
+        // In this order a click is in `inflight` before anything can Stop, and leaves it only once
+        // the outcome is in st.unsent.
+        if (p && p.clicked) await addInflight(tabId, p);
+        const now = await getBot();  // Stop or Start may have come in during that write
+        if (!now || !now.armed || now.tabId !== tabId) return { bot: false };
+        const was = now.st && now.st.pending;  // only the page that clicked resolves it, not a fresh rotation
+        await setBot({ ...now, st: msg.st });
+        if (!(p && p.clicked) && was && was.clicked) await clearInflight(tabId, was.target);
+      }
       return { bot: mine };
+    case "unclick":  // recorded the click, then didn't press the button
+      await clearInflight(tabId, msg.target);
+      return { ok: true };
+    case "settle":
+      return settle(tabId, msg.ev);
     case "start": {
       if (bot && bot.tabId != null && bot.tabId !== tabId) {
         chrome.tabs.sendMessage(bot.tabId, { op: "disarmed" }).catch(() => {});
       }
-      const st = freshSt(siteOrigin(msg.origin) || DEFAULT_ORIGIN, bot);
+      // A page still waiting for a confirmation doesn't send "start": anything left here lost its page.
+      await orphan((e) => e.tabId === tabId, "the tab was restarted before the confirmation showed");
+      // Read the bot again: the old tab may have saved a "booked" meanwhile.
+      const st = freshSt(siteOrigin(msg.origin) || DEFAULT_ORIGIN, await getBot());
       await setBot({ tabId, armed: true, st });
       return { bot: true, st };
     }
@@ -111,14 +224,19 @@ async function handle(msg, sender) {
       return mine ? clearData() : { cleared: false, error: "not the bot tab" };
     case "api":
       if (!API[`${msg.body ? "POST" : "GET"} ${msg.path}`]) return { ok: false, error: `api ${msg.path} not allowed` };
-      try { return { ok: true, data: await server(msg.path, msg.body) }; }
+      try { return { ok: true, data: msg.path === "/plan" ? await plan() : await server(msg.path, msg.body) }; }
       catch (e) { return { ok: false, error: e.message, status: e.status }; }
     default:
       return { ok: false, error: `unknown op ${msg.op}` };
   }
 }
 
+// Tab ids are reused after a browser restart.
+chrome.runtime.onStartup.addListener(() => {
+  orphan(() => true, "the browser restarted before the confirmation showed").catch(console.error);
+});
 chrome.tabs.onRemoved.addListener(async (tabId) => {
+  await orphan((e) => e.tabId === tabId, "the tab was closed before the confirmation showed");
   const bot = await getBot();
   if (!bot || bot.tabId !== tabId) return;
   await setBot({ ...bot, tabId: null });
@@ -126,13 +244,19 @@ chrome.tabs.onRemoved.addListener(async (tabId) => {
                  "(press Stop on the bar first to stop for good)");
 });
 chrome.tabs.onReplaced.addListener(async (added, removed) => {
+  await update("inflight", (l) => l.map((e) => (e.tabId === removed ? { ...e, tabId: added } : e)));
   const bot = await getBot();
   if (bot && bot.tabId === removed) await setBot({ ...bot, tabId: added });
 });
 
 // ---------------------------------------------------------------- recovery
 chrome.alarms.get("check", (a) => a || chrome.alarms.create("check", { periodInMinutes: 1 }));
-chrome.alarms.onAlarm.addListener((a) => { if (a.name === "check") check().catch(console.error); });
+// Owed events also go out while the bot is stopped (no /plan is asked for then).
+chrome.alarms.onAlarm.addListener((a) => {
+  if (a.name !== "check") return;
+  inflight().then(flushOwed).catch(console.error);
+  check().catch(console.error);
+});
 
 async function check() {
   let status;
@@ -185,7 +309,8 @@ async function relaunch(bot, tab, fallbackOrigin) {
   const origin = siteOrigin(bot.st && bot.st.origin) || siteOrigin(fallbackOrigin) || DEFAULT_ORIGIN;
   const url = `${origin}/?tablewatch=resume`;
   const tabId = tab ? tab.id : (await chrome.windows.create({ url: "about:blank" })).tabs[0].id;
-  await setBot({ tabId, armed: true, st: freshSt(origin, bot) });
+  await orphan((e) => e.tabId === tabId, "the bot tab was reloaded before the confirmation showed");
+  await setBot({ tabId, armed: true, st: freshSt(origin, await getBot()) });
   await chrome.tabs.update(tabId, { url });
   return url;
 }

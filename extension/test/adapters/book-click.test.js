@@ -16,6 +16,7 @@ function fakeBot(window, { mode = "book", active = true, restaurants = ["Some Re
     ui() {}, async go() {}, brokenPage: () => null, handleBroken() {},
     async save() { bot.saves.push({ clicked: bot.pending.clicked, completeClicks: bot.completeClicks }); },
     async event(e) { bot.events.push(e); },
+    async confirming() { bot.pending.clicked = true; await bot.save(); return bot.active; },
     failed: async (m) => { bot.outcome = { failed: m }; },
     skip: async () => { bot.outcome = { skipped: true }; },
     rehearsed: async () => { bot.outcome = { rehearsed: true }; },

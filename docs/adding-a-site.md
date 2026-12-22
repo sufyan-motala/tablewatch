@@ -67,8 +67,7 @@ so the extension can read the slots without filling in a form. Add a test to `te
         if (!button) return bot.failed("checkout didn't load");
         await bot.event({ type: "booking_page", target: p.target, slot: p.slot, button: true });
         if (bot.mode === "rehearse") return bot.rehearsed();
-        p.clicked = true;
-        await bot.save();              // before clicking: never confirm twice
+        if (!(await bot.confirming())) return;  // records the click: never confirm twice
         button.click();
         return;                        // the confirmation page load calls routeBooking again
       }
@@ -93,26 +92,29 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 | `bot.mode` | `"rehearse"` or `"book"` (`alert` never gets this far) |
 | `bot.check` | the current check: `{ target, site, date, url, party_size, earliest, latest, preferred, seating }` |
 | `bot.active` | false once the user pressed Stop or moved the bot to another tab: don't click anything then |
+| `bot.confirming()` | await it right before pressing the final booking button; `false`: don't press it. After `true`, `bot.booked`/`bot.failed` still report if the user presses Stop |
 | `bot.event(ev)` | log to the server (`booking_page`, `seating`, `warn` and `log` events are understood) |
 | `bot.save()` / `bot.go(url)` | persist state / save and navigate |
 | `bot.ui(text, color)` | the status bar |
 | `bot.route()` | handle the current page again, e.g. after a single-page-app view change |
 | `bot.brokenPage(full)` / `bot.handleBroken(reason)` | detect / handle a block or error page |
-| `bot.failed(message)` | give up on this slot: the user gets a "Book … manually!" alert with the link |
+| `bot.failed(message)` | give up on this slot: before `bot.confirming()` the user gets a "Book … manually!" alert with the link; after it, "Check your reservations" and the target is held |
 | `bot.skip()` | drop the slot quietly (e.g. the booking page is for a different restaurant) |
 | `bot.rehearsed()` | rehearse mode reached the final button |
 | `bot.booked(href)` | the site confirmed it: recorded, the target stops being watched |
 
 ## Rules every adapter must keep
 
-- **Never confirm twice.** Set `pending.clicked = true` and `await bot.save()` *before* clicking the
-  final button, and treat landing on the form again with `clicked` set as a failure.
+- **Never confirm twice.** Call `bot.confirming()` right *before* clicking the final button (it sets
+  `pending.clicked` and stores it; click only if it returns true), and treat landing on the form again with `clicked` set as a failure.
+- **Unclear is not failed.** After the click, `bot.failed` doesn't tell the user to book: the target is held for
+  the rest of the hour and they're asked to check their reservations.
 - **In `rehearse` mode, stop before the final button** (`bot.rehearsed()`).
 - **Make sure it's the right restaurant** before confirming (`restaurantNames()` vs the booking page),
   so a "you may also like" slot is never booked. When in doubt, `bot.skip()`.
 - **Only tick boxes the booking requires** (terms, cancellation policy), never marketing opt-ins.
-- **Fail loudly.** Anything unexpected → `bot.failed(...)` with a message saying what was seen; the user
-  gets the link and can book by hand.
+- **Fail loudly.** Anything unexpected → `bot.failed(...)` with a message saying what was seen; before the click
+  the user gets the link and can book by hand.
 - **Don't add speed.** Pace is set centrally (`poll_interval_seconds` ≥ 30); don't add extra page loads
   or retries.
 

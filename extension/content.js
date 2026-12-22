@@ -48,10 +48,21 @@
   // the manual-book alert). Saved in st.unsent before sending, removed only once the server has them.
   // The server ignores a repeated "booked" for a booked target, so resending is safe.
   const MAX_UNSENT = 50;
+  // False: this tab isn't the bot any more (Stop, or Start in another tab, after the final click), so
+  // there's no rotation to keep the event in: background.js takes it over.
   async function reliableEvent(ev) {
-    st.unsent = TW.capUnsent(st.unsent || [], ev, MAX_UNSENT);  // bounded if the server stays down
-    await save();
-    await flushUnsent();
+    if (isBot) {
+      st.unsent = TW.capUnsent(st.unsent || [], ev, MAX_UNSENT);  // bounded if the server stays down
+      const r = await save();
+      if ((!r || r.bot) && isBot) {  // Stop may have been pressed during the save
+        await flushUnsent();
+        return true;
+      }
+      if (isBot) disarm("idle (the bot moved to another tab)");
+    }
+    log(ev.type, ev);
+    await send({ op: "settle", ev: { url: location.href, ...ev } });
+    return false;
   }
   // A failed send keeps the event for the next flush; only a 400/413 (no retry will fix it) drops it,
   // else it would block everything behind it ("booked" is never dropped). One flush at a time (TW.flushQueue).
@@ -66,7 +77,8 @@
   try {
     const r = await send({ op: "load" });
     isBot = r.bot;
-    st = r.st || {};
+    // r.pending: this tab clicked the final button and was stopped before the outcome showed.
+    st = r.pending ? { pending: r.pending } : r.st || {};
   } catch (e) { log(e.message); }
   const save = () => (isBot ? send({ op: "save", st }).catch((e) => log(e.message)) : Promise.resolve());
   if (isBot && site && !onBusyPage() && st.origin !== location.origin) { st.origin = location.origin; save(); }
@@ -94,16 +106,24 @@
     bar.style.background = color || (armed() ? "#7CFC00" : "#ddd");
     btn.textContent = armed() ? "Stop" : "Start watching in this tab";
   }
+  // The final button was clicked and the outcome isn't in yet. Kept through Stop: the booking may be real.
+  const awaiting = () => !!(st.pending && st.pending.clicked);
   function disarm(why) {
-    isBot = false; st = {}; clearTimeout(timer); ui(why);
+    const pending = awaiting() ? st.pending : null;
+    isBot = false; st = pending ? { pending } : {}; clearTimeout(timer);
+    ui(pending ? `${why} - still waiting for the booking confirmation` : why);
   }
   btn.onclick = async () => {
     try {
       if (armed()) {
-        await event({ type: "stopped" });
+        // Not the bot from here on, so an outcome arriving now is sent as `late` and can't undo Stop.
+        disarm("stopped");
         await send({ op: "stop" });
-        return disarm("stopped");
+        await eventResult({ type: "stopped" });
+        return;
       }
+      // Starting would leave this page, and with it the confirmation.
+      if (awaiting()) return ui("still waiting for the booking confirmation - press Start after it shows");
       const r = await send({ op: "start", origin: onBusyPage() ? site.home : location.origin });
       isBot = true; st = r.st;
       event({ type: "hello", version: VERSION, ua: navigator.userAgent });
@@ -228,6 +248,19 @@
     get active() { return isBot; },  // false once stopped or moved to another tab
     event, save, go, ui, route, brokenPage, handleBroken,
     failed: bookingFailed,
+    // Call right before pressing the site's final booking button. Records the click (so it's never
+    // pressed twice, and Stop can't lose the outcome); false = this tab isn't the bot now, don't press.
+    async confirming() {
+      const p = st.pending;
+      if (!isBot || !p) return false;
+      p.clicked = true;
+      const r = await send({ op: "save", st }).catch((e) => ({ bot: false, error: e.message }));
+      if (r.bot && isBot) return true;
+      p.clicked = false;
+      await send({ op: "unclick", target: p.target }).catch((e) => log(e.message));
+      disarm(isBot ? "idle (the bot moved to another tab)" : "stopped");
+      return false;
+    },
     // Drop the slot without a "book manually" alert (wrong restaurant, ...).
     skip() { st.pending = null; save(); nextCheck(false); },
     // rehearse mode: reached the last step and stopped before confirming.
@@ -241,20 +274,40 @@
     // The site confirmed the booking (`href`: the confirmation page).
     async booked(href) {
       const p = st.pending;
+      if (!p) return;
       st.pending = null;
-      await reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+      const mine = await reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
       ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
       // Plan from the server now excludes this target; keep going for the rest.
-      later(15000, "booked! continuing with other targets in", startRound);
+      if (mine) later(15000, "booked! continuing with other targets in", startRound);
     },
   };
 
-  // Give up on the slot: the server sends a "book it manually" alert with the link.
+  // The final button was pressed and this page can't tell whether it went through: never "book it manually".
+  // background.js holds the target and queues the "check your reservations" alert. Keeps `pending` if that
+  // fails, so the next page load tries again.
+  async function unclearClick(message) {
+    const p = st.pending;
+    const r = await send({ op: "settle", ev: { type: "failed", target: p.target, slot: p.slot, href: p.href,
+                                               url: location.href, message } });
+    if (!r.ok) throw new Error(r.error);
+    // Nor its other dates, later in this round.
+    if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== p.target);
+    st.pending = null;
+  }
+
+  // Give up on the slot. Before the click the server sends a "book it manually" alert with the link.
   async function bookingFailed(message) {
     const p = st.pending;
+    if (!p) return;
+    if (p.clicked) {
+      await unclearClick(message);
+      if (isBot) return nextCheck(false);
+      return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
+    }
     st.pending = null;
-    await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
-    nextCheck(false);
+    if (await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message })) return nextCheck(false);
+    ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
   }
 
   // ---------------------------------------------------------------- broken pages
@@ -278,6 +331,7 @@
 
   async function handleBroken(reason) {
     const c = st.plan && st.plan.checks && st.plan.checks[st.idx];
+    if (awaiting()) await unclearClick(`the page broke afterwards: ${reason}`);
     if (st.pending) {
       const p = st.pending;
       st.pending = null;
@@ -331,8 +385,10 @@
   // ---------------------------------------------------------------- router
   async function route() {
     if (!site) return ui("no site adapter for this page");
-    if (!armed()) return ui("idle");
+    if (!armed()) return st.pending ? site.routeBooking(bot) : ui("idle");
     if (onBusyPage()) {  // the site's "busy" / kicked-out page
+      // Report a clicked booking now: after the back-off there is nothing left to read it from.
+      if (awaiting()) await unclearClick(`${site.label} showed its busy page afterwards`);
       st.expect = null;
       st.busy = (st.busy || 0) + 1;
       save();

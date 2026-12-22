@@ -174,7 +174,8 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now                                  | high       |
 | 🎉 **Booked …!**                            | booking confirmed; the target is no longer watched                           | high       |
 | 🎉 **Booked …!** (urgent variant)          | the booking went through but `booked.json` couldn't be written; the alert says so. Fix the data directory or remove the target, or a restart could book it again | **urgent** |
-| ⚠️ **Book … manually!**                     | a slot is open but booking failed (card, checkbox, slot taken, ...)          | **urgent** |
+| ⚠️ **Check your reservations**              | the booking button was pressed but the outcome is unclear (no confirmation, odd, broken or busy page, tab closed, browser restarted); it may be booked, and the target isn't checked for the rest of the hour | **urgent** |
+| ⚠️ **Book … manually!**                     | a slot is open but booking failed before the booking button was pressed (checkbox, seating, slot taken, ...)          | **urgent** |
 | 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
 | ✅ Rehearsal OK (`rehearse`)                | reached the booking form without booking                                     | low        |
 | ⏳ tablewatch paused                        | the site showed its busy page (at most hourly)                               | default    |
@@ -192,7 +193,10 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **tablewatch can't restart itself!**     | 5 min after "stopped checking", no restart (browser closed, extension off, computer asleep, or it already tried in the last 30 min) | **urgent** |
 
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
-time and party size, in case the link expired) buttons. Each slot alerts once. The extension keeps `booked` and `failed` events it couldn't deliver and resends
+time and party size, in case the link expired) buttons. Each slot alerts once. Pressing **Stop** (or Start
+in another tab) after the final button was pressed doesn't lose the outcome: it's still recorded or
+alerted, and that target isn't checked until it's in (for at most an hour; after an unclear result, for the rest
+of that hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends
 them, also across browser restarts, stale recovery and Start (Stop keeps only the `booked` ones); a 400/413
 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
 
