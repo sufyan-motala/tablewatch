@@ -250,3 +250,29 @@ test("a confirmation arriving while /plan is in flight still keeps the target ou
   s.onPlan = async () => { s.onPlan = null; t.confirm(); await until(() => s.booked().length, "booked"); await flush(); };
   assert.deepEqual(await s.planTargets(2), ["u"]);
 });
+
+// An unclear result is not a failed booking: it may still have gone through.
+test("unclear result after Start elsewhere: the target stays held for the rest of the hour", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  await s.startElsewhere(t);
+  t.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => unknowns(s).length === 1, "the unknown-outcome report");
+  assert.deepEqual(await s.planTargets(2), ["u"], "don't book it again while the user is checking");
+  s.world.store.inflight[0].at -= 2 * 60 * 60 * 1000;
+  assert.deepEqual(await s.planTargets(2), ["t", "u"]);
+  assert.equal(unknowns(s).length, 1, "alerted once");
+});
+
+test("unclear result while the server is down: kept and delivered later", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  await s.stop(t);
+  s.server.down = true;
+  t.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => (s.world.store.owed || []).length === 1, "the report to be stored");
+  s.server.down = false;
+  await s.world.alarm();
+  assert.equal(unknowns(s).length, 1);
+  assert.deepEqual(s.world.store.owed, []);
+});

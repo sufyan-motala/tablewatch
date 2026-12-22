@@ -195,7 +195,8 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
 time and party size, in case the link expired) buttons. Each slot alerts once. Pressing **Stop** (or Start
 in another tab) after the final button was pressed doesn't lose the outcome: it's still recorded or
-alerted, and that target isn't checked until it's in (for at most an hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends
+alerted, and that target isn't checked until it's in (for at most an hour; after an unclear result, for the rest
+of that hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends
 them, also across browser restarts, stale recovery and Start (Stop keeps only the `booked` ones); a 400/413
 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
 

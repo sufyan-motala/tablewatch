@@ -121,11 +121,17 @@ async function settle(tabId, ev) {
   const late = { ...ev, late: true, ...(ev.type === "failed" && { unknown: true }) };
   // Queue before forgetting the click, so the target is never in neither list.
   if (ev.type === "booked") await update("owed", (l) => [...l, late]);
-  // Also an orphaned entry for it: the outcome turned up after all.
-  await update("inflight", (l) => l.filter((e) => !(e.pending.target === ev.target && (e.tabId === tabId || e.orphan))));
-  if (ev.type === "booked") await flushOwed();
-  // "failed" is tried once: resent hours later it would raise a stale "book it now" alert.
-  else await server("/event", late).catch((e) => console.warn("[tablewatch]", e.message));
+  await update("inflight", (l) => {
+    // "booked" also clears an orphaned entry: the outcome turned up after all.
+    if (ev.type === "booked") return l.filter((e) => !(e.pending.target === ev.target && (e.tabId === tabId || e.orphan)));
+    // Unclear is not "not booked": keep holding the target, for the rest of the hour since the click.
+    const old = l.find((e) => sameClick(e, tabId, ev.target));
+    return [...l.filter((e) => e !== old),
+            { tabId: null, orphan: true, pending: { target: ev.target, slot: ev.slot }, at: old ? old.at : Date.now() }];
+  });
+  // Queued too: an "unknown" alert stays true however late it arrives.
+  if (ev.type === "failed") await update("owed", (l) => [...l, late]);
+  await flushOwed();
   return { ok: true };
 }
 const heldTargets = async () => [...(await inflight()).map((e) => e.pending.target),
