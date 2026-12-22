@@ -270,15 +270,17 @@ class EventHandler:
         where = f"{name} {ev.get('date') or slot[:10]}"
         at = f"{where} {slot[11:16]}"
 
-        # Any event means the tab is alive.
-        if self.recovered_at is not None:
-            blog.info("bot tab is running again after the recovery")
-            self._alert("tablewatch running again", "The bot tab is checking again after the recovery.",
-                        LOW, "white_check_mark")
-        self.last_seen, self.last_event = _time.time(), ev
-        self.stale_at = self.recovered_at = None
-        self.recovery_failed_warned = self.no_recovery_warned = False
-        self.stopped = kind == "stopped"
+        # Any event means the tab is alive, except a `late` one: the outcome of a click, from a tab that
+        # was stopped or replaced since (it mustn't undo Stop and then raise "stopped checking").
+        if not ev.get("late"):
+            if self.recovered_at is not None:
+                blog.info("bot tab is running again after the recovery")
+                self._alert("tablewatch running again", "The bot tab is checking again after the recovery.",
+                            LOW, "white_check_mark")
+            self.last_seen, self.last_event = _time.time(), ev
+            self.stale_at = self.recovered_at = None
+            self.recovery_failed_warned = self.no_recovery_warned = False
+            self.stopped = kind == "stopped"
 
         self._record_activity(kind, name, ev)
 
@@ -334,6 +336,12 @@ class EventHandler:
                 self._alert_once(kind, name, slot, f"Table open at {name}",
                                  f"{_fmt(slot)} - tap to book before it's gone", URGENT, "rotating_light",
                                  click=href, actions=self._book_actions(name, slot, href))
+            case "failed" if ev.get("unknown"):  # clicked, then lost sight: it may well be booked
+                blog.warning("%s: booking outcome UNKNOWN: %s", at, msg)
+                self._alert_once("unknown", name, slot, f"Check your reservations: {name}",
+                                 f"{_fmt(slot)}: the booking button was pressed, but {msg}. It may be booked - "
+                                 "check before booking it yourself; if it is, remove the target now (it's watched again within an hour).",
+                                 URGENT, "warning")
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
                 self._alert_once(kind, name, slot, f"Book {name} manually!",

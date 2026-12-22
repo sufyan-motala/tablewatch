@@ -13,13 +13,14 @@ const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 const flush = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 // storage: initial chrome.storage.local contents; tabs: [{id, url}] open at worker start.
-function makeWorld({ storage = {}, tabs = [], status = null } = {}) {
+// server: optional (pathname, body) => json, standing in for the tablewatch server (throw = it's down).
+function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {}) {
   const store = clone(storage);
   const openTabs = new Map(tabs.map((t) => [t.id, { ...t }]));
   let nextTab = 1000;
   const log = { windowsCreated: [], tabUpdates: [], tabMessages: [], fetches: [], browsingData: 0 };
   const timers = [];
-  const listeners = { message: [], removed: [], replaced: [], alarm: [] };
+  const listeners = { message: [], removed: [], replaced: [], alarm: [], startup: [] };
   const alarms = new Map();
 
   const chrome = {
@@ -27,6 +28,7 @@ function makeWorld({ storage = {}, tabs = [], status = null } = {}) {
       id: EXT_ID,
       getManifest: () => clone(MANIFEST),
       onMessage: { addListener: (f) => listeners.message.push(f) },
+      onStartup: { addListener: (f) => listeners.startup.push(f) },
     },
     storage: {
       local: {
@@ -71,10 +73,14 @@ function makeWorld({ storage = {}, tabs = [], status = null } = {}) {
     browsingData: { remove: async () => { log.browsingData++; } },
   };
 
-  const fetch = async (input) => {
+  const fetch = async (input, init) => {
     const u = new URL(typeof input === "string" ? input : input.url);
     log.fetches.push(u.href);
     if (u.hostname !== "127.0.0.1") throw new Error(`test refuses to fetch ${u.href}`);
+    if (server) {
+      const data = await server(u.pathname, init && init.body ? JSON.parse(init.body) : undefined);
+      return { ok: true, status: 200, json: async () => clone(data) };
+    }
     if (status && u.pathname === "/status") {
       return { ok: true, status: 200, json: async () => clone(status) };
     }

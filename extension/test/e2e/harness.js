@@ -203,7 +203,7 @@ function loadBackground(serverPort, manifest) {
   const store = {};
   let onMessage = null;
   const chrome = {
-    runtime: { id: "tablewatch-e2e", getManifest: () => manifest, onMessage: { addListener: (fn) => { onMessage = fn; } } },
+    runtime: { id: "tablewatch-e2e", getManifest: () => manifest, onMessage: { addListener: (fn) => { onMessage = fn; } }, onStartup: { addListener() {} } },
     storage: { local: {
       async get(keys) {
         const ks = typeof keys === "string" ? [keys] : keys;
