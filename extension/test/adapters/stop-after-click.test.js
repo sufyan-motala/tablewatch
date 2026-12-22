@@ -29,6 +29,7 @@ function setup() {
     tabs: [{ id: 1, url: DETAILS }, { id: 2, url: `${ORIGIN}/` }],
     server: (p, body) => {
       if (server.down && p === "/event") throw new Error("down");
+      if (p === "/event" && server.reject && server.reject(body)) throw Object.assign(new Error("rejected"), { status: 400 });
       if (p === "/plan") {  // the answer is fixed before anything onPlan() lets happen
         const answer = structuredClone(plan);
         return (api.onPlan ? api.onPlan() : Promise.resolve()).then(() => answer);
@@ -167,6 +168,22 @@ test("bot moved to another tab just before the click (not told yet): Complete is
   await until(() => moved, "the save before the click");
   await sleep(300);
   assert.equal(t.clicks, 0);
+});
+
+test("owed event the server rejects (400): a 'failed' is dropped, a 'booked' kept; neither blocks the rest", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const unknown = { type: "failed", unknown: true, late: true, target: "t", slot: "2099-01-02T19:30", message: "x" };
+  const booked = { type: "booked", late: true, target: "u", slot: "2099-01-02T20:00" };
+  const badBooked = { type: "booked", late: true, target: "v", slot: "2099-01-02T21:00" };
+  s.world.store.owed = [badBooked, unknown, booked];
+  s.server.reject = (ev) => ev.type === "failed" || ev.target === "v";
+  assert.deepEqual(await s.planTargets(2), ["t", "u"], "the poison 'failed' no longer holds t; u is delivered");
+  assert.deepEqual(s.booked().map((e) => e.target), ["u"]);
+  assert.deepEqual(s.world.store.owed, [badBooked], "a rejected 'booked' is never dropped");
+  s.server.reject = null;
+  await s.planTargets(2);
+  assert.deepEqual(s.booked().map((e) => e.target), ["u", "v"]);
+  assert.deepEqual(s.world.store.owed, []);
 });
 
 const unknowns = (s) => s.server.events.filter((e) => e.type === "failed" && e.unknown);

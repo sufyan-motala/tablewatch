@@ -13,7 +13,8 @@ const clone = (v) => (v === undefined ? undefined : structuredClone(v));
 const flush = async (n = 20) => { for (let i = 0; i < n; i++) await new Promise((r) => setImmediate(r)); };
 
 // storage: initial chrome.storage.local contents; tabs: [{id, url}] open at worker start.
-// server: optional (pathname, body) => json, standing in for the tablewatch server (throw = it's down).
+// server: optional (pathname, body) => json, standing in for the tablewatch server (throw = it's down;
+// throw an error with a `status` = it replies with that HTTP error).
 function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {}) {
   const store = clone(storage);
   const openTabs = new Map(tabs.map((t) => [t.id, { ...t }]));
@@ -78,7 +79,13 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
     log.fetches.push(u.href);
     if (u.hostname !== "127.0.0.1") throw new Error(`test refuses to fetch ${u.href}`);
     if (server) {
-      const data = await server(u.pathname, init && init.body ? JSON.parse(init.body) : undefined);
+      let data;
+      try {
+        data = await server(u.pathname, init && init.body ? JSON.parse(init.body) : undefined);
+      } catch (e) {
+        if (!e.status) throw e;  // an HTTP error reply rather than the server being down
+        return { ok: false, status: e.status, json: async () => ({}) };
+      }
       return { ok: true, status: 200, json: async () => clone(data) };
     }
     if (status && u.pathname === "/status") {
