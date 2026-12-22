@@ -153,6 +153,24 @@ test("unconfirmed click in a stopped tab is reported as failed, not booked", asy
   assert.equal(s.booked().length, 0);
 });
 
+test("server down when a stopped tab can't confirm: 'check your reservations' kept, target held, sent later", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  await s.stop(t);
+  s.server.down = true;
+  t.window.history.pushState({}, "", "/somewhere-else");
+  await until(() => (s.world.store.owed || []).length === 1, "the unknown outcome to be stored");
+  await s.world.send({ op: "start", origin: ORIGIN }, 2);
+  assert.deepEqual(await s.planTargets(2), ["u"], "it may be booked: the extension holds the target");
+  s.server.down = false;
+  await s.planTargets(2);
+  await flush();
+  const failed = s.server.events.filter((e) => e.type === "failed");
+  assert.equal(failed.length, 1);
+  assert.equal(failed[0].unknown, true);
+  assert.deepEqual(s.world.store.owed, []);
+});
+
 test("bot moved to another tab just before the click (not told yet): Complete is not clicked", async (ctx) => {
   const s = setup(); ctx.after(s.close);
   const send = s.world.send;
