@@ -15,7 +15,9 @@
   // Each further broken page in a row (no good page in between) waits longer.
   const RESET_BACKOFF_MIN = [2, 5, 15, 30];
   const LOGIN_POLL_MS = 10000;
-  const LOGIN_REMINDER_EVERY = 30;  // polls (~5 min): keeps the server from thinking the tab died
+  // Keeps the server from thinking the tab died. By the clock, not by counting polls: Chrome slows a
+  // background tab's timers to one a minute.
+  const LOGIN_REMINDER_MS = 5 * 60 * 1000;
   const log = TW.log;
   const onBusyPage = () => !!(site && site.isBusyPage && site.isBusyPage(location));
 
@@ -369,22 +371,27 @@
 
   async function loginRequired(c) {
     st.login = true; st.expect = null; save();
-    await event({ type: "login_required", site: site.name, target: c && c.target, date: c && c.date });
+    await reportLogin({ target: c && c.target, date: c && c.date });
     waitForLogin();
+  }
+  // st.login becomes the time the server was last told, kept across page loads. A failed send leaves it, so
+  // the next poll tries again.
+  async function reportLogin(ev) {
+    const mine = st;  // Stop or a new Start replaces it
+    const ok = await event({ type: "login_required", site: site.name, ...ev });
+    if (ok && isBot && st === mine) { st.login = Date.now(); save(); }
   }
   function waitForLogin() {
     clearTimeout(timer);
     ui(`NOT SIGNED IN to ${site.label} - sign in on this page; tablewatch continues by itself`, "#ff6b6b");
-    let polls = 0;
     const poll = async () => {
       if (!isBot || !st.login) return;
-      polls += 1;
       if (!loggingIn() && document.readyState === "complete" && !site.signedOut()) {
         st.login = false; save();
         await event({ type: "login_ok", site: site.name });
         return guard(startRound)();
       }
-      if (polls % LOGIN_REMINDER_EVERY === 0) await event({ type: "login_required", site: site.name, reminder: true });
+      if (Date.now() - st.login >= LOGIN_REMINDER_MS) await reportLogin({ reminder: true });
       timer = setTimeout(poll, LOGIN_POLL_MS);
     };
     timer = setTimeout(poll, LOGIN_POLL_MS);
