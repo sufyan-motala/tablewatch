@@ -88,8 +88,9 @@
   // Save state before leaving the page; never navigate once this tab stopped being the bot.
   async function go(url) {
     if (!isBot) return;
+    const mine = st;
     await save();
-    location.assign(url);
+    if (isBot && st === mine) location.assign(url);
   }
 
   // ---------------------------------------------------------------- ui
@@ -155,11 +156,14 @@
   const rand = ([lo, hi]) => lo + Math.random() * (hi - lo);
   // Report any exception to the server instead of dying silently, then keep the rotation alive.
   const guard = (fn) => async (...a) => {
+    const mine = st;
+    const replaced = () => !isBot || st !== mine;
     try { return await fn(...a); } catch (e) {
-      if (!isBot) return;  // stopped mid-step: the rotation state is gone, nothing to report or retry
+      if (replaced()) return;  // stopped or restarted mid-step: nothing of this rotation left to report or retry
       await event({ type: "error", message: String(e && e.message || e), stack: e && e.stack });
+      if (replaced()) return;
       ui(`error: ${e.message} - retrying in 1m`, "#ffb3b3");
-      setTimeout(() => go(resumeUrl()), 60000);
+      setTimeout(() => { if (!replaced()) go(resumeUrl()); }, 60000);
     }
   };
 
@@ -168,12 +172,19 @@
   const untilWake = (p, ms) => (p && p.wake_at ? Math.max(0, Math.min(ms, p.wake_at - Date.now())) : ms);
 
   async function startRound() {
+    // Stop (and maybe Start) during any await below: leave the new rotation alone.
+    const mine = st;
+    const replaced = () => !isBot || st !== mine;
     await flushUnsent();
+    if (replaced()) return;
     try {
-      st.plan = await api("/plan");
+      const plan = await api("/plan");
+      if (replaced()) return;
+      st.plan = plan;
       // The server doesn't know yet about a booking still in st.unsent: never check that target again.
       st.plan.checks = TW.withoutBooked(st.plan.checks, st.unsent);
     } catch (e) {
+      if (replaced()) return;
       console.error("[tablewatch] /plan failed:", e);
       return later(60000, `${e.message} - retrying in`, startRound, "#ffb3b3");
     }
@@ -185,10 +196,12 @@
       const why = st.plan.wake_at ? `waiting for release at ${new Date(st.plan.wake_at).toLocaleTimeString()}`
                                   : "nothing to check (all booked?)";
       await event({ type: "idle", message: why });
+      if (replaced()) return;
       return later(wait, `${why} - next look in`, startRound);
     }
     await event({ type: "round", checks: st.plan.checks.length, mode: st.plan.mode, version: VERSION,
                   release: !!st.plan.release });
+    if (replaced()) return;
     nextCheck(true);
   }
 
@@ -277,11 +290,16 @@
       return false;
     },
     // Drop the slot without a "book manually" alert (wrong restaurant, ...).
-    skip() { st.pending = null; save(); nextCheck(false); },
+    skip() {
+      if (!st.pending) return;  // restarted during the adapter's last report
+      st.pending = null; save(); nextCheck(false);
+    },
     // rehearse mode: reached the last step and stopped before confirming.
     async rehearsed() {
-      const p = st.pending;
+      const p = st.pending, mine = st;
+      if (!p) return;  // restarted during the adapter's last report
       await event({ type: "rehearsed", target: p.target, slot: p.slot, href: p.href });
+      if (!isBot || st !== mine) return;
       st.pending = null; save();
       ui(`rehearsal OK for ${p.target} ${p.slot} - not booking`, "#00e5ff");
       nextCheck(false);
@@ -291,7 +309,9 @@
       const p = st.pending;
       if (!p) return;
       st.pending = null;
+      const now = st;
       const mine = await reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+      if (isBot && st !== now) return;  // restarted meanwhile: the new rotation owns the page
       ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
       // Plan from the server now excludes this target; keep going for the rest.
       if (mine) later(15000, "booked! continuing with other targets in", startRound);
@@ -321,7 +341,10 @@
       return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
     }
     st.pending = null;
-    if (await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message })) return nextCheck(false);
+    const mine = st;
+    const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
+    if (isBot && st !== mine) return;  // restarted meanwhile: the new rotation owns the page
+    if (sent) return nextCheck(false);
     ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
   }
 
@@ -418,14 +441,17 @@
     if (!site) return ui("no site adapter for this page");
     if (!armed()) return st.pending ? site.routeBooking(bot) : ui("idle");
     if (onBusyPage()) {  // the site's "busy" / kicked-out page
+      const mine = st;
       // Report a clicked booking now: after the back-off there is nothing left to read it from.
       if (awaiting()) await unclearClick(`${site.label} showed its busy page afterwards`);
+      if (st !== mine) return;
       st.expect = null;
       st.busy = (st.busy || 0) + 1;
       save();
       // Back off the first time; busy again right after backing off -> reset browsing data.
       if (st.busy >= 2) return handleBroken(`${site.label} busy page again after backing off`);
       await event({ type: "blocked", site: site.name });
+      if (st !== mine) return;
       return later(BUSY_BACKOFF_MS, `${site.label} busy page, retrying in`, () => go(resumeUrl()));
     }
 
