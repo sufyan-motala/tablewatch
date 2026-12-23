@@ -215,11 +215,14 @@
 
   // ---------------------------------------------------------------- restaurant page
   async function scanRestaurant(c) {
+    // Stop (and maybe Start) during any await below: `st` is then a new rotation this check must not touch.
+    const mine = st;
+    const replaced = () => !isBot || st !== mine;
     ui(`checking ${c.target} ${c.date}...`);
     // Times often render after the page (they're fetched separately): look until some show up.
     let r = { found: false, slots: [] };
     await TW.waitFor(() => (r = site.readSlots(c)).slots.length > 0, SLOTS_WAIT_MS);
-    if (!isBot) return;  // stopped (or moved to another tab) while waiting
+    if (replaced()) return;  // stopped, restarted or moved to another tab while waiting
 
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
@@ -233,12 +236,14 @@
       shown_times: r.slots.map((s) => s.when), acceptable: slots.map((s) => s.when),
       slot: best ? best.when : "", href: best ? (best.href || location.href) : undefined, html: r.html,
     });
+    if (replaced()) return;
     if (broken) return handleBroken(broken);
     if (st.breaks || st.busy) { st.breaks = 0; st.busy = 0; save(); }  // a normal page: not blocked any more
 
     if (!best) return nextCheck(false);
     if (st.plan.mode === "alert") {
       await event({ type: "found", target: c.target, slot: best.when, href: best.href || location.href });
+      if (replaced()) return;
       return nextCheck(false);
     }
     st.pending = { target: c.target, slot: best.when, href: best.href || location.href, clicked: false,
@@ -340,23 +345,28 @@
   }
 
   async function handleBroken(reason) {
+    const mine = st;  // replaced by Stop/Start during an await below: leave the new rotation alone
     const c = st.plan && st.plan.checks && st.plan.checks[st.idx];
     if (awaiting()) await unclearClick(`the page broke afterwards: ${reason}`);
+    if (st !== mine) return;
     if (st.pending) {
       const p = st.pending;
       st.pending = null;
       await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
                     message: `page broke before booking: ${reason}` });
     }
+    if (st !== mine) return;
     st.breaks = (st.breaks || 0) + 1;
     st.busy = 0;
     const backoff = RESET_BACKOFF_MIN[Math.min(st.breaks, RESET_BACKOFF_MIN.length) - 1];
     ui(`${reason} - clearing browsing data...`, "#ffb3b3");
     const r = await send({ op: "clear" }).catch((e) => ({ cleared: false, error: e.message }));
+    if (st !== mine) return;
     st.plan = null; st.idx = -1; st.expect = null;  // start a fresh round afterwards
     await save();
     await event({ type: "reset", reason, attempt: st.breaks, backoff_minutes: backoff, cleared: !!r.cleared,
                   error: r.error, target: c ? c.target : undefined, date: c ? c.date : undefined });
+    if (st !== mine) return;
     later(backoff * 60000, `${reason} - cleared browsing data (#${st.breaks}), retrying in`,
           () => go(resumeUrl()), "#ffb3b3");
   }
@@ -428,7 +438,9 @@
     if (c && st.expect === st.idx) {
       st.expect = null; save();
       if (location.pathname !== new URL(c.url).pathname) {
+        const mine = st;
         await event({ type: "log", message: `${c.target}: ${c.url} redirected to ${location.href}` });
+        if (st !== mine) return;  // stopped or restarted during the report
       }
       return scanRestaurant(c);
     }
