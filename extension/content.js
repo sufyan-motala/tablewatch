@@ -370,9 +370,11 @@
     (document.activeElement && /^(input|textarea|select)$/i.test(document.activeElement.tagName));
 
   async function loginRequired(c) {
+    const mine = st;
     st.login = true; st.expect = null; save();
     await reportLogin({ target: c && c.target, date: c && c.date });
-    waitForLogin();
+    // Stopped (and maybe started again) during the send: waiting now would cancel the new rotation's timer.
+    if (isBot && st === mine) waitForLogin();
   }
   // st.login becomes the time the server was last told, kept across page loads. A failed send leaves it, so
   // the next poll tries again.
@@ -384,14 +386,18 @@
   function waitForLogin() {
     clearTimeout(timer);
     ui(`NOT SIGNED IN to ${site.label} - sign in on this page; tablewatch continues by itself`, "#ff6b6b");
+    const mine = st;
+    const replaced = () => !isBot || st !== mine;
     const poll = async () => {
-      if (!isBot || !st.login) return;
+      if (replaced() || !st.login) return;
       if (!loggingIn() && document.readyState === "complete" && !site.signedOut()) {
         st.login = false; save();
         await event({ type: "login_ok", site: site.name });
+        if (replaced()) return;  // a new Start runs its own round
         return guard(startRound)();
       }
       if (Date.now() - st.login >= LOGIN_REMINDER_MS) await reportLogin({ reminder: true });
+      if (replaced()) return;
       timer = setTimeout(poll, LOGIN_POLL_MS);
     };
     timer = setTimeout(poll, LOGIN_POLL_MS);
