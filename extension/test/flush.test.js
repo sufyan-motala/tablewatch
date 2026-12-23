@@ -80,3 +80,12 @@ test("concurrent flushes send each event once", async () => {
   assert.deepStrictEqual(st.unsent, []);
   assert.strictEqual(ctx.flushing, null);
 });
+test("a flush of an empty queue doesn't block the ones after it", async () => {
+  const queue = [], sent = [];
+  const ctx = { queue: () => queue, send: async (ev) => { sent.push(ev.id); return { ok: true }; }, save: async () => {} };
+  await TW.flushQueue(ctx);
+  queue.push({ id: 1 });
+  await TW.flushQueue(ctx);
+  assert.deepEqual(sent, [1]);
+  assert.deepEqual(queue, []);
+});

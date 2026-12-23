@@ -108,6 +108,9 @@ TW.stripSuffix = (name, suffix) => {
 TW.POISON_STATUS = new Set([400, 413]);
 TW.flushQueue = function (ctx) {
   if (ctx.flushing) return ctx.flushing;
+  // Without a send to wait for, `finally` below would run before `ctx.flushing` is assigned, leaving it set
+  // for good: no later flush on this page would send anything.
+  if (!ctx.queue().length) return Promise.resolve();
   const warn = ctx.warn || console.warn;
   ctx.flushing = (async () => {
     const held = new Set();  // poison "booked" events kept but skipped this flush
