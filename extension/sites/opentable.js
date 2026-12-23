@@ -129,16 +129,17 @@
     (el.parentElement || {}).innerText || "").trim();
   const isChecked = (el) => el.checked === true || el.getAttribute("aria-checked") === "true";
 
-  async function agreeToRequiredBoxes() {
+  async function agreeToRequiredBoxes(bot, p) {
     const results = [];
     for (const box of document.querySelectorAll("input[type='checkbox'], [role='checkbox']")) {
       const label = checkboxLabel(box);
+      if (bot.pending !== p) break;
       if (!RE_AGREE.test(label) || RE_OPT_IN.test(label)) continue;
       if (!isChecked(box)) {
         box.click();
         await TW.sleep(300);
         // a visually hidden input may ignore clicks; its label usually works
-        if (!isChecked(box) && box.labels && box.labels[0]) { box.labels[0].click(); await TW.sleep(300); }
+        if (bot.pending === p && !isChecked(box) && box.labels && box.labels[0]) { box.labels[0].click(); await TW.sleep(300); }
       }
       results.push({ label: label.slice(0, 120), checked: isChecked(box) });
     }
@@ -156,10 +157,14 @@
   // OpenTable often moves between booking steps without a full page load (client-side routing), so
   // the script isn't re-run. Wait for the path to change, then route as if it were a new page. (If it
   // *is* a full page load, this context dies and the fresh script routes instead.)
-  async function followNavigation(bot, fromPath, failMessage) {
+  //
+  // Stop (and maybe Start) during any await in these booking steps drops or replaces `bot.pending`: a step
+  // whose pending booking is gone must not click, report or route any more.
+  async function followNavigation(bot, p, fromPath, failMessage) {
     const moved = await TW.waitFor(() => location.pathname !== fromPath || findCompleteButton(), 15000);
-    if (!moved) return bot.failed(failMessage);
+    if (!moved) return bot.pending === p ? bot.failed(failMessage) : undefined;
     await TW.sleep(1000);  // let the new view render
+    if (bot.pending !== p) return;
     // The booking form can appear without the URL changing; go straight to it.
     if (bot.pending && !bot.pending.clicked && findCompleteButton()) return completeBooking(bot);
     return bot.route();
@@ -169,7 +174,9 @@
     const p = bot.pending;
     bot.ui(`booking page ${p.target} ${p.slot}...`, "#ffd700");
     const button = await TW.waitFor(findCompleteButton, BUTTON_WAIT_MS);
-    const agreed = button ? await agreeToRequiredBoxes() : [];
+    if (bot.pending !== p) return;
+    const agreed = button ? await agreeToRequiredBoxes(bot, p) : [];
+    if (bot.pending !== p) return;
     p.terms = restaurantTerms(); bot.save();
     await bot.event({
       type: "booking_page", target: p.target, slot: p.slot, href: p.href, title: document.title,
@@ -177,6 +184,7 @@
       button_disabled: button ? !!button.disabled : null, needs_card: !!document.querySelector(SEL_CARD),
       agreed, terms: p.terms,
     });
+    if (bot.pending !== p) return;
     if (!button) {
       const broken = bot.brokenPage(true);
       if (broken) return bot.handleBroken(broken);
@@ -225,6 +233,7 @@
       return opts.length ? opts : null;
     };
     const opts = (await TW.waitFor(findOptions, BUTTON_WAIT_MS)) || [];
+    if (bot.pending !== p) return;
     const wanted = (bot.check && bot.check.seating) || ["standard"];
     let pick = null;
     for (const w of wanted) {
@@ -239,8 +248,9 @@
     }
     p.seated = true;
     await bot.save();
+    if (bot.pending !== p) return;
     pick.button.click();
-    return followNavigation(bot, location.pathname, "selected seating but no booking form opened");
+    return followNavigation(bot, p, location.pathname, "selected seating but no booking form opened");
   }
 
   async function afterClick(bot) {
@@ -275,10 +285,12 @@
     async openSlot(slot, bot) {
       if (slot.href) return bot.go(slot.href);
       // A button rather than a link: click it and expect OpenTable to navigate to the booking page.
+      const p = bot.pending;
       await bot.save();
+      if (bot.pending !== p) return;
       const from = location.pathname;
       slot.el.click();
-      return followNavigation(bot, from, `clicked the ${slot.when.slice(11)} slot but no booking page opened`);
+      return followNavigation(bot, p, from, `clicked the ${slot.when.slice(11)} slot but no booking page opened`);
     },
 
     routeBooking(bot) {
