@@ -54,13 +54,18 @@
   // there's no rotation to keep the event in: background.js takes it over.
   async function reliableEvent(ev) {
     if (isBot) {
+      const mine = st;
       st.unsent = TW.capUnsent(st.unsent || [], ev, MAX_UNSENT);  // bounded if the server stays down
       const r = await save();
-      if ((!r || r.bot) && isBot) {  // Stop may have been pressed during the save
+      const restarted = isBot && st !== mine;  // Stop and Start during the save: `ev` is in the old queue
+      // The new rotation reports a "failed" (background.js would take it for a clicked one, and hold the
+      // target). A "booked" goes to background.js, which also releases the click.
+      if (restarted && ev.type === "failed") return reliableEvent(ev);
+      if (!restarted && (!r || r.bot) && isBot) {  // Stop may have been pressed during the save
         await flushUnsent();
         return true;
       }
-      if (isBot) disarm("idle (the bot moved to another tab)");
+      if (isBot && !restarted) disarm("idle (the bot moved to another tab)");
     }
     log(ev.type, ev);
     await send({ op: "settle", ev: { url: location.href, ...ev } });
