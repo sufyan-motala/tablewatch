@@ -57,6 +57,7 @@
       const mine = st;
       st.unsent = TW.capUnsent(st.unsent || [], ev, MAX_UNSENT);  // bounded if the server stays down
       const r = await save();
+      if (!isBot && starting) await starting.catch(() => {});  // Start pressed, not answered yet
       const restarted = isBot && st !== mine;  // Stop and Start during the save: `ev` is in the old queue
       // The new rotation reports a "failed" (background.js would take it for a clicked one, and hold the
       // target). A "booked" goes to background.js, which also releases the click.
@@ -80,6 +81,7 @@
   // ---------------------------------------------------------------- state
   // `st` is the rotation state of the bot tab, kept by background.js across page loads.
   let isBot = false;
+  let starting = null;  // the Start in progress: resolves once isBot and st are the new rotation's
   let st = {};
   try {
     const r = await send({ op: "load" });
@@ -132,8 +134,11 @@
       }
       // Starting would leave this page, and with it the confirmation.
       if (awaiting()) return ui("still waiting for the booking confirmation - press Start after it shows");
-      const r = await send({ op: "start", origin: onBusyPage() ? site.home : location.origin });
-      isBot = true; st = r.st;
+      starting = (async () => {
+        const r = await send({ op: "start", origin: onBusyPage() ? site.home : location.origin });
+        isBot = true; st = r.st;
+      })();
+      try { await starting; } finally { starting = null; }
       event({ type: "hello", version: VERSION, ua: navigator.userAgent });
       guard(startRound)();
     } catch (e) {

@@ -22,7 +22,7 @@ const plan = { mode: "rehearse", not_before: "", page_gap_ms: [60000, 60000], ro
 // gets it ("request"), or its answer on the way back ("answer").
 function open(ctx, outcome, hold) {
   const events = [];
-  let armed = false, release = null;
+  let armed = false, release = null, startHeld = null;
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, origin: ORIGIN, unsent: [], plan, idx: 0, expect: 0 } } },
     tabs: [{ id: 1, url: PAGE }],
@@ -41,6 +41,11 @@ function open(ctx, outcome, hold) {
   window.chrome = { runtime: { id: "x", getManifest: () => ({ version: "0" }), onMessage: { addListener() {} },
     sendMessage: async (m) => {
       const msg = JSON.parse(JSON.stringify(m));
+      if (m.op === "start" && t.holdStart) {
+        const answer = await world.send(msg, 1);
+        await new Promise((r) => (startHeld = r));
+        return answer;
+      }
       if (m.op !== "save" || !armed) return world.send(msg, 1);
       armed = false;
       const held = new Promise((r) => (release = r));
@@ -53,11 +58,13 @@ function open(ctx, outcome, hold) {
   const text = () => window.document.querySelector("#tablewatch-bar span")?.textContent || "";
   const press = () => window.document.querySelector("#tablewatch-bar button").click();
   const of = (type) => events.filter((e) => e.type === type);
-  return {
+  const t = {
+    holdStart: false, press, startIsHeld: () => !!startHeld, answerStart: () => startHeld(),
     world, text, of, held: () => !!release, release: () => release(),
     stop: async () => { press(); await until(() => of("stopped").length, "Stop"); },
     start: async () => { press(); await until(() => of("hello").length && /next look in/.test(text()), "Start"); },
   };
+  return t;
 }
 
 for (const [what, outcome] of [
@@ -110,3 +117,22 @@ test("Stop, then the save arrives, then Start: the new rotation is not disarmed"
   await t.start();
   assert.match(t.text(), /next look in/);
 });
+
+for (const hold of ["request", "answer"]) {
+  test(`the save (${hold} held) returns while Start is still unanswered: a failed booking is not "unknown"`, async (ctx) => {
+    const t = open(ctx, (bot) => bot.failed("no table"), hold);
+    await until(t.held, "the save");
+    await t.stop();
+    t.holdStart = true;
+    t.press();
+    await until(t.startIsHeld, "Start");
+    t.release();
+    await sleep(50);
+    t.answerStart();
+    await until(() => t.of("failed").length && /next look in/.test(t.text()), "the report and the new rotation");
+    await sleep(50);
+    assert.equal(t.of("failed").length, 1);
+    assert.equal(t.of("failed")[0].unknown, undefined);
+    assert.deepEqual(t.world.store.inflight || [], [], "the target is not held");
+  });
+}
