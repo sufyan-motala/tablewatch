@@ -129,10 +129,17 @@ function flushOwed() {
   })().catch((e) => console.warn("[tablewatch]", e.message)).finally(() => { flushing = null; });
   return flushing;
 }
-// The outcome of a click, from a tab that isn't the bot (any more). `late`: not a sign of life.
-async function settle(tabId, ev) {
+// The outcome of a booking, from a tab that isn't the bot (any more). `late`: not a sign of life.
+// `clicked`: false only if the final button was never pressed; anything else may be a real booking.
+async function settle(tabId, ev, clicked) {
   if (!ev || (ev.type !== "booked" && ev.type !== "failed")) return { ok: false, error: "not an outcome" };
-  // "failed" from here is never "go book it": this tab wasn't being watched, so it may be booked.
+  // Never clicked: nothing to hold, and the table may still be open ("book it manually"). Not queued, like
+  // the events Stop drops: sent hours later it would be a stale alert.
+  if (ev.type === "failed" && clicked === false) {
+    await server("/event", { ...ev, late: true }).catch((e) => console.warn("[tablewatch]", e.message));
+    return { ok: true };
+  }
+  // A clicked "failed" from here is never "go book it": this tab wasn't being watched, so it may be booked.
   const late = { ...ev, late: true, ...(ev.type === "failed" && { unknown: true }) };
   // Queue before forgetting the click, so the target is never in neither list.
   if (ev.type === "booked") await update("owed", (l) => [...l, late]);
@@ -215,7 +222,7 @@ async function handle(msg, sender) {
       await clearInflight(tabId, msg.target);
       return { ok: true };
     case "settle":
-      return settle(tabId, msg.ev);
+      return settle(tabId, msg.ev, msg.clicked);
     case "start": {
       if (bot && bot.tabId != null && bot.tabId !== tabId) {
         chrome.tabs.sendMessage(bot.tabId, { op: "disarmed" }).catch(() => {});

@@ -50,8 +50,9 @@
   // the manual-book alert). Saved in st.unsent before sending, removed only once the server has them.
   // The server ignores a repeated "booked" for a booked target, so resending is safe.
   const MAX_UNSENT = 50;
-  // False: this tab isn't the bot any more (Stop, or Start in another tab, after the final click), so
-  // there's no rotation to keep the event in: background.js takes it over.
+  // A "failed" is only sent this way if the final button was never pressed (unclearClick has the others).
+  // False: this tab isn't the bot any more (Stop, or Start in another tab), so there's no rotation to
+  // keep the event in: background.js takes it over.
   async function reliableEvent(ev) {
     if (isBot) {
       const mine = st;
@@ -59,8 +60,8 @@
       const r = await save();
       if (!isBot && starting) await starting.catch(() => {});  // Start pressed, not answered yet
       const restarted = isBot && st !== mine;  // Stop and Start during the save: `ev` is in the old queue
-      // The new rotation reports a "failed" (background.js would take it for a clicked one, and hold the
-      // target). A "booked" goes to background.js, which also releases the click.
+      // The new rotation reports a "failed": it retries until the server has it, background.js tries once.
+      // A "booked" goes to background.js, which also releases the click.
       if (restarted && ev.type === "failed") return reliableEvent(ev);
       if (!restarted && (!r || r.bot) && isBot) {  // Stop may have been pressed during the save
         await flushUnsent();
@@ -69,7 +70,7 @@
       if (isBot && !restarted) disarm("idle (the bot moved to another tab)");
     }
     log(ev.type, ev);
-    await send({ op: "settle", ev: { url: location.href, ...ev } });
+    await send({ op: "settle", clicked: ev.type !== "failed", ev: { url: location.href, ...ev } });
     return false;
   }
   // A failed send keeps the event for the next flush; only a 400/413 (no retry will fix it) drops it,
@@ -355,7 +356,7 @@
     const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
     if (isBot && st !== mine) return;  // restarted meanwhile: the new rotation owns the page
     if (sent) return nextCheck(false);
-    ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
+    ui(`couldn't book ${p.target} ${p.slot} - it may still be open, book it yourself`, "#ffb3b3");
   }
 
   // ---------------------------------------------------------------- broken pages
