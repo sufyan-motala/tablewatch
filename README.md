@@ -34,7 +34,7 @@ the best one for you, or sends you an alert with the link.
 The server decides what to check and when; the extension, in one dedicated "bot tab", loads each
 (restaurant × date) page with a random 8–20 s gap between pages (`page_gap_seconds`), then waits 60–120 s
 (`poll_interval_seconds` plus up to `jitter_seconds`) before the next round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
-picks the one closest to `preferred` (slots it just failed to book go last). What happens next depends on `mode`:
+picks the one closest to `preferred` (slots it just skipped, e.g. because the link opened another restaurant's booking page, go last for up to an hour). What happens next depends on `mode`:
 
 | mode                 | with the best slot                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------- |
@@ -49,6 +49,10 @@ total or a "Pay" or "Purchase" button, in English or French, or a card form next
 fees, card holds, a discount, a menu's price per person, a corkage, cake, split-plate or parking fee, "you will not be charged today" and "no deposit required" don't stop it. It matches text and
 doesn't detect charges: it can miss unusual wording, other languages and text inside embedded payment frames, and can refuse an ordinary hold,
 so only use `book` for restaurants you've checked.
+
+After such a "Book manually" alert, tablewatch books nothing
+for that target and date for an hour, so it can't add a second reservation to yours. If you do book by hand,
+remove the target before the hour is up.
 
 ## Quick start (rehearsal: never books)
 
@@ -185,7 +189,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
 | ✅ Rehearsal OK (`rehearse`)                | reached the booking form without booking                                     | low        |
 | ⏳ tablewatch paused                        | the site showed its busy page (at most hourly)                               | default    |
-| 🔑 **Sign in to …!**                        | the bot tab is signed out (rehearse/book); paused until you sign in, repeats every 30 min | **urgent** |
+| 🔑 **Sign in to …!**                        | the bot tab is signed out, or the site asks to sign in before the booking form (rehearse/book); paused until you sign in, repeats every 30 min | **urgent** |
 | ✅ tablewatch signed in                     | you signed in; checking again                                                | low        |
 | 🧹 tablewatch blocked: cleared data         | a [broken page](#broken-pages); data cleared, retrying in 2 / 5 min          | high       |
 | 🚨 **tablewatch still blocked!**            | the 3rd broken page in a row, then every 4th (about every 2 h)               | **urgent** |
@@ -199,8 +203,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **tablewatch can't restart itself!**     | 5 min after "stopped checking", no restart (browser closed, extension off, computer asleep, or it already tried in the last 30 min) | **urgent** |
 
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
-time and party size, in case the link expired) buttons. Each slot alerts once. When booking a slot failed before
-the final button, the next rounds try that date's other acceptable slots first, for up to an hour. Pressing **Stop** (or Start
+time and party size, in case the link expired) buttons. Each slot alerts once. Pressing **Stop** (or Start
 in another tab) after the final button was pressed doesn't lose the outcome: it's still recorded or
 alerted, and that target isn't checked until it's in (for at most an hour; after an unclear result, for the rest
 of that hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends

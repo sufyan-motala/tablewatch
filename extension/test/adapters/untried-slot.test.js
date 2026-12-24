@@ -1,5 +1,7 @@
-// A slot that can't be booked (wrong seating, ...) stays the closest to `preferred` for as long as the site
-// offers it. The next look must go for another acceptable slot, not fail on the same one until that is gone.
+// What the next look at a restaurant goes for after a slot wasn't booked:
+// - skipped quietly (wrong restaurant): another acceptable slot, not the same one until it's gone;
+// - "Book manually" alert sent: nothing for an hour, the user may be booking by hand;
+// - sign-in asked for: the same slot, once signed in.
 // Runs the real content.js in jsdom against the real background.js. Stubbed server, no network.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -10,6 +12,8 @@ const { makeWorld } = require("../bgworld.js");
 
 const ORIGIN = "https://www.opentable.com";
 const PAGE = `${ORIGIN}/r/some-restaurant-toronto`;
+const DETAILS = `${ORIGIN}/booking/details`;
+const BUSY = "https://cdn.otstatic.com/maintenance/busy/index.html";
 const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "content.js"), "utf8")
   .replaceAll("location.assign(", "window.__twNavigate(");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -42,116 +46,163 @@ function setup(ctx) {
     window.eval(CONTENT);
     return { window, navigations };
   }
-  // The next round's look at the restaurant page: resolves to the slot it goes for.
-  async function look(times) {
-    await world.send({ op: "save", st: { ...structuredClone(st()), plan: structuredClone(plan), idx: 0, expect: 0 } }, 1);
+  // The next round's look at the restaurant page: resolves to the slot it goes for (null: none).
+  async function look(times, date = "2026-12-20") {
+    const round = { ...structuredClone(plan), checks: [checkOf(date)] };
+    await world.send({ op: "save", st: { ...structuredClone(st()), plan: round, idx: 0, expect: 0 } }, 1);
+    const checks = events.filter((e) => e.type === "check").length;
     const t = open("restaurant-open.html", PAGE, (d) => {
       const signIn = d.querySelector("header a"); if (signIn) signIn.remove();
       d.querySelector("[data-test='time-slots']").innerHTML = times.map((x) =>
-        `<a href="${ORIGIN}/booking/seating-options?datetime=2026-12-20T${encodeURIComponent(x)}">${x}</a>`).join("");
+        `<a href="${ORIGIN}/booking/seating-options?datetime=${date}T${encodeURIComponent(x)}">${x}</a>`).join("");
     });
-    await until(() => t.navigations.length, "the slot to be opened");
+    const text = () => (t.window.document.querySelector("#tablewatch-bar span") || {}).textContent;
+    await until(() => t.navigations.length || /round done/.test(text()), "the slot to be opened, or the round to end");
+    const opened = t.navigations.length > 0;
     t.window.close();
-    return st().pending.slot.slice(11);
+    const [check, ...more] = events.filter((e) => e.type === "check").slice(checks);
+    assert.equal(more.length, 0);
+    assert.equal(check.slot, opened ? st().pending.slot : "", "the server is told what is being booked");
+    return opened ? st().pending.slot.slice(11) : null;
   }
-  // The seating page has nothing the target accepts.
+  // The slot's link opens another restaurant's booking page: skipped, no alert.
+  async function wrongRestaurant() {
+    const n = events.filter((e) => e.type === "warn").length;
+    const t = open("booking-details.html", DETAILS, (d) => { d.getElementById("name").textContent = "Another Place"; });
+    await until(() => events.filter((e) => e.type === "warn").length > n && !st().pending, "the skip");
+    t.window.close();
+  }
+  // The seating page has nothing the target accepts: "Book manually" alert.
   async function noSeating() {
-    const n = events.filter((e) => e.type === "failed").length;
-    const t = open("seating-options.html", `${ORIGIN}/booking/seating-options`, (d) => {
-      d.getElementById("standard").remove();
-    });
-    await until(() => events.filter((e) => e.type === "failed").length > n && !st().pending, "the failed report");
+    const t = open("seating-options.html", `${ORIGIN}/booking/seating-options`, (d) => { d.getElementById("standard").remove(); });
+    await failedReport(t);
+  }
+  async function failedReport(t) {
+    await until(() => events.some((e) => e.type === "failed") && !st().pending && !st().unsent.length, "the failed report");
     await sleep(50);
     t.window.close();
   }
-  return { look, noSeating, open, events, st, world };
+  const count = (type) => events.filter((e) => e.type === type).length;
+  return { look, wrongRestaurant, noSeating, failedReport, open, events, count, st, world, plan };
 }
 
-test("a slot that failed gives way to the next best one, and is tried again after the others", async (ctx) => {
+// ---------------------------------------------------------------- skipped quietly
+test("a skipped slot gives way to the next best one, and is tried again after the others", async (ctx) => {
   const s = setup(ctx);
-  assert.equal(await s.look(["18:30", "19:00", "20:00"]), "19:00");
-  await s.noSeating();
-  assert.equal(await s.look(["18:30", "19:00", "20:00"]), "18:30");
-  await s.noSeating();
-  assert.equal(await s.look(["18:30", "19:00", "20:00"]), "20:00");
-  await s.noSeating();
-  assert.equal(await s.look(["18:30", "19:00", "20:00"]), "19:00", "all failed: the one that failed longest ago");
+  for (const want of ["19:00", "18:30", "20:00"]) {
+    assert.equal(await s.look(["18:30", "19:00", "20:00"]), want);
+    await s.wrongRestaurant();
+  }
+  assert.equal(await s.look(["18:30", "19:00", "20:00"]), "19:00", "all skipped: the one skipped longest ago");
+  assert.equal(s.count("failed"), 0);
 });
 
-test("a failed slot is still tried when it's the only one", async (ctx) => {
+test("a skipped slot is still tried when it's the only one", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00"]), "19:00");
-  await s.noSeating();
+  await s.wrongRestaurant();
   assert.equal(await s.look(["19:00"]), "19:00");
 });
 
-test("a failed slot that was taken and comes back is the best one again", async (ctx) => {
+test("a skipped slot that was taken and comes back is the best one again", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
-  await s.noSeating();
+  await s.wrongRestaurant();
   assert.equal(await s.look(["20:00"]), "20:00");
-  await s.noSeating();
+  await s.wrongRestaurant();
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
 });
 
-test("a slot skipped for opening another restaurant's booking page gives way too", async (ctx) => {
+test("after an hour a skipped slot is the best one again (the cause may have been temporary)", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
-  const t = s.open("booking-details.html", `${ORIGIN}/booking/details`, (d) => { d.getElementById("name").textContent = "Another Place"; });
-  await until(() => s.events.some((e) => e.type === "warn") && !s.st().pending, "the skip");
-  t.window.close();
-  assert.equal(await s.look(["19:00", "20:00"]), "20:00");
-});
-
-for (const [what, title, next] of [
-  ["an error page gives way too", "Something went wrong", "20:00"],
-  ["a block of the whole site says nothing about the slot: it stays first", "Access Denied", "19:00"],
-]) {
-  test(`booking page broken: ${what}`, async (ctx) => {
-    const s = setup(ctx);
-    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
-    const t = s.open("booking-details.html", `${ORIGIN}/booking/details`, (d) => {
-      d.title = title;
-      d.body.innerHTML = `<h1>${title}</h1>`;
-    });
-    await until(() => s.events.some((e) => e.type === "reset"), "the reset");
-    t.window.close();
-    assert.equal(await s.look(["19:00", "20:00"]), next);
-  });
-}
-
-// The busy page is the whole site's too: nothing to hold against the slot.
-for (const [what, busyPages, done] of [
-  ["once: the booking is lost to the back-off", 1, "blocked"],
-  ["again after backing off", 2, "reset"],
-]) {
-  test(`busy page ${what}: the slot stays first`, async (ctx) => {
-    const s = setup(ctx);
-    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
-    for (let i = 1; i <= busyPages; i++) {
-      const t = s.open("booking-details.html", "https://cdn.otstatic.com/maintenance/busy/index.html");
-      await until(() => s.events.some((e) => e.type === (i === busyPages ? done : "blocked")), `busy page ${i}`);
-      t.window.close();
-    }
-    if (busyPages === 1) {  // the back-off is over
-      const t = s.open("restaurant-open.html", `${ORIGIN}/?tablewatch=resume`);
-      await until(() => s.events.some((e) => e.type === "failed") && !s.st().pending, "the failed report");
-      await sleep(50);
-      t.window.close();
-    }
-    assert.equal(s.events.filter((e) => e.type === "failed").length, 1);
-    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
-    await s.noSeating();
-    assert.equal(await s.look(["19:00", "20:00"]), "20:00", "a failure of its own still counts");
-  });
-}
-
-test("after an hour a failed slot is the best one again (the failure may have been temporary)", async (ctx) => {
-  const s = setup(ctx);
-  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
-  await s.noSeating();
+  await s.wrongRestaurant();
   const st = structuredClone(s.st());
   st.tried.t["2026-12-20T19:00"] -= 61 * 60 * 1000;
   await s.world.send({ op: "save", st }, 1);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+});
+
+// ---------------------------------------------------------------- "Book manually" alert sent
+const errorPage = (title) => (d) => { d.title = title; d.body.innerHTML = `<h1>${title}</h1>`; };
+for (const [what, fail] of [
+  ["no acceptable seating", (s) => s.noSeating()],
+  ["an unexpected page", (s) => s.failedReport(s.open("booking-details.html", `${ORIGIN}/booking/other`))],
+  ["an error page", (s) => s.failedReport(s.open("booking-details.html", DETAILS, errorPage("Something went wrong")))],
+  ["a block", (s) => s.failedReport(s.open("booking-details.html", DETAILS, errorPage("Access Denied")))],
+  ["the busy page, after backing off", async (s) => {
+    const t = s.open("booking-details.html", BUSY);
+    await until(() => s.count("blocked"), "the back-off");
+    t.window.close();
+    await s.failedReport(s.open("restaurant-open.html", `${ORIGIN}/?tablewatch=resume`));
+  }],
+  ["the busy page twice", async (s) => {
+    const t = s.open("booking-details.html", BUSY);
+    await until(() => s.count("blocked"), "the back-off");
+    t.window.close();
+    await s.failedReport(s.open("booking-details.html", BUSY));
+  }],
+]) {
+  test(`"Book manually" after ${what}: nothing is booked for that date for an hour`, async (ctx) => {
+    const s = setup(ctx);
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+    await fail(s);
+    assert.equal(s.count("failed"), 1);
+    assert.equal(await s.look(["19:00", "20:00"]), null);
+    assert.equal(await s.look(["20:00"]), null, "nor once the failed slot is gone (the user may have it)");
+    s.world.store.manual[0].at -= 61 * 60 * 1000;
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00", "watched again after the hour");
+  });
+}
+
+test("the hold is for that date only", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  await s.noSeating();
+  assert.equal(await s.look(["19:00", "20:00"], "2026-12-21"), "19:00");
+});
+
+test("the hold survives Stop and Start", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  await s.noSeating();
+  await s.world.send({ op: "stop" }, 1);
+  await s.world.send({ op: "start", origin: ORIGIN }, 1);
+  assert.equal(await s.look(["19:00", "20:00"]), null);
+});
+
+test("an alert from a tab stopped meanwhile holds the date too", async (ctx) => {
+  const s = setup(ctx);
+  await s.world.send({ op: "settle", clicked: false, ev: { type: "failed", target: "t", slot: "2026-12-20T19:00" } }, 2);
+  assert.equal(await s.look(["19:00", "20:00"]), null);
+});
+
+test("an alert the server doesn't have yet holds the date already", async (ctx) => {
+  const s = setup(ctx);
+  await s.world.send({ op: "save", st: { ...structuredClone(s.st()), unsent: [{ type: "failed", target: "t", slot: "2026-12-20T19:00" }] } }, 1);
+  assert.equal(await s.look(["19:00", "20:00"]), null);
+});
+
+test("rehearse mode books nothing, so nothing is held", async (ctx) => {
+  const s = setup(ctx);
+  s.plan.mode = "rehearse";
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  await s.noSeating();
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+});
+
+// ---------------------------------------------------------------- sign-in asked for
+test("a redirect to the sign-in page pauses for the login; the slot is neither tried nor held", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  const t = s.open("booking-details.html", `${ORIGIN}/authenticate/start`);
+  await until(() => s.count("login_required") && typeof s.st().login === "number", "the sign-in alert");
+  assert.match(t.window.document.querySelector("#tablewatch-bar span").textContent, /NOT SIGNED IN/);
+  t.window.close();
+  assert.equal(s.events.find((e) => e.type === "login_required").target, "t");
+  assert.equal(s.st().pending, null);
+  assert.equal(s.count("failed"), 0, "no 'Book manually' alert");
+  assert.equal(s.st().tried, undefined);
+  await s.world.send({ op: "save", st: { ...structuredClone(s.st()), login: false } }, 1);  // signed in
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
 });

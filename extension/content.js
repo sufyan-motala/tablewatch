@@ -258,9 +258,11 @@
 
     const broken = r.found ? null : brokenPage(true);
     if (r.found) forgetTried(c, r.slots);
-    // In the window, not yet passed, closest to preferred first; slots that couldn't be booked last.
+    // In the window, not yet passed, closest to preferred first; skipped slots last.
     const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
-    const best = slots[0];
+    const held = slots.length > 0 && st.plan.mode === "book" && await heldForUser(c);
+    if (replaced()) return;
+    const best = held ? null : slots[0];
     await event({
       type: "check", target: c.target, date: c.date, title: document.title, broken, boxes: r.boxes,
       container_found: r.found, shown: r.slots.length,
@@ -271,6 +273,11 @@
     if (broken) return handleBroken(broken);
     if (st.breaks || st.busy) { st.breaks = 0; st.busy = 0; save(); }  // a normal page: not blocked any more
 
+    if (held) {
+      await event({ type: "log", message: `${c.target} ${c.date}: not booking, you may be booking by hand ` +
+                                          "(for an hour after a \"Book manually\" alert)" });
+      if (replaced()) return;
+    }
     if (!best) return nextCheck(false);
     if (st.plan.mode === "alert") {
       await event({ type: "found", target: c.target, slot: best.when, href: best.href || location.href });
@@ -283,13 +290,21 @@
     return site.openSlot(best, bot);
   }
 
-  // Slots given up on before the click (seating not accepted, wrong restaurant, ...), kept in st.tried as
-  // { target: { when: epoch ms } }. Without this the slot closest to `preferred` would be picked again every
-  // round for as long as it's offered, and other acceptable ones never tried. Only for an hour: the failure
-  // may have been temporary, or the target's seating changed since.
+  // A "Book manually" alert went out for this target and date within the hour: the user may be booking by
+  // hand right now, so booking any slot of it could be a second reservation. Asked right before going for a
+  // slot; background.js keeps the hold, so Stop and Start don't lose it.
+  async function heldForUser(c) {
+    const r = await send({ op: "held", target: c.target, date: c.date });
+    if (!r.ok) throw new Error(r.error);  // can't tell -> don't book
+    return r.held;
+  }
+
+  // Slots dropped by bot.skip() (wrong restaurant, ...), kept in st.tried as { target: { when: epoch ms } }.
+  // Without this the slot closest to `preferred` would be picked again every round for as long as it's
+  // offered, and other acceptable ones never tried. Only for an hour: the cause may have been temporary.
+  // Not for failures the user is alerted about: see heldForUser.
   const TRIED_MS = 60 * 60 * 1000;
   function markTried(p) {
-    if (p.busy) return;  // lost to the site's busy page, not to anything about this slot
     st.tried = st.tried || {};
     st.tried[p.target] = { ...st.tried[p.target], [p.slot]: Date.now() };
   }
@@ -339,6 +354,14 @@
       markTried(st.pending);
       st.pending = null; save(); nextCheck(false);
     },
+    // The site wants a sign-in before going on (not clicked yet): pause until signed in, then look again.
+    // Nothing wrong with the slot, so no "book manually" alert.
+    signIn() {
+      if (!st.pending) return;
+      const c = bot.check;
+      st.pending = null;
+      return loginRequired(c);
+    },
     // rehearse mode: reached the last step and stopped before confirming.
     async rehearsed() {
       const p = st.pending, mine = st;
@@ -385,7 +408,6 @@
       if (isBot) return nextCheck(false);
       return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
     }
-    markTried(p);
     st.pending = null;
     const mine = st;
     const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
@@ -420,7 +442,6 @@
     if (st !== mine) return;
     if (st.pending) {
       const p = st.pending;
-      if (!reason.startsWith("blocked")) markTried(p);  // a block is about the whole site, not this slot
       st.pending = null;
       await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
                     message: `page broke before booking: ${reason}` });
@@ -493,7 +514,6 @@
       if (awaiting()) await unclearClick(`${site.label} showed its busy page afterwards`);
       if (st !== mine) return;
       st.expect = null;
-      if (st.pending) st.pending.busy = true;  // it won't survive the back-off: see markTried
       st.busy = (st.busy || 0) + 1;
       save();
       // Back off the first time; busy again right after backing off -> reset browsing data.

@@ -904,6 +904,7 @@
       if (path === SEATING_PATH) {
         return p.seated ? bot.failed("back on seating options after choosing one") : chooseSeating(bot);
       }
+      if (onLoginPage()) return bot.signIn();
       return bot.failed(`unexpected redirect to ${path}`);
     },
   });
