@@ -18,7 +18,7 @@ BROWSER = Path(__file__).parent.parent / "browser"
 class AuthenticationError(Exception):
     """Same constructor as websockify.auth_plugins.AuthenticationError (0.10.0)."""
 
-    def __init__(self, log_msg=None, response_code=403, response_headers={}, response_msg=None):
+    def __init__(self, log_msg=None, response_code=403, response_headers=None, response_msg=None):
         self.code = response_code
         super().__init__(log_msg)
 
@@ -78,7 +78,7 @@ def test_anything_else_is_refused(allowed, host, origin):
 
 
 def test_start_script_uses_the_check():
-    command = re.search(r"^.*\bwebsockify .*$", (BROWSER / "start.sh").read_text(), re.M).group()
+    command = re.search(r"^.*\bwebsockify .*$", (BROWSER / "start.sh").read_text(), re.MULTILINE).group()
     assert "--auth-plugin local_origin.LocalSameOrigin" in command
     directory = re.search(r"\bPYTHONPATH=(\S+)", command).group(1)
     assert f"COPY local_origin.py {directory}/" in (BROWSER / "Dockerfile").read_text()

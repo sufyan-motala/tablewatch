@@ -275,7 +275,7 @@ tabs can run a minute late); the Docker browser is never throttled.
 | You see                                                  | Likely cause / fix                                                                         |
 | -------------------------------------------------------- | ------------------------------------------------------------------------------------------ |
 | localhost:6080 doesn't load                              | `docker compose ps`, `docker compose logs browser`. Port in use? Change the left side of `127.0.0.1:6080:6080` |
-| localhost:6080 loads but noVNC can't connect             | Open it as `http://localhost:<port>` or `http://127.0.0.1:<port>`: any other address is refused, because the port has no password |
+| The noVNC page loads but can't connect                   | Open it as `http://localhost:<port>` or `http://127.0.0.1:<port>`: any other address is refused, because the port has no password |
 | No tablewatch bar on the page                            | Extension not loaded, the tab was open before it was, or the site's domain isn't in `extension/manifest.json` |
 | `tablewatch extension unavailable ... reload this tab`   | The extension was reloaded after the page opened: reload the tab, press Start              |
 | `can't reach http://127.0.0.1:8765`                      | The server isn't running (`docker compose ps`)                                             |
