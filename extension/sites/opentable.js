@@ -13,6 +13,7 @@
   const SEATING_PATH = "/booking/seating-options";
   const BUTTON_WAIT_MS = 20000;
   const CONFIRM_WAIT_MS = 25000;
+  const RESULT_WAIT_MS = 15000;  // for the confirmation text, once the click has led to another page
 
   // ---------------------------------------------------------------- restaurant page
   const pagePath = () => location.pathname.replace(/\/$/, "");
@@ -110,16 +111,27 @@
 
   // Lines of the page that read like a confirmation. The restaurant's own notes can too: don't count
   // ones with a condition before the phrase ("Once your reservation is confirmed, ..."), nor lines the form already had before the
-  // click (completeBooking keeps those in `p.notes`), unless there are more of them now.
-  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed/gi;
-  const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
+  // click (completeBooking keeps those in `p.notes`), unless there are more of them now. Nor ones where the condition comes
+  // right after ("A booking is confirmed once ...") or that ask ("Is your booking confirmed?").
+  const RE_CONFIRMED = /you['’]re all set|(?:reservation|booking) (?:is )?confirmed/gi;
+  const RE_CONDITIONAL = /\b(once|when|while|whether|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
+  const RE_CONDITION_NEXT = /^(?:\?| (?:only )?(?:once|when|after|if|unless|as soon as)\b)/i;
   const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
-    .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !RE_CONDITIONAL.test(l.slice(0, m.index))));
+    .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !RE_CONDITIONAL.test(l.slice(0, m.index)) &&
+      !RE_CONDITION_NEXT.test(l.slice(m.index + m[0].length))));
   function confirmed(p) {
     if (/confirm|\/booking\/view/i.test(location.pathname)) return true;
     const now = confirmedLines(), notes = (p && p.notes) || [];
     const count = (list, line) => list.filter((l) => l === line).length;
     return now.some((l) => count(now, l) > count(notes, l));
+  }
+
+  // The click led to another page. Its confirmation can render well after the URL changed: give it time, as calling
+  // a real booking unclear means the target is watched again later and could be booked twice.
+  async function readResult(bot) {
+    const p = bot.pending;
+    await TW.waitFor(() => bot.pending !== p || confirmed(p), RESULT_WAIT_MS);
+    if (bot.pending === p) return afterClick(bot);
   }
 
   // Does the booking page name the same restaurant? Its headings hold the name
@@ -224,7 +236,7 @@
     button.click();
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
     const done = await TW.waitFor(() => location.pathname !== formPath || confirmed(p), CONFIRM_WAIT_MS);
-    if (done) { await TW.sleep(1000); return afterClick(bot); }
+    if (done) { await TW.sleep(1000); return readResult(bot); }
     return bot.failed("clicked Complete but still on form - needs card/checkbox/login?");
   }
 
@@ -310,7 +322,7 @@
     routeBooking(bot) {
       const p = bot.pending;
       const path = location.pathname;
-      if (p.clicked && path !== FORM_PATH) return afterClick(bot);
+      if (p.clicked && path !== FORM_PATH) return readResult(bot);
       if (path === FORM_PATH) {  // never click Complete twice for one slot
         return p.clicked ? bot.failed("still on booking form after submitting") : completeBooking(bot);
       }
