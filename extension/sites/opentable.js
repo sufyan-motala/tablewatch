@@ -108,14 +108,19 @@
   const findCompleteButton = () => document.querySelector(SEL_COMPLETE) ||
     [...document.querySelectorAll("button")].find((b) => /complete reservation/i.test(b.innerText || ""));
 
-  // Lines of the page that read like a confirmation. The form can have some too, in the restaurant's own
-  // notes ("Once your reservation is confirmed, ..."): completeBooking keeps those in `p.notes` before the
-  // click, and only a line that wasn't there counts.
-  const RE_CONFIRMED = /you['’]re all set|reservation (is )?confirmed|booking confirmed/i;
+  // Lines of the page that read like a confirmation. The restaurant's own notes can too: never count
+  // conditional ones ("Once your reservation is confirmed, ..."), nor lines the form already had before the
+  // click (completeBooking keeps those in `p.notes`), unless there are more of them now.
+  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed/gi;
+  const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
   const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
-    .filter((l) => RE_CONFIRMED.test(l));
-  const confirmed = (p) => /confirm|\/booking\/view/i.test(location.pathname) ||
-    confirmedLines().some((l) => !((p && p.notes) || []).includes(l));
+    .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !RE_CONDITIONAL.test(l.slice(0, m.index))));
+  function confirmed(p) {
+    if (/confirm|\/booking\/view/i.test(location.pathname)) return true;
+    const now = confirmedLines(), notes = (p && p.notes) || [];
+    const count = (list, line) => list.filter((l) => l === line).length;
+    return now.some((l) => count(now, l) > count(notes, l));
+  }
 
   // Does the booking page name the same restaurant? Its headings hold the name
   // ("You're almost done! / Some Restaurant").

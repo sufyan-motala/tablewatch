@@ -114,6 +114,19 @@ test("Start in another tab after the click: its plan skips the target, and booke
   assert.equal(s.booked()[0].target, "t");
 });
 
+test("Stop after the click, then a page repeating a note of the form: unknown outcome, not booked", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const note = (w) => { const p = w.document.createElement("p"); p.textContent = "\nReservation confirmed by text message only.\n"; w.document.body.append(p); };
+  const t = s.open("booking-details.html", DETAILS, note);
+  await until(() => t.clicks === 1, "the Complete click");
+  await s.stop(t);
+  t.window.close();
+  s.open("booking-details.html", `${ORIGIN}/booking/payment`, note);
+  await until(() => s.server.events.some((e) => e.type === "failed"), "the failed report");
+  assert.equal(s.server.events.find((e) => e.type === "failed").unknown, true);
+  assert.equal(s.booked().length, 0);
+});
+
 test("server down when a stopped tab gets the confirmation: kept, target skipped, sent later", async (ctx) => {
   const s = setup(); ctx.after(s.close);
   const t = await clicked(s);
