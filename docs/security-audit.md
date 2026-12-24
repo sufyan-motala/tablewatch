@@ -41,6 +41,15 @@ must be added there as well as to `_tab_event`.
   (`runtime.onMessage` already only sees the extension's own contexts because there's no
   `externally_connectable`, so this is defence in depth.)
 
+### Docker browser (`browser/`)
+
+- **noVNC port open to web pages.** VNC has no password, and websockify accepted a WebSocket from any
+  `Origin`, so while the container ran, a page open in the user's own browser could connect to
+  `ws://127.0.0.1:6080`, see the signed-in Chromium and control it. `browser/local_origin.py` now refuses
+  (403) any connection whose `Origin` isn't the noVNC page's own, or whose `Host` isn't localhost (DNS
+  rebinding). There's still no password: programs running on the same machine can connect.
+  Tests: `tests/test_browser_origin.py`.
+
 ## Checked, no change needed
 
 - **Bind address.** `serve`/`make_server` and the CLI default to `127.0.0.1`. The Docker image binds

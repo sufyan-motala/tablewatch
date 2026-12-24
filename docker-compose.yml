@@ -43,7 +43,7 @@ services:
     cpus: 2
     logging: {driver: json-file, options: {max-size: "10m", max-file: "3"}}
     ports:
-      - "127.0.0.1:6080:6080"   # noVNC, no password: keep it localhost only
+      - "127.0.0.1:6080:6080"   # noVNC, no password: keep it localhost only (other web pages are refused)
     environment:
       TZ: ${TZ:-UTC}   # set TZ in .env to where you are: a mismatch with your IP looks bot-like
       TABLEWATCH_START_URL: ${TABLEWATCH_START_URL:-https://www.opentable.com}
