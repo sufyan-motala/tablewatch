@@ -199,7 +199,8 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **tablewatch can't restart itself!**     | 5 min after "stopped checking", no restart (browser closed, extension off, computer asleep, or it already tried in the last 30 min) | **urgent** |
 
 Slot alerts have **Book this slot** (the slot's own link) and **Restaurant page** (the page at that date,
-time and party size, in case the link expired) buttons. Each slot alerts once. Pressing **Stop** (or Start
+time and party size, in case the link expired) buttons. Each slot alerts once. While a slot that couldn't be booked
+is still offered, the next rounds try the other acceptable slots first. Pressing **Stop** (or Start
 in another tab) after the final button was pressed doesn't lose the outcome: it's still recorded or
 alerted, and that target isn't checked until it's in (for at most an hour; after an unclear result, for the rest
 of that hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends

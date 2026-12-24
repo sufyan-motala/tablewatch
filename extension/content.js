@@ -256,10 +256,11 @@
 
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
-    // In the window, not yet passed, closest to preferred first.
-    const slots = TW.filterSlots(r.slots, c, st.plan.not_before);
-    const best = slots[0];
     const broken = r.found ? null : brokenPage(true);
+    if (!broken) forgetTried(c, r.slots);
+    // In the window, not yet passed, closest to preferred first; slots that couldn't be booked last.
+    const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
+    const best = slots[0];
     await event({
       type: "check", target: c.target, date: c.date, title: document.title, broken, boxes: r.boxes,
       container_found: r.found, shown: r.slots.length,
@@ -280,6 +281,22 @@
                    restaurants: site.restaurantNames() };
     ui(`opening booking page ${c.target} ${best.when}...`, "#ffd700");
     return site.openSlot(best, bot);
+  }
+
+  // Slots given up on before the click (seating not accepted, wrong restaurant, ...), kept in st.tried as
+  // { target: { when: epoch ms } }. Without this the slot closest to `preferred` would be picked again every
+  // round for as long as it's offered, and other acceptable ones never tried.
+  function markTried(p) {
+    st.tried = st.tried || {};
+    st.tried[p.target] = { ...st.tried[p.target], [p.slot]: Date.now() };
+  }
+  // A slot no longer offered was taken: if it comes back, it's a new chance.
+  function forgetTried(c, offered) {
+    const tried = (st.tried || {})[c.target] || {};
+    for (const when of Object.keys(tried)) {
+      const gone = when.slice(0, 10) === c.date && !offered.some((s) => s.when === when);
+      if (gone || when < st.plan.not_before) delete tried[when];
+    }
   }
 
   // ---------------------------------------------------------------- booking outcomes
@@ -316,6 +333,7 @@
     // Drop the slot without a "book manually" alert (wrong restaurant, ...).
     skip() {
       if (!st.pending) return;  // restarted during the adapter's last report
+      markTried(st.pending);
       st.pending = null; save(); nextCheck(false);
     },
     // rehearse mode: reached the last step and stopped before confirming.
@@ -364,6 +382,7 @@
       if (isBot) return nextCheck(false);
       return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
     }
+    markTried(p);
     st.pending = null;
     const mine = st;
     const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });

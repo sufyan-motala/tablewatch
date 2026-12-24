@@ -52,6 +52,13 @@ const c = { date: D, earliest: "18:00", latest: "20:30", preferred: "19:30" };
 const slot = (t, d = D) => ({ when: `${d}T${t}` });
 const times = (xs) => xs.map((s) => s.when.slice(11));
 
+test("triedLast: untried slots first in their order, then the one tried longest ago; input untouched", () => {
+  const all = ["19:30", "19:00", "20:30", "18:00"].map((t) => slot(t));
+  assert.deepEqual(times(TW.triedLast(all, { [`${D}T19:30`]: 200, [`${D}T20:30`]: 100 })), ["19:00", "18:00", "20:30", "19:30"]);
+  assert.deepEqual(times(TW.triedLast(all)), times(all));
+  assert.deepEqual(times(all), ["19:30", "19:00", "20:30", "18:00"]);
+});
+
 test("filterSlots: keeps window inclusive, drops other dates, sorts by closeness to preferred", () => {
   const got = TW.filterSlots(
     [slot("17:45"), slot("18:00"), slot("20:30"), slot("20:45"), slot("19:00"), slot("19:30"), slot("19:00", "2026-12-21")],
