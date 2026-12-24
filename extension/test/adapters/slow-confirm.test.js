@@ -1,0 +1,462 @@
+// After the Complete click the confirmation text may render several seconds after the URL changed. It must
+// still be reported as booked (once), and nothing else may be taken for it. The page's clock is faked
+// (setTimeout, Date.now, performance.now), so the adapter's real waits run in full, in no time.
+// Synthetic fixtures only, no network: nothing real is contacted or booked.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const path = require("node:path");
+const { load } = require("./load.js");
+const { makeWorld, flush } = require("../bgworld.js");
+
+const ORIGIN = "https://www.opentable.com";
+const DETAILS = `${ORIGIN}/booking/details`;
+const NEXT = "/booking/processing";  // says nothing about the outcome
+const COMPLETE = "[data-test='complete-reservation-button']";
+const CONFIRMED = "Your booking is confirmed";
+const UNCLEAR = /unclear result/;
+const SIGN_IN = /sign in again/;
+// Longest a wait may take before the outcome is reported, and "promptly".
+const GIVE_UP_MS = 60000, PROMPT_MS = 2500;
+
+// ---------------------------------------------------------------- fake clock
+function makeClock() {
+  const start = Date.now();
+  let now = start, seq = 0;
+  let timers = [];
+  const clock = {
+    get t() { return now - start; },
+    at(ms, fn, owner = null) { timers.push({ id: ++seq, at: now + Math.max(0, Number(ms) || 0), fn, owner }); return seq; },
+    install(window) {
+      window.setTimeout = (fn, ms, ...a) => clock.at(ms, () => fn(...a), window);
+      window.clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
+      window.Date.now = () => now;
+      window.performance.now = () => now - start;
+    },
+    drop(window) { timers = timers.filter((t) => t.owner !== window); },  // the page is gone
+    // Let `ms` pass, or stop earlier once `done()`.
+    async run(ms, done = () => false) {
+      const end = now + ms;
+      for (;;) {
+        await flush();
+        if (done()) return;
+        const next = timers.filter((t) => t.at <= end).sort((a, b) => a.at - b.at || a.id - b.id)[0];
+        if (!next) { now = end; return; }
+        timers.splice(timers.indexOf(next), 1);
+        now = Math.max(now, next.at);
+        next.fn();
+      }
+    },
+  };
+  return clock;
+}
+
+function addLine(window, text, tag = "p") {
+  const el = window.document.createElement(tag);
+  el.textContent = `\n${text}\n`;
+  window.document.body.append(el);
+  return el;
+}
+const push = (window, to) => window.history.pushState({}, "", to);
+
+// ---------------------------------------------------------------- the adapter with a stub bot
+function setup({ url = DETAILS, pending = {}, body } = {}) {
+  const { site, window } = load("booking-details.html", url);
+  const clock = makeClock();
+  clock.install(window);
+  if (body !== undefined) window.document.body.innerHTML = body;
+  const reports = [];
+  const report = (r) => { reports.push({ ...r, t: clock.t }); };
+  const bot = {
+    mode: "book", active: true, check: {},
+    pending: { target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1`, restaurants: ["Some Restaurant"], ...pending },
+    ui() {}, async go() {}, brokenPage: () => null, handleBroken() {}, async save() {}, async event() {},
+    async confirming() { bot.pending.clicked = true; return bot.active; },
+    failed: async (m) => report({ failed: m }),
+    booked: async (href) => report({ booked: href }),
+    skip: async () => report({ skipped: true }),
+    rehearsed: async () => report({ rehearsed: true }),
+    route: async () => report({ routed: window.location.pathname }),
+  };
+  const t = { site, window, clock, bot, reports, clicks: 0, clickedAt: null, onClick() {} };
+  // Delegated: counts a click on any Complete button, also one rendered later.
+  window.document.addEventListener("click", (e) => {
+    if (!e.target.closest(COMPLETE)) return;
+    t.clicks++;
+    t.clickedAt = clock.t;
+    t.onClick();
+  }, true);
+  t.run = async () => {
+    let done = false, error = null;
+    const p = site.routeBooking(bot);
+    Promise.resolve(p).then(() => { done = true; }, (e) => { done = true; error = e; });
+    await clock.run(GIVE_UP_MS * 2, () => done);
+    if (error) throw error;
+    assert.ok(done, "routeBooking never ended");
+    await clock.run(GIVE_UP_MS);  // anything reported afterwards would be a second report
+    return reports[0];
+  };
+  return t;
+}
+
+// Both ways to the page after the click. `script(t, at)` runs when that page opens; at(ms, fn) is relative to it.
+const WAYS = {
+  "in-page navigation": (script, { to = NEXT, notes = [], keepForm = false } = {}) => {
+    const t = setup();
+    for (const n of notes) addLine(t.window, n);
+    t.onClick = () => {
+      t.opened = t.clock.t;
+      push(t.window, to);
+      if (!keepForm) t.window.document.body.innerHTML = "<div>Please wait</div>";
+      script(t, (ms, fn) => t.clock.at(ms, fn));
+    };
+    t.wantClicks = 1;
+    return t;
+  },
+  "full page load": (script, { to = NEXT, notes = [] } = {}) => {
+    const t = setup({ url: ORIGIN + to, pending: { clicked: true, notes }, body: "<div>Please wait</div>" });
+    t.opened = 0;
+    script(t, (ms, fn) => t.clock.at(ms, fn));
+    t.wantClicks = 0;
+    return t;
+  },
+};
+async function outcome(t) {
+  const r = await t.run();
+  assert.equal(t.reports.length, 1, `exactly one report: ${JSON.stringify(t.reports)}`);
+  assert.equal(t.clicks, t.wantClicks, "Complete clicks");
+  return { ...r, after: r.t - t.opened };
+}
+const assertBooked = (r, what = "") => assert.ok(r.booked, `${what}: not booked: ${JSON.stringify(r)}`);
+const assertUnclear = (r, what = "") => assert.match(r.failed || JSON.stringify(r), UNCLEAR, what);
+
+for (const [way, open] of Object.entries(WAYS)) {
+  // ---------------------------------------------------------------- 1. slow confirmation
+  for (const ms of [3000, 8000, 14000]) {
+    test(`${way}: confirmation text ${ms / 1000} s later -> booked`, async () => {
+      const r = await outcome(open((t, at) => at(ms, () => addLine(t.window, "Reservation confirmed", "h1"))));
+      assertBooked(r);
+      assert.equal(r.booked, ORIGIN + NEXT);
+      assert.ok(r.after >= ms && r.after <= ms + PROMPT_MS, `reported ${r.after} ms after the page opened`);
+    });
+  }
+
+  test(`${way}: text already there -> booked promptly`, async () => {
+    const r = await outcome(open((t) => addLine(t.window, "Reservation confirmed", "h1")));
+    assertBooked(r);
+    assert.ok(r.after <= PROMPT_MS, `took ${r.after} ms`);
+  });
+
+  test(`${way}: a confirmation URL without any text -> booked promptly`, async () => {
+    const r = await outcome(open(() => {}, { to: "/booking/view/1" }));
+    assertBooked(r);
+    assert.ok(r.after <= PROMPT_MS, `took ${r.after} ms`);
+  });
+
+  test(`${way}: the URL becomes a confirmation URL during the wait -> booked`, async () => {
+    const r = await outcome(open((t, at) => at(6000, () => push(t.window, "/booking/view/1"))));
+    assertBooked(r);
+    assert.equal(r.booked, `${ORIGIN}/booking/view/1`);
+  });
+
+  test(`${way}: text never comes -> one 'unclear result', after waiting about 15 s`, async () => {
+    const r = await outcome(open(() => {}));
+    assertUnclear(r);
+    assert.match(r.failed, /\/booking\/processing/);
+    assert.ok(r.after >= 10000, `gave up after only ${r.after} ms`);
+    assert.ok(r.after <= 30000, `gave up only after ${r.after} ms`);
+  });
+
+  test(`${way}: sign-in page -> 'sign in again'`, async () => {
+    const r = await outcome(open((t) => addLine(t.window, "Sign in"), { to: "/authenticate/login" }));
+    assert.match(r.failed, SIGN_IN);
+  });
+
+  test(`${way}: moves on to a sign-in page during the wait -> 'sign in again'`, async () => {
+    const r = await outcome(open((t, at) => at(4000, () => push(t.window, "/authenticate/login"))));
+    assert.match(r.failed, SIGN_IN);
+  });
+
+  test(`${way}: the form comes back during the wait -> not clicked again, one report, not booked`, async () => {
+    const form = `<h2>Some Restaurant</h2><button ${COMPLETE.slice(1, -1)}>Complete reservation</button>`;
+    const r = await outcome(open((t, at) => at(4000, () => { push(t.window, "/booking/details"); t.window.document.body.innerHTML = form; })));
+    assert.ok(r.failed, JSON.stringify(r));
+  });
+
+  // ---------------------------------------------------------------- 2. pending gone, replaced, or bot stopped
+  test(`${way}: bot stopped during the wait -> the late confirmation is still booked, once`, async () => {
+    const r = await outcome(open((t, at) => {
+      at(3000, () => { t.bot.active = false; });
+      at(9000, () => addLine(t.window, CONFIRMED));
+    }));
+    assertBooked(r);
+  });
+
+  for (const [what, next] of [["gone", null], ["replaced", { target: "u", slot: "2099-01-03T19:30", restaurants: ["Other"], clicked: false }]]) {
+    for (const [ending, end] of [
+      ["the text shows", (t) => addLine(t.window, "Reservation confirmed", "h1")],
+      ["a sign-in page shows", (t) => push(t.window, "/authenticate/login")],
+      ["nothing shows", () => {}],
+    ]) {
+      test(`${way}: pending booking ${what} during the wait, then ${ending} -> nothing reported`, async () => {
+        const t = open((t, at) => {
+          at(3000, () => { t.bot.pending = next; });
+          at(6000, () => end(t));
+        });
+        await t.run();
+        assert.deepEqual(t.reports, []);
+        assert.equal(t.clicks, t.wantClicks);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- 3. wording
+  test(`${way}: every confirmation wording is recognised when it renders late`, async () => {
+    for (const text of [
+      "Your booking is confirmed", "Your reservation is confirmed", "Reservation confirmed", "Booking confirmed",
+      "You're all set", "You\u2019re all set!", "YOUR BOOKING IS CONFIRMED", "Your  booking is\u00a0confirmed!",
+      "Your booking is confirmed for Fri, Jan 2 at 7:30 PM",
+    ]) {
+      assertBooked(await outcome(open((t, at) => at(5000, () => addLine(t.window, text)))), text);
+    }
+  });
+
+  for (const text of [CONFIRMED, "Your reservation is confirmed", "Reservation confirmed", "Booking confirmed", "You're all set"]) {
+    test(`${way}: "${text}" already on the page -> booked promptly`, async () => {
+      const r = await outcome(open((t) => addLine(t.window, text)));
+      assertBooked(r);
+      assert.ok(r.after <= PROMPT_MS, `took ${r.after} ms`);
+    });
+  }
+
+  // ---------------------------------------------------------------- 4. no false confirmations
+  test(`${way}: conditional wording and questions shown during the wait don't count`, async () => {
+    for (const text of NOT_CONFIRMED) {
+      assertUnclear(await outcome(open((t, at) => at(5000, () => addLine(t.window, text)))), text);
+    }
+  });
+
+  test(`${way}: a real confirmation next to conditional wording in another sentence counts`, async () => {
+    for (const text of STILL_CONFIRMED) {
+      assertBooked(await outcome(open((t, at) => at(5000, () => addLine(t.window, text)))), text);
+    }
+  });
+
+  test(`${way}: conditional wording first, the real confirmation later -> booked when the real one shows`, async () => {
+    const r = await outcome(open((t, at) => {
+      at(2000, () => addLine(t.window, "Once your booking is confirmed, you can add guests."));
+      at(9000, () => addLine(t.window, CONFIRMED));
+    }));
+    assertBooked(r);
+    assert.ok(r.after >= 9000, `booked at ${r.after} ms, before the real confirmation`);
+  });
+
+  test(`${way}: a line of the form that shows again during the wait doesn't count`, async () => {
+    for (const note of ["Reservation confirmed by text message only.", "Your booking is confirmed by text message only.", CONFIRMED]) {
+      assertUnclear(await outcome(open((t, at) => at(5000, () => addLine(t.window, note)), { notes: [note] })), note);
+    }
+  });
+
+  test(`${way}: a line of the form shown again, then a new confirmation -> booked`, async () => {
+    const note = "Your booking is confirmed by text message only.";
+    const r = await outcome(open((t, at) => {
+      at(2000, () => addLine(t.window, note));
+      at(8000, () => addLine(t.window, CONFIRMED, "h1"));
+    }, { notes: [note] }));
+    assertBooked(r);
+    assert.ok(r.after >= 8000);
+  });
+}
+
+const NOT_CONFIRMED = [
+  "Once your booking is confirmed, you can add guests.",
+  "When your booking is confirmed we'll email you.",
+  "We'll email you when your booking is confirmed.",
+  "After your booking is confirmed you can cancel online.",
+  "Please keep this page open while your booking is confirmed.",
+  "Please wait until your booking is confirmed.",
+  "Until your booking is confirmed, don't close this page.",
+  "Once your reservation is confirmed, you can add guests.",
+  "Your booking is confirmed once you verify your phone number.",
+  "Your booking is confirmed when the restaurant replies.",
+  "Your booking is confirmed if you get an email from us.",
+  "Your booking is confirmed only after you pay the deposit.",
+  "Your booking is confirmed after you pay the deposit.",
+  "Your booking is confirmed only when the restaurant replies.",
+  "Your booking is confirmed only if the restaurant replies.",
+  "Your reservation is confirmed once you verify your phone number.",
+  "Is your booking confirmed?",
+  "Is your reservation confirmed?",
+  "Your booking is confirmed?",
+  "Your booking is not confirmed.",
+];
+const STILL_CONFIRMED = [
+  "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
+  "Your booking is confirmed! When you arrive, ask for the host.",
+  "Your booking is confirmed. If you need to cancel, call us.",
+  "Once you arrive, check in with the host. Your booking is confirmed.",
+  "Once your booking is confirmed, we email you. Your booking is confirmed.",
+  "Need to change it? Your booking is confirmed.",
+  "Your booking is confirmed. Need to change it?",
+];
+
+test("still on the form's URL: 'Your booking is confirmed' in place counts, conditional wording and questions don't", async () => {
+  let t = setup();
+  t.wantClicks = 1;
+  t.onClick = () => { t.opened = t.clock.t; t.clock.at(5000, () => addLine(t.window, CONFIRMED)); };
+  assertBooked(await outcome(t));
+  for (const text of NOT_CONFIRMED) {
+    t = setup();
+    t.wantClicks = 1;
+    t.onClick = () => { t.opened = t.clock.t; t.clock.at(5000, () => addLine(t.window, text)); };
+    assert.match((await outcome(t)).failed || "booked", /still on form/, text);
+  }
+});
+
+test("still on the form's URL: 'Your booking is confirmed' that was there before the click doesn't count", async () => {
+  const t = setup();
+  t.wantClicks = 1;
+  addLine(t.window, CONFIRMED);
+  t.onClick = () => { t.opened = t.clock.t; };
+  assert.match((await outcome(t)).failed || "booked", /still on form/);
+});
+
+test("in-page navigation keeping the form's note on the page all along -> unclear, not booked", async () => {
+  assertUnclear(await outcome(WAYS["in-page navigation"](() => {}, { notes: [CONFIRMED], keepForm: true })));
+});
+
+test("slow URL change, then slow text: the wait for the text starts at the URL change", async () => {
+  const t = setup();
+  t.wantClicks = 1;
+  t.onClick = () => {
+    t.clock.at(20000, () => { t.opened = t.clock.t; push(t.window, NEXT); });
+    t.clock.at(32000, () => addLine(t.window, CONFIRMED));
+  };
+  assertBooked(await outcome(t));
+});
+
+test("the adapter itself asks for a wait of several seconds after the page changed", async () => {
+  for (const [way, open] of Object.entries(WAYS)) {
+    const waits = [];
+    const t = open(() => {});
+    for (const name of ["waitFor", "sleep"]) {
+      const real = t.window.TW[name];
+      t.window.TW[name] = (...a) => {
+        if (t.opened !== undefined && t.clock.t >= t.opened) waits.push(name === "waitFor" ? a[1] : a[0]);
+        return real(...a);
+      };
+    }
+    await outcome(t);
+    assert.ok(Math.max(0, ...waits) >= 10000, `${way}: longest wait asked for: ${Math.max(0, ...waits)} ms`);
+  }
+});
+
+// ---------------------------------------------------------------- the real content.js + background.js
+const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "content.js"), "utf8")
+  .replaceAll("location.assign(", "window.__twNavigate(");
+
+function realBot(ctx) {
+  const clock = makeClock();
+  const events = [];
+  const plan = { mode: "book", not_before: "", page_gap_ms: [6e6, 6e6], round_gap_ms: [6e6, 6e6],
+                 checks: ["t", "u"].map((target) => ({ target, date: "2099-01-02", url: `${ORIGIN}/r/${target}` })) };
+  const pending = { target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1`, restaurants: ["Some Restaurant"], clicked: false };
+  const world = makeWorld({
+    storage: { bot: { tabId: 1, armed: true, st: { armed: true, plan, idx: 0, origin: ORIGIN, pending, unsent: [] } } },
+    tabs: [{ id: 1, url: DETAILS }, { id: 2, url: `${ORIGIN}/` }],
+    server: (p, body) => {
+      if (p === "/plan") return structuredClone(plan);
+      if (p === "/event") events.push(body);
+      return { ok: true };
+    },
+  });
+  const windows = [];
+  ctx.after(() => windows.forEach((w) => w.close()));
+  const s = {
+    clock, world, clicks: 0,
+    // A page load in tab 1, replacing the page there.
+    open(url = DETAILS, body) {
+      if (s.window) { clock.drop(s.window); s.window.close(); }
+      const { window } = load("booking-details.html", url);
+      windows.push(window);
+      s.window = window;
+      clock.install(window);
+      if (body !== undefined) window.document.body.innerHTML = body;
+      window.__twNavigate = () => {};
+      window.chrome = { runtime: { id: "x", getManifest: () => ({ version: "0" }), onMessage: { addListener: (f) => { s.message = f; } },
+        sendMessage: (m) => world.send(JSON.parse(JSON.stringify(m)), 1) } };
+      window.document.addEventListener("click", (e) => { if (e.target.closest(COMPLETE)) s.clicks++; }, true);
+      window.eval(CONTENT);
+    },
+    outcomes: () => events.filter((e) => e.type === "booked" || e.type === "failed"),
+    planTargets: async (tab) => (await world.send({ op: "api", path: "/plan" }, tab)).data.checks.map((c) => c.target),
+    interrupt: {
+      "nothing pressed": async () => {},
+      "Stop": async () => { s.window.document.querySelector("#tablewatch-bar button").click(); await flush(); },
+      "Start in another tab": async () => {
+        await world.send({ op: "start", origin: ORIGIN }, 2);
+        s.message({ op: "disarmed" }, { id: "x" });
+        await flush();
+        assert.deepEqual(await s.planTargets(2), ["u"], "outcome unknown: don't book the target again");
+      },
+    },
+  };
+  return s;
+}
+
+const WAIT_PAGE = "<h1>Please wait</h1><p>We are talking to the restaurant about your table.</p>";
+for (const way of ["in-page navigation", "full page load"]) {
+  for (const what of ["nothing pressed", "Stop", "Start in another tab"]) {
+    const toWait = async (ctx) => {
+      const s = realBot(ctx);
+      s.open();
+      await s.clock.run(20000, () => s.clicks > 0);
+      assert.equal(s.clicks, 1, "the Complete click");
+      if (way === "full page load") s.open(ORIGIN + NEXT, WAIT_PAGE); else push(s.window, NEXT);
+      await s.clock.run(4000);
+      assert.deepEqual(s.outcomes(), [], "still waiting");
+      await s.interrupt[what]();
+      await s.clock.run(5000);
+      assert.deepEqual(s.outcomes(), [], "still waiting");
+      return s;
+    };
+
+    test(`real bot, ${way}, ${what} during the wait: the late confirmation is booked, once`, async (ctx) => {
+      const s = await toWait(ctx);
+      addLine(s.window, CONFIRMED, "h1");
+      await s.clock.run(GIVE_UP_MS);
+      assert.equal(s.outcomes().length, 1, JSON.stringify(s.outcomes()));
+      const [ev] = s.outcomes();
+      assert.equal(ev.type, "booked");
+      assert.equal(ev.target, "t");
+      assert.equal(ev.slot, "2099-01-02T19:30");
+      assert.equal(s.clicks, 1);
+    });
+
+    test(`real bot, ${way}, ${what} during the wait: no confirmation -> one 'check your reservations'`, async (ctx) => {
+      const s = await toWait(ctx);
+      await s.clock.run(GIVE_UP_MS);
+      assert.equal(s.outcomes().length, 1, JSON.stringify(s.outcomes()));
+      const [ev] = s.outcomes();
+      assert.equal(ev.type, "failed");
+      assert.equal(ev.unknown, true);
+      assert.match(ev.message, UNCLEAR);
+      assert.equal(s.clicks, 1);
+    });
+  }
+}
+
+test("real bot: the page is replaced by another load during the wait -> booked from the last page, once", async (ctx) => {
+  const s = realBot(ctx);
+  s.open();
+  await s.clock.run(20000, () => s.clicks > 0);
+  s.open(ORIGIN + NEXT, WAIT_PAGE);
+  await s.clock.run(5000);
+  s.open(`${ORIGIN}/booking/almost-there`, WAIT_PAGE);
+  await s.clock.run(7000);
+  assert.deepEqual(s.outcomes(), []);
+  addLine(s.window, CONFIRMED, "h1");
+  await s.clock.run(GIVE_UP_MS);
+  assert.deepEqual(s.outcomes().map((e) => e.type), ["booked"]);
+  assert.equal(s.clicks, 1);
+});
