@@ -117,15 +117,16 @@
   // - lines the form already had before the click (completeBooking keeps those in `p.notes`), unless there are more
   //   of them now.
   const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed|(?<=^|[^\p{L}\p{N}\s"'“‘(]\s*)(?:your )?booking is confirmed/giu;
-  const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as|upon|subject to|provided)\b[^.!?]*$/i;
+  const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
   const RE_CONDITION_NEXT = /^(?:\?| (?:only )?(?:once|when|if|unless|as soon as)\b| only after\b)/i;
-  // Stricter for "booking is confirmed", which notes use more loosely. Not for the others: "Reservation confirmed until
-  // 7:45 PM" and "..., once you arrive, ..." are real, and missing a real one risks a second booking.
+  // Stricter for "booking is confirmed", which notes use more loosely. Not for the others: "Newcastle upon Tyne:
+  // reservation confirmed" and "Reservation confirmed until 7:45 PM" are real, and missing one risks a second booking.
+  const RE_BOOKING_CONDITIONAL = /\b(upon|subject to|provided)\b[^.!?]*$/i;
   const RE_BOOKING_CONDITION_NEXT = /^(?: (?:after|until)\b|[\s,(–—-]+(?:only (?:once|when|after|if|upon)|once|as soon as|upon|subject to|provided|pending)\b)/i;
   function confirms(line, m) {
-    const next = line.slice(m.index + m[0].length);
-    return !RE_CONDITIONAL.test(line.slice(0, m.index)) && !RE_CONDITION_NEXT.test(next) &&
-      !(/booking is/i.test(m[0]) && RE_BOOKING_CONDITION_NEXT.test(next));
+    const before = line.slice(0, m.index), next = line.slice(m.index + m[0].length);
+    if (RE_CONDITIONAL.test(before) || RE_CONDITION_NEXT.test(next)) return false;
+    return !/booking is/i.test(m[0]) || !(RE_BOOKING_CONDITIONAL.test(before) || RE_BOOKING_CONDITION_NEXT.test(next));
   }
   const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => confirms(l, m)));
@@ -153,8 +154,8 @@
 
   // After the click, once the page has changed. The confirmation can render well after the URL: give it time, as a
   // real booking called unclear is watched again later and could be booked twice.
-  async function readResult(bot) {
-    const p = bot.pending;
+  async function readResult(bot, p) {
+    if (bot.pending !== p) return;
     bot.ui(`waiting for the confirmation of ${p.target} ${p.slot}...`, "#ffd700");
     await waitConfirmed(p, RESULT_WAIT_MS, () => bot.pending !== p);
     if (bot.pending === p) return afterClick(bot);
@@ -262,7 +263,7 @@
     button.click();
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
     const done = await waitConfirmed(p, CONFIRM_WAIT_MS, () => location.pathname !== formPath);
-    if (done) { await TW.sleep(1000); return readResult(bot); }
+    if (done) { await TW.sleep(1000); return readResult(bot, p); }
     return bot.failed("clicked Complete but still on form - needs card/checkbox/login?");
   }
 
@@ -348,7 +349,7 @@
     routeBooking(bot) {
       const p = bot.pending;
       const path = location.pathname;
-      if (p.clicked && path !== FORM_PATH) return readResult(bot);
+      if (p.clicked && path !== FORM_PATH) return readResult(bot, p);
       if (path === FORM_PATH) {  // never click Complete twice for one slot
         return p.clicked ? bot.failed("still on booking form after submitting") : completeBooking(bot);
       }
