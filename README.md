@@ -115,7 +115,7 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 
 Quote times (`"19:30"`): YAML reads an unquoted `19:30` as the number 1170. Numbers that fit in a day are
 tolerated, but an unquoted `25:00` (1500) is rejected with a "quote it" message, and so is a window that
-comes out reversed because of it. `party_size`, `poll_interval_seconds` and the other counts must be whole
+comes out reversed because of it. A bare hour (`17`) is rejected too: write `"17:00"`. `party_size`, `poll_interval_seconds` and the other counts must be whole
 numbers (`2.5` and `true` are rejected), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,
 dates in `dates` / `date_range` are plain `YYYY-MM-DD` (an unquoted date-time such as `2026-12-24T19:00:00` is rejected: put the time in `earliest`/`latest`), `earliest` must not be after `latest` (equal means a single time), and `preferred` must fall between them.
 

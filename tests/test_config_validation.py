@@ -32,6 +32,12 @@ CASES = [
     (_t("release: {days_ahead: 7, at: 25:30}"), ["release", "at", "got 1530", 'quote it like "25:30"']),
     (_t("earliest: 19:30:15"), ["earliest", "got 70215", 'quote it as "HH:MM"']),
     (_t("earliest: 1500000"), ["earliest", "got 1500000", 'as "HH:MM"']),
+    # a bare hour used to be read as minutes after midnight: 17 silently became 00:17
+    (_t("earliest: 17"), ["earliest", "got 17", 'like "17:00"']),
+    (_t("earliest: 17, latest: 22"), ["earliest", "got 17", 'like "17:00"']),
+    (_t("earliest: 9"), ["earliest", "got 9", 'like "09:00"']),
+    (_t("latest: 59"), ["latest", "got 59", 'as "HH:MM"']),
+    (_t("release: {days_ahead: 7, at: 10}"), ["release", "at", "got 10", 'like "10:00"']),
     (_t("latest: dinner"), ["latest", "'dinner'"]),
     (_t("latest: true"), ["latest", "True"]),
     (_t("preferred: '7pm'"), ["preferred", "'7pm'"]),
@@ -129,6 +135,14 @@ def test_in_range_unquoted_time_still_accepted(tmp_path):
     p.write_text(_t("earliest: 17:00, latest: 21:00, preferred: 19:00"))  # 1020 / 1260 / 1140
     t = load_config(p).targets[0]
     assert (t.earliest.hour, t.latest.hour, t.preferred.hour) == (17, 21, 19)
+
+
+@pytest.mark.parametrize("raw, want", [("1:00", (1, 0)), ("0:17", (0, 17)), ("0", (0, 0))])
+def test_unquoted_times_near_the_bare_hour_limit_still_accepted(tmp_path, raw, want):
+    p = tmp_path / "c.yaml"
+    p.write_text(_t(f"earliest: {raw}, latest: '23:59'"))
+    t = load_config(p).targets[0]
+    assert (t.earliest.hour, t.earliest.minute) == want
 
 
 def test_single_time_window_accepted(tmp_path):
