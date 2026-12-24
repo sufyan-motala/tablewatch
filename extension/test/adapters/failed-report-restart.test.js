@@ -166,6 +166,22 @@ for (const [what, outcome] of [
   });
 }
 
+test("Stop during the save of a booking, extension storage failing: booked still reaches the server", async (ctx) => {
+  const t = open(ctx, (bot) => bot.booked(PAGE), "request");
+  await until(t.held, "the save");
+  await t.stop();
+  t.world.failSets("Storage quota exceeded");
+  t.release();
+  await until(() => t.of("booked").length, "the booked report");
+  await sleep(50);
+  const [ev, ...more] = t.of("booked");
+  assert.equal(more.length, 0, "reported once");
+  assert.equal(ev.target, "t");
+  assert.equal(ev.slot, SLOT);
+  assert.equal(ev.late, true, "must not undo Stop");
+  assert.match(t.text(), /BOOKED/);
+});
+
 test("Start in another tab during the save of a failed booking: not held in the new tab's plan", async (ctx) => {
   const t = open(ctx, (bot) => bot.failed("no table"), "request");
   await until(t.held, "the save");

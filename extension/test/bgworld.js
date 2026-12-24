@@ -19,6 +19,7 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
   const store = clone(storage);
   const openTabs = new Map(tabs.map((t) => [t.id, { ...t }]));
   let nextTab = 1000;
+  let setError = null;
   const log = { windowsCreated: [], tabUpdates: [], tabMessages: [], fetches: [], browsingData: 0 };
   const timers = [];
   const listeners = { message: [], removed: [], replaced: [], alarm: [], startup: [] };
@@ -39,7 +40,7 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
           for (const k of ks) if (k in store) out[k] = clone(store[k]);
           return out;
         },
-        set: async (obj) => { for (const [k, v] of Object.entries(obj)) store[k] = clone(v); },
+        set: async (obj) => { if (setError) throw new Error(setError); for (const [k, v] of Object.entries(obj)) store[k] = clone(v); },
         remove: async (keys) => { for (const k of [].concat(keys)) delete store[k]; },
       },
     },
@@ -116,6 +117,8 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
     runTimers: async () => { const t = timers.splice(0); for (const { fn } of t) fn(); await flush(); },
     alarm: async (name = "check") => { for (const f of listeners.alarm) f({ name }); await flush(); },
     closeTab: async (id) => { openTabs.delete(id); for (const f of listeners.removed) f(id, {}); await flush(); },
+    // From now on chrome.storage refuses writes.
+    failSets: (message) => { setError = message; },
     ready: () => flush(),
   };
   return world;

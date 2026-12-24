@@ -70,7 +70,12 @@
       if (isBot && !restarted) disarm("idle (the bot moved to another tab)");
     }
     log(ev.type, ev);
-    await send({ op: "settle", clicked: ev.type !== "failed", ev: { url: location.href, ...ev } });
+    const r = await send({ op: "settle", clicked: ev.type !== "failed", ev: { url: location.href, ...ev } });
+    // background.js couldn't store it (disk full, ...): straight to the server, the last place that can keep it.
+    if (!r.ok) {
+      log("settle failed:", r.error);
+      await eventResult({ ...ev, late: true });
+    }
     return false;
   }
   // A failed send keeps the event for the next flush; only a 400/413 (no retry will fix it) drops it,
