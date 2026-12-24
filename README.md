@@ -42,7 +42,9 @@ picks the one closest to `preferred`. What happens next depends on `mode`:
 | `rehearse` (default) | opens the booking form, checks the final button is there, **doesn't press it**, alerts you     |
 | `book`               | presses it; the confirmation records the target in `data/booked.json` and it's no longer watched |
 
-If booking fails (card required, slot gone, ...), you get the link to finish by hand.
+If booking fails (card required, slot gone, ...), you get the link to finish by hand. In `book` mode it also
+refuses to press the final button when the form mentions an immediate charge (prepaid experience, deposit,
+tickets, non-refundable, "due today"), and sends you the link with the matching line instead.
 
 ## Quick start (rehearsal: never books)
 

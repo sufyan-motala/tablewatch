@@ -337,6 +337,9 @@ class EventHandler:
                               box.get("label"))
                 if ev.get("terms"):
                     blog.info("%s: restaurant terms: %s", at, ev["terms"])
+                if ev.get("charge"):
+                    blog.warning("%s: booking page mentions a charge: %r (book mode won't press Complete)",
+                                 at, ev["charge"])
             case "seating":
                 blog.info("%s: seating options %s -> %s", at, ev.get("options"),
                           ev.get("picked") or f"none acceptable (want {ev.get('wanted')})")
