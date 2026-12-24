@@ -289,6 +289,7 @@
   // may have been temporary, or the target's seating changed since.
   const TRIED_MS = 60 * 60 * 1000;
   function markTried(p) {
+    if (p.busy) return;  // lost to the site's busy page, not to anything about this slot
     st.tried = st.tried || {};
     st.tried[p.target] = { ...st.tried[p.target], [p.slot]: Date.now() };
   }
@@ -492,6 +493,7 @@
       if (awaiting()) await unclearClick(`${site.label} showed its busy page afterwards`);
       if (st !== mine) return;
       st.expect = null;
+      if (st.pending) st.pending.busy = true;  // it won't survive the back-off: see markTried
       st.busy = (st.busy || 0) + 1;
       save();
       // Back off the first time; busy again right after backing off -> reset browsing data.

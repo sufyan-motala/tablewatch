@@ -34,7 +34,7 @@ the best one for you, or sends you an alert with the link.
 The server decides what to check and when; the extension, in one dedicated "bot tab", loads each
 (restaurant × date) page with a random 8–20 s gap between pages (`page_gap_seconds`), then waits 60–120 s
 (`poll_interval_seconds` plus up to `jitter_seconds`) before the next round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
-picks the one closest to `preferred`. What happens next depends on `mode`:
+picks the one closest to `preferred` (slots it just failed to book go last). What happens next depends on `mode`:
 
 | mode                 | with the best slot                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------- |

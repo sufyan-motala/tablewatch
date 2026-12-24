@@ -120,6 +120,32 @@ for (const [what, title, next] of [
   });
 }
 
+// The busy page is the whole site's too: nothing to hold against the slot.
+for (const [what, busyPages, done] of [
+  ["once: the booking is lost to the back-off", 1, "blocked"],
+  ["again after backing off", 2, "reset"],
+]) {
+  test(`busy page ${what}: the slot stays first`, async (ctx) => {
+    const s = setup(ctx);
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+    for (let i = 1; i <= busyPages; i++) {
+      const t = s.open("booking-details.html", "https://cdn.otstatic.com/maintenance/busy/index.html");
+      await until(() => s.events.some((e) => e.type === (i === busyPages ? done : "blocked")), `busy page ${i}`);
+      t.window.close();
+    }
+    if (busyPages === 1) {  // the back-off is over
+      const t = s.open("restaurant-open.html", `${ORIGIN}/?tablewatch=resume`);
+      await until(() => s.events.some((e) => e.type === "failed") && !s.st().pending, "the failed report");
+      await sleep(50);
+      t.window.close();
+    }
+    assert.equal(s.events.filter((e) => e.type === "failed").length, 1);
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+    await s.noSeating();
+    assert.equal(await s.look(["19:00", "20:00"]), "20:00", "a failure of its own still counts");
+  });
+}
+
 test("after an hour a failed slot is the best one again (the failure may have been temporary)", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
