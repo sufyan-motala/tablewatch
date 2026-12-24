@@ -13,6 +13,7 @@ WORKFLOWS = sorted((Path(__file__).parent.parent / ".github/workflows").glob("*.
 def test_workflow_is_locked_down(path):
     workflow = yaml.safe_load(path.read_text())
     assert workflow.get("permissions") == {"contents": "read"}
+    assert not any("permissions" in job for job in workflow["jobs"].values())  # would override it
     steps = [step for job in workflow["jobs"].values() for step in job["steps"]]
     for step in steps:
         if "uses" in step:
