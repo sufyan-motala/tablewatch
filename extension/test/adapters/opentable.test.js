@@ -35,6 +35,27 @@ test("readSlots: ignores times boxes of 'you may also like' cards", () => {
   assert.match(r.boxes[0], /card links to \/r\/other-place-toronto/);
 });
 
+test("readSlots: ignores the card of a restaurant whose path merely starts with this page's path", () => {
+  const { site } = load("restaurant-sibling-card.html");
+  const r = site.readSlots(check);
+  assert.equal(r.found, false);
+  assert.equal(r.slots.length, 0);
+  assert.match(r.boxes[0], /card links to \/r\/some-restaurant-toronto-airport/);
+});
+
+test("readSlots: links to this page and below it don't make its own box foreign", () => {
+  for (const href of ["/r/some-restaurant-toronto", "/r/some-restaurant-toronto/", "/r/some-restaurant-toronto?covers=2",
+                      "/r/some-restaurant-toronto/menu", "#menu"]) {
+    const { site, window } = load("restaurant-open.html");
+    const a = window.document.createElement("a");
+    a.setAttribute("href", href);
+    window.document.querySelector("[data-test='time-slots']").before(a);
+    const r = site.readSlots(check);
+    assert.equal(r.found, true, href);
+    assert.equal(r.slots.length, 4, href);
+  }
+});
+
 test("readSlots: unreadable own box returns its markup for debugging", () => {
   const { site } = load("restaurant-unreadable-box.html");
   const r = site.readSlots(check);
