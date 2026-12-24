@@ -1,6 +1,7 @@
 // What the next look at a restaurant goes for after a slot wasn't booked:
 // - skipped quietly (wrong restaurant): another acceptable slot, not the same one until it's gone;
-// - "Book manually" alert sent: nothing for an hour, the user may be booking by hand;
+// - "Book manually" alert sent: nothing for the target for an hour, the user may be booking by hand;
+//   then the other acceptable slots before the one that failed;
 // - sign-in asked for: the same slot, once signed in.
 // Runs the real content.js in jsdom against the real background.js. Stubbed server, no network.
 const test = require("node:test");
@@ -26,11 +27,14 @@ const checkOf = (date) => ({ target: "t", date, url: PAGE, earliest: "17:00", la
 function setup(ctx) {
   const plan = { mode: "book", not_before: "2026-12-01T00:00", page_gap_ms: [60000, 60000], round_gap_ms: [60000, 60000],
                  checks: [checkOf("2026-12-20")] };
-  const events = [];
+  const events = [], alerted = new Set();
+  // As server.py: one "Book manually" alert per slot, and the answer says whether this event raised it.
+  const failedAnswer = ({ slot }) => { const first = !alerted.has(slot); alerted.add(slot); return { ok: true, alerted: first }; };
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, plan, idx: 0, expect: 0, origin: ORIGIN, unsent: [] } } },
     tabs: [{ id: 1, url: PAGE }],
-    server: (p, body) => { if (p === "/event") events.push(body); return p === "/plan" ? plan : { ok: true }; },
+    server: (p, body) => { if (p === "/event") events.push(body);
+      return p === "/plan" ? plan : body && body.type === "failed" ? failedAnswer(body) : { ok: true }; },
   });
   const st = () => world.store.bot.st;
   function open(fixture, url, prepare = () => {}) {
@@ -78,12 +82,16 @@ function setup(ctx) {
     await failedReport(t);
   }
   async function failedReport(t) {
-    await until(() => events.some((e) => e.type === "failed") && !st().pending && !st().unsent.length, "the failed report");
+    await until(() => count("failed") > reported && !st().pending && !st().unsent.length, "the failed report");
+    reported = count("failed");
     await sleep(50);
     t.window.close();
   }
+  let reported = 0;
   const count = (type) => events.filter((e) => e.type === type).length;
-  return { look, wrongRestaurant, noSeating, failedReport, open, events, count, st, world, plan };
+  const hourLater = () => { for (const e of world.store.manual) e.at -= 61 * 60 * 1000;
+                            for (const t of Object.values(st().tried || {})) for (const e of Object.values(t)) e.at -= 61 * 60 * 1000; };
+  return { hourLater, look, wrongRestaurant, noSeating, failedReport, open, events, count, st, world, plan };
 }
 
 // ---------------------------------------------------------------- skipped quietly
@@ -118,7 +126,7 @@ test("after an hour a skipped slot is the best one again (the cause may have bee
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
   await s.wrongRestaurant();
   const st = structuredClone(s.st());
-  st.tried.t["2026-12-20T19:00"] -= 61 * 60 * 1000;
+  st.tried.t["2026-12-20T19:00"].at -= 61 * 60 * 1000;
   await s.world.send({ op: "save", st }, 1);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
 });
@@ -143,23 +151,44 @@ for (const [what, fail] of [
     await s.failedReport(s.open("booking-details.html", BUSY));
   }],
 ]) {
-  test(`"Book manually" after ${what}: nothing is booked for that date for an hour`, async (ctx) => {
+  test(`"Book manually" after ${what}: nothing is booked for an hour`, async (ctx) => {
     const s = setup(ctx);
     assert.equal(await s.look(["19:00", "20:00"]), "19:00");
     await fail(s);
     assert.equal(s.count("failed"), 1);
     assert.equal(await s.look(["19:00", "20:00"]), null);
     assert.equal(await s.look(["20:00"]), null, "nor once the failed slot is gone (the user may have it)");
-    s.world.store.manual[0].at -= 61 * 60 * 1000;
-    assert.equal(await s.look(["19:00", "20:00"]), "19:00", "watched again after the hour");
+  });
+  test(`after ${what} and the hour's hold, the other slot is tried before the failed one`, async (ctx) => {
+    const s = setup(ctx);
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+    await fail(s);
+    s.hourLater();
+    assert.equal(await s.look(["19:00", "20:00"]), "20:00");
   });
 }
 
-test("the hold is for that date only", async (ctx) => {
+test("a slot that never works doesn't keep the others from being tried, on any date", async (ctx) => {
+  const s = setup(ctx);
+  const all = ["18:30", "19:00", "20:00"];
+  for (const want of ["19:00", "18:30", "20:00"]) {
+    assert.equal(await s.look(all), want);
+    await s.noSeating();
+    assert.equal(await s.look(all), null, "held after each alert");
+    s.hourLater();
+  }
+  assert.equal(await s.look(["19:00"]), "19:00", "retried when it's the only one");
+  await s.noSeating();  // no second alert for it, so no hold
+  assert.equal(await s.look(["19:00"], "2026-12-21"), "19:00");
+  await s.wrongRestaurant();
+  assert.equal(await s.look(["19:00", "20:30"]), "20:30");
+});
+
+test("the hold covers the target's other dates: it is booked once", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
   await s.noSeating();
-  assert.equal(await s.look(["19:00", "20:00"], "2026-12-21"), "19:00");
+  assert.equal(await s.look(["19:00", "20:00"], "2026-12-21"), null);
 });
 
 test("the hold survives Stop and Start", async (ctx) => {
@@ -169,15 +198,19 @@ test("the hold survives Stop and Start", async (ctx) => {
   await s.world.send({ op: "stop" }, 1);
   await s.world.send({ op: "start", origin: ORIGIN }, 1);
   assert.equal(await s.look(["19:00", "20:00"]), null);
+  s.hourLater();
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00", "the new rotation doesn't know the slot failed");
+  await s.noSeating();  // but this raises no second alert, so no hold either
+  assert.equal(await s.look(["19:00", "20:00"]), "20:00");
 });
 
-test("an alert from a tab stopped meanwhile holds the date too", async (ctx) => {
+test("an alert from a tab stopped meanwhile holds the target too", async (ctx) => {
   const s = setup(ctx);
   await s.world.send({ op: "settle", clicked: false, ev: { type: "failed", target: "t", slot: "2026-12-20T19:00" } }, 2);
   assert.equal(await s.look(["19:00", "20:00"]), null);
 });
 
-test("an alert the server doesn't have yet holds the date already", async (ctx) => {
+test("an alert the server doesn't have yet holds the target already", async (ctx) => {
   const s = setup(ctx);
   await s.world.send({ op: "save", st: { ...structuredClone(s.st()), unsent: [{ type: "failed", target: "t", slot: "2026-12-20T19:00" }] } }, 1);
   assert.equal(await s.look(["19:00", "20:00"]), null);
@@ -188,7 +221,7 @@ test("rehearse mode books nothing, so nothing is held", async (ctx) => {
   s.plan.mode = "rehearse";
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
   await s.noSeating();
-  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  assert.equal(await s.look(["19:00", "20:00"]), "20:00", "on to the next slot at once");
 });
 
 // ---------------------------------------------------------------- sign-in asked for

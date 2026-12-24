@@ -254,11 +254,14 @@ class EventHandler:
         """`with self._locked():` takes the lock, collects alerts meanwhile, sends them after release."""
         return _LockedAlerts(self)
 
-    def _alert_once(self, kind: str, name: str, slot: str, *args, **kw) -> None:
-        """One alert per (kind, target, slot): a slot that stays open doesn't re-alert every round."""
-        if (kind, name, slot) not in self.alerted:
-            self.alerted.add((kind, name, slot))
-            self._alert(*args, **kw)
+    def _alert_once(self, kind: str, name: str, slot: str, *args, **kw) -> bool:
+        """One alert per (kind, target, slot): a slot that stays open doesn't re-alert every round.
+        True if this call alerted."""
+        if (kind, name, slot) in self.alerted:
+            return False
+        self.alerted.add((kind, name, slot))
+        self._alert(*args, **kw)
+        return True
 
     def _target(self, name: str) -> Target | None:
         return next((t for t in self.cfg.targets if t.name == name), None)
@@ -363,9 +366,12 @@ class EventHandler:
                                  URGENT, "warning")
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
-                self._alert_once(kind, name, slot, f"Book {name} manually!",
-                                 f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.",
-                                 URGENT, "warning", click=href, actions=self._book_actions(name, slot, href))
+                alerted = self._alert_once(
+                    kind, name, slot, f"Book {name} manually!",
+                    f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.",
+                    URGENT, "warning", click=href, actions=self._book_actions(name, slot, href))
+                # The extension books nothing for the target for an hour after an alert, not after a repeat.
+                return {"ok": True, "booked": self.booked.has(name), "alerted": alerted}
             case "booked":
                 blog.info("%s: BOOKED", at)  # no URL: it can carry a booking token
                 if not self.booked.has(name):

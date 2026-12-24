@@ -95,8 +95,11 @@ def test_rehearse_check_and_failure_events(cfg, sent, caplog):
     h.handle({"type": "rehearsed", "target": "a", "slot": "2026-11-10T19:00"})
     assert sent == ["Rehearsal OK: a"]
     assert not h.booked.has("a")  # rehearsal never records a booking
-    h.handle({"type": "failed", "target": "a", "slot": "2026-11-10T19:30", "message": "card"})
-    assert sent[-1] == "Book a manually!"
+    # The extension holds the target only if the user was alerted: once per slot.
+    failed = {"type": "failed", "target": "a", "slot": "2026-11-10T19:30", "message": "card"}
+    assert h.handle(failed)["alerted"] is True
+    assert h.handle(failed)["alerted"] is False
+    assert sent == ["Rehearsal OK: a", "Book a manually!"]
 
 
 def test_stale_browser_warning(cfg, sent, monkeypatch):

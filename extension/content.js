@@ -258,7 +258,7 @@
 
     const broken = r.found ? null : brokenPage(true);
     if (r.found) forgetTried(c, r.slots);
-    // In the window, not yet passed, closest to preferred first; skipped slots last.
+    // In the window, not yet passed, closest to preferred first; slots already tried last.
     const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
     const held = slots.length > 0 && st.plan.mode === "book" && await heldForUser(c);
     if (replaced()) return;
@@ -290,30 +290,31 @@
     return site.openSlot(best, bot);
   }
 
-  // A "Book manually" alert went out for this target and date within the hour: the user may be booking by
-  // hand right now, so booking any slot of it could be a second reservation. Asked right before going for a
+  // A "Book manually" alert went out for this target within the hour: the user may be booking by hand right
+  // now, so booking any slot of it, on any date, could be a second reservation. Asked right before going for a
   // slot; background.js keeps the hold, so Stop and Start don't lose it.
   async function heldForUser(c) {
-    const r = await send({ op: "held", target: c.target, date: c.date });
+    const r = await send({ op: "held", target: c.target });
     if (!r.ok) throw new Error(r.error);  // can't tell -> don't book
     return r.held;
   }
 
-  // Slots dropped by bot.skip() (wrong restaurant, ...), kept in st.tried as { target: { when: epoch ms } }.
+  // Slots that couldn't be booked, kept in st.tried as { target: { when: { at, failed } } }.
   // Without this the slot closest to `preferred` would be picked again every round for as long as it's
-  // offered, and other acceptable ones never tried. Only for an hour: the cause may have been temporary.
-  // Not for failures the user is alerted about: see heldForUser.
+  // offered, and other acceptable ones never tried. A skip counts for an hour: the cause may have been temporary.
+  // `failed` (the user got an alert) counts for as long as the slot is offered: the target is held for an
+  // hour (heldForUser), so an hour's mark would be gone just when it's needed.
   const TRIED_MS = 60 * 60 * 1000;
-  function markTried(p) {
+  function markTried(p, failed = false) {
     st.tried = st.tried || {};
-    st.tried[p.target] = { ...st.tried[p.target], [p.slot]: Date.now() };
+    st.tried[p.target] = { ...st.tried[p.target], [p.slot]: { at: Date.now(), failed } };
   }
   // A slot no longer offered was taken: if it comes back, it's a new chance.
   function forgetTried(c, offered) {
     const tried = (st.tried || {})[c.target] || {};
     for (const when of Object.keys(tried)) {
       const gone = when.slice(0, 10) === c.date && !offered.some((s) => s.when === when);
-      if (gone || when < st.plan.not_before || Date.now() - tried[when] > TRIED_MS) delete tried[when];
+      if (gone || when < st.plan.not_before || (!tried[when].failed && Date.now() - tried[when].at > TRIED_MS)) delete tried[when];
     }
   }
 
@@ -408,6 +409,7 @@
       if (isBot) return nextCheck(false);
       return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
     }
+    markTried(p, true);
     st.pending = null;
     const mine = st;
     const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
@@ -442,6 +444,7 @@
     if (st !== mine) return;
     if (st.pending) {
       const p = st.pending;
+      markTried(p, true);
       st.pending = null;
       await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
                     message: `page broke before booking: ${reason}` });

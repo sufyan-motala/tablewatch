@@ -51,9 +51,9 @@ const TW = {
                      at(s) >= TW.mins(c.earliest) && at(s) <= TW.mins(c.latest))
       .sort((a, b) => Math.abs(at(a) - TW.mins(c.preferred)) - Math.abs(at(b) - TW.mins(c.preferred)));
   },
-  // `slots` with the ones already tried and skipped last, longest ago first. `tried`: { when: epoch ms }.
+  // `slots` with the ones already tried last, longest ago first. `tried`: { when: { at: epoch ms } }.
   triedLast(slots, tried = {}) {
-    const at = (s) => tried[s.when] || 0;
+    const at = (s) => (tried[s.when] || { at: 0 }).at;
     return [...slots].sort((a, b) => at(a) - at(b));  // stable: untried slots keep their order
   },
   // For comparing names: lowercase ASCII words (accents dropped, so "Rôtisserie" -> "rotisserie").

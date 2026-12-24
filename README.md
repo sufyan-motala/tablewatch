@@ -34,7 +34,7 @@ the best one for you, or sends you an alert with the link.
 The server decides what to check and when; the extension, in one dedicated "bot tab", loads each
 (restaurant × date) page with a random 8–20 s gap between pages (`page_gap_seconds`), then waits 60–120 s
 (`poll_interval_seconds` plus up to `jitter_seconds`) before the next round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
-picks the one closest to `preferred` (slots it just skipped, e.g. because the link opened another restaurant's booking page, go last for up to an hour). What happens next depends on `mode`:
+picks the one closest to `preferred` (slots it just couldn't book, e.g. because the seating isn't one you accept, go last). What happens next depends on `mode`:
 
 | mode                 | with the best slot                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------- |
@@ -50,9 +50,9 @@ fees, card holds, a discount, a menu's price per person, a corkage, cake, split-
 doesn't detect charges: it can miss unusual wording, other languages and text inside embedded payment frames, and can refuse an ordinary hold,
 so only use `book` for restaurants you've checked.
 
-After such a "Book manually" alert, tablewatch books nothing
-for that target and date for an hour, so it can't add a second reservation to yours. If you do book by hand,
-remove the target before the hour is up.
+After a "Book manually" alert, `book` mode books nothing for that target, on any date, for an hour, so it can't add a
+second reservation to yours; the alert says so. If you do book by hand, remove the target before the hour is up:
+after it, tablewatch goes on with the target's other slots.
 
 ## Quick start (rehearsal: never books)
 

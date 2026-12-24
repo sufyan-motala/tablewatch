@@ -158,21 +158,24 @@ async function settle(tabId, ev, clicked) {
 }
 const heldTargets = async () => [...(await inflight()).map((e) => e.pending.target),
                                  ...(await update("owed", (l) => l)).map((e) => e.target)];
-// `manual`: [{ target, date, at }], "book it manually" alerts of the last hour. The user may be booking by hand,
-// so nothing is booked for that target and date meanwhile. Kept here so it outlives Stop and Start.
-// Noted before sending: the alert may have gone out even if no answer comes back.
+// `manual`: [{ target, slot, at }], "book it manually" alerts of the last hour. The user may be booking by hand,
+// so nothing is booked for that target meanwhile, on any date: a target is booked once. Kept here so it
+// outlives Stop and Start.
+// Noted before sending: the alert may have gone out even if no answer comes back. Taken back if the server
+// says it sent none (it alerts once per slot): else a slot that never works would hold the target forever.
 async function sendEvent(ev) {
-  if (ev && ev.type === "failed" && !ev.unknown) {
-    const e = { target: ev.target, date: String(ev.slot).slice(0, 10), at: Date.now() };
-    await update("manual", (l) => [...l.filter((x) => !expired(x) && !(x.target === e.target && x.date === e.date)), e])
-      .catch((err) => console.warn("[tablewatch]", err.message));  // storage failing: the alert still has to go out
-  }
-  return server("/event", ev);
+  if (!ev || ev.type !== "failed" || ev.unknown) return server("/event", ev);
+  const warn = (e) => console.warn("[tablewatch]", e.message);  // storage failing: the alert still has to go out
+  const e = { target: ev.target, slot: ev.slot, at: Date.now() };
+  await update("manual", (l) => [...l.filter((x) => !expired(x)), e]).catch(warn);
+  const r = await server("/event", ev);
+  if (r.alerted === false) await update("manual", (l) => l.filter((x) => !(x.target === e.target && x.slot === e.slot && x.at === e.at))).catch(warn);
+  return r;
 }
 // Also held while the alert is still waiting for the server.
-async function heldForUser(bot, target, date) {
-  return keptUnsent(bot).some((e) => e.type === "failed" && e.target === target && String(e.slot).startsWith(date)) ||
-    (await update("manual", (l) => l)).some((e) => !expired(e) && e.target === target && e.date === date);
+async function heldForUser(bot, target) {
+  return keptUnsent(bot).some((e) => e.type === "failed" && e.target === target) ||
+    (await update("manual", (l) => l)).some((e) => !expired(e) && e.target === target);
 }
 async function plan() {
   await flushOwed();
@@ -242,7 +245,7 @@ async function handle(msg, sender) {
       await clearInflight(tabId, msg.target);
       return { ok: true };
     case "held":
-      return { ok: true, held: await heldForUser(bot, msg.target, msg.date) };
+      return { ok: true, held: await heldForUser(bot, msg.target) };
     case "settle":
       return settle(tabId, msg.ev, msg.clicked);
     case "start": {
