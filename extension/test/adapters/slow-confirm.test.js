@@ -14,6 +14,7 @@ const DETAILS = `${ORIGIN}/booking/details`;
 const NEXT = "/booking/processing";  // says nothing about the outcome
 const COMPLETE = "[data-test='complete-reservation-button']";
 const CONFIRMED = "Your booking is confirmed";
+const WAITING = /wait.*confirm/i;
 const UNCLEAR = /unclear result/;
 const SIGN_IN = /sign in again/;
 // Longest a wait may take before the outcome is reported, and "promptly".
@@ -65,12 +66,12 @@ function setup({ url = DETAILS, pending = {}, body } = {}) {
   const clock = makeClock();
   clock.install(window);
   if (body !== undefined) window.document.body.innerHTML = body;
-  const reports = [];
+  const reports = [], bar = [];
   const report = (r) => { reports.push({ ...r, t: clock.t }); };
   const bot = {
     mode: "book", active: true, check: {},
     pending: { target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1`, restaurants: ["Some Restaurant"], ...pending },
-    ui() {}, async go() {}, brokenPage: () => null, handleBroken() {}, async save() {}, async event() {},
+    ui(text) { bar.push({ text, t: clock.t }); }, async go() {}, brokenPage: () => null, handleBroken() {}, async save() {}, async event() {},
     async confirming() { bot.pending.clicked = true; return bot.active; },
     failed: async (m) => report({ failed: m }),
     booked: async (href) => report({ booked: href }),
@@ -78,7 +79,7 @@ function setup({ url = DETAILS, pending = {}, body } = {}) {
     rehearsed: async () => report({ rehearsed: true }),
     route: async () => report({ routed: window.location.pathname }),
   };
-  const t = { site, window, clock, bot, reports, clicks: 0, clickedAt: null, onClick() {} };
+  const t = { site, window, clock, bot, reports, bar, clicks: 0, clickedAt: null, onClick() {} };
   // Delegated: counts a click on any Complete button, also one rendered later.
   window.document.addEventListener("click", (e) => {
     if (!e.target.closest(COMPLETE)) return;
@@ -266,6 +267,57 @@ for (const [way, open] of Object.entries(WAYS)) {
     assertBooked(r);
     assert.ok(r.after >= 8000);
   });
+
+  // A re-render can hold the old and the new copy of a line for a moment. The page is looked at every
+  // 400 ms, so 390 ms is seen at most once; the start is shifted so that some of them are seen.
+  for (const [when, starts] of [
+    ["during the wait", [0, 1000, 2000, 3000, 5000, 5050, 5100, 5150, 5200, 5250, 5300, 5350, 9000, 13000]],
+    ["as the wait ends", Array.from({ length: 41 }, (_, i) => 14500 + 50 * i)],  // the last look is a single look too
+  ]) {
+    test(`${way}: a line of the form briefly shown twice ${when} doesn't count`, async () => {
+      const wrong = [];
+      for (const start of starts) {
+        const r = await outcome(open((t, at) => {
+          if (way === "full page load") addLine(t.window, CONFIRMED);
+          at(start, () => { const copy = addLine(t.window, CONFIRMED); at(390, () => copy.remove()); });
+        }, { notes: [CONFIRMED], keepForm: true }));
+        if (!UNCLEAR.test(r.failed || "")) wrong.push(start);
+      }
+      assert.deepEqual(wrong, [], "reported as booked when shown twice from these times (ms)");
+    });
+  }
+
+  test(`${way}: a line of the form briefly shown twice, several times over, doesn't count`, async () => {
+    for (const shift of [0, 100, 200, 300]) {
+      assertUnclear(await outcome(open((t, at) => {
+        if (way === "full page load") addLine(t.window, CONFIRMED);
+        for (const start of [3000, 5000, 7000, 9000]) {
+          at(start + shift, () => { const copy = addLine(t.window, CONFIRMED); at(390, () => copy.remove()); });
+        }
+      }, { notes: [CONFIRMED], keepForm: true })), `shift ${shift}`);
+    }
+  });
+
+  test(`${way}: a lasting second copy of a line of the form counts`, async () => {
+    for (const ms of [0, 5000, 5200, 12000]) {
+      const r = await outcome(open((t, at) => {
+        if (way === "full page load") addLine(t.window, CONFIRMED);
+        at(ms, () => addLine(t.window, CONFIRMED, "h1"));
+      }, { notes: [CONFIRMED], keepForm: true }));
+      assertBooked(r, `from ${ms} ms`);
+      assert.ok(r.after >= ms && r.after <= ms + PROMPT_MS, `took ${r.after - ms} ms`);
+    }
+  });
+
+  test(`${way}: the bar says it waits for the confirmation; the same text on the page doesn't count`, async () => {
+    let t = open(() => {});
+    assertUnclear(await outcome(t));
+    const during = t.bar.filter((b) => b.t >= t.opened && b.t <= t.opened + 3000 && WAITING.test(b.text));
+    assert.ok(during.length, `bar: ${JSON.stringify(t.bar)}`);
+    const said = during[0].text;
+    t = open((t, at) => at(2000, () => addLine(t.window, said)));
+    assertUnclear(await outcome(t), said);
+  });
 }
 
 const NOT_CONFIRMED = [
@@ -289,6 +341,17 @@ const NOT_CONFIRMED = [
   "Is your reservation confirmed?",
   "Your booking is confirmed?",
   "Your booking is not confirmed.",
+  "No booking is confirmed until you receive our email.",
+  "A booking is confirmed, once the deposit is paid",
+  "Your booking is confirmed (once you pay)",
+  "Your booking is confirmed - once you pay the deposit",
+  "Your booking is confirmed upon receipt of the deposit",
+  "Your booking is confirmed subject to payment of the deposit",
+  "Your booking is confirmed, subject to availability",
+  "Your booking is confirmed provided that you pay the deposit",
+  "Your booking is confirmed, provided that you pay the deposit",
+  "Please make sure your booking is confirmed before travelling.",
+  "You will receive an email saying your booking is confirmed.",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -298,6 +361,12 @@ const STILL_CONFIRMED = [
   "Once your booking is confirmed, we email you. Your booking is confirmed.",
   "Need to change it? Your booking is confirmed.",
   "Your booking is confirmed. Need to change it?",
+  "Booking is confirmed!",
+  "Thanks, Sam! Your booking is confirmed.",
+  "Great news, your booking is confirmed",
+  "Your booking is confirmed, if you need to cancel call us",
+  "Your reservation is confirmed for 7:30 PM",
+  "While We Were Young: booking confirmed",
 ];
 
 test("still on the form's URL: 'Your booking is confirmed' in place counts, conditional wording and questions don't", async () => {
@@ -319,6 +388,26 @@ test("still on the form's URL: 'Your booking is confirmed' that was there before
   addLine(t.window, CONFIRMED);
   t.onClick = () => { t.opened = t.clock.t; };
   assert.match((await outcome(t)).failed || "booked", /still on form/);
+});
+
+test("still on the form's URL: its line briefly shown twice doesn't count, a lasting second copy does", async () => {
+  for (const [lasting, starts] of [[false, [1000, 5000, 5100, 5200, 5300, 24500, 24700, 24900]], [true, [1000, 5000, 5200, 20000]]]) {
+    for (const start of starts) {
+      const t = setup();
+      t.wantClicks = 1;
+      addLine(t.window, CONFIRMED);
+      t.onClick = () => {
+        t.opened = t.clock.t;
+        t.clock.at(start, () => {
+          const copy = addLine(t.window, CONFIRMED);
+          if (!lasting) t.clock.at(390, () => copy.remove());
+        });
+      };
+      const r = await outcome(t);
+      if (lasting) assertBooked(r, `from ${start} ms`);
+      else assert.ok(r.failed, `booked, from ${start} ms`);
+    }
+  }
 });
 
 test("in-page navigation keeping the form's note on the page all along -> unclear, not booked", async () => {
@@ -388,6 +477,7 @@ function realBot(ctx) {
       window.document.addEventListener("click", (e) => { if (e.target.closest(COMPLETE)) s.clicks++; }, true);
       window.eval(CONTENT);
     },
+    bar: () => s.window.document.querySelector("#tablewatch-bar span").textContent,
     outcomes: () => events.filter((e) => e.type === "booked" || e.type === "failed"),
     planTargets: async (tab) => (await world.send({ op: "api", path: "/plan" }, tab)).data.checks.map((c) => c.target),
     interrupt: {
@@ -415,8 +505,10 @@ for (const way of ["in-page navigation", "full page load"]) {
       if (way === "full page load") s.open(ORIGIN + NEXT, WAIT_PAGE); else push(s.window, NEXT);
       await s.clock.run(4000);
       assert.deepEqual(s.outcomes(), [], "still waiting");
+      assert.match(s.bar(), WAITING);
       await s.interrupt[what]();
       await s.clock.run(5000);
+      assert.match(s.bar(), WAITING);
       assert.deepEqual(s.outcomes(), [], "still waiting");
       return s;
     };
