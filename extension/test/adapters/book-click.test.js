@@ -224,3 +224,74 @@ test("booking form appearing on a seating-page navigation without a URL change g
   assert.equal(completes, 1);
   assert.match(bot.outcome.booked, /\/booking\/view\/2/);
 });
+
+// ---------------------------------------------------------------- confirmation wording that was there before the click
+const NOTE = "Once your reservation is confirmed, cancel at least 24 hours ahead to avoid a fee.";
+const PLAIN = "Reservation confirmed by text message only.";  // nothing conditional about it: only `notes` tells
+function addNote(t, text = NOTE) {
+  const p = t.window.document.createElement("p");
+  p.textContent = `\n${text}\n`;
+  t.window.document.querySelector("form").after(p);
+}
+
+test("a restaurant note saying 'once your reservation is confirmed' is not a confirmation: form still there -> not booked", async () => {
+  for (const text of [NOTE, PLAIN]) {
+    const t = setup();
+    addNote(t, text);
+    await t.run();
+    assert.equal(t.bot.completeClicks, 1);
+    assert.match(t.bot.outcome.failed || JSON.stringify(t.bot.outcome), /still on form/, text);
+  }
+});
+
+test("the same note repeated on the page after the click is not a confirmation, in-page or after a page load", async () => {
+  const t = setup();
+  addNote(t, PLAIN);
+  t.btn.addEventListener("click", () => { t.window.history.pushState({}, "", "/booking/payment"); });
+  await t.run();
+  assert.match(t.bot.outcome.failed || JSON.stringify(t.bot.outcome), /unclear result/);
+
+  // the note's lines travel with the pending booking (content.js stores it), as JSON
+  const pending = JSON.parse(JSON.stringify(t.bot.pending));
+  const t2 = setup({ pending }, "https://www.opentable.com/booking/payment");
+  addNote(t2, PLAIN);
+  await t2.run();
+  assert.match(t2.bot.outcome.failed || JSON.stringify(t2.bot.outcome), /unclear result/);
+});
+
+test("with such a note, a real confirmation is still recognised: in-page (note kept or gone) and by URL", async () => {
+  for (const [what, confirm] of [
+    ["note kept", (w) => { const h = w.document.createElement("h1"); h.textContent = "\nReservation confirmed\n"; w.document.body.prepend(h); }],
+    ["note gone", (w) => { w.document.body.innerHTML = "<h1>You're all set!</h1>"; }],
+    ["by URL", (w) => w.history.pushState({}, "", "/booking/view/1")],
+  ]) {
+    const t = setup();
+    addNote(t);
+    t.btn.addEventListener("click", () => confirm(t.window));
+    await t.run();
+    assert.ok(t.bot.outcome.booked, `${what}: ${JSON.stringify(t.bot.outcome)}`);
+    assert.equal(t.bot.completeClicks, 1);
+  }
+});
+
+test("conditional wording never counts, even when it shows up or changes only after the click", async () => {
+  for (const line of [NOTE, `Note from restaurant: ${NOTE}`, "We'll email you when your booking is confirmed... After your reservation is confirmed you can add guests"]) {
+    const t = setup();
+    t.btn.addEventListener("click", () => addNote(t, line));
+    await t.run();
+    assert.match(t.bot.outcome.failed || JSON.stringify(t.bot.outcome), /still on form/, line);
+  }
+});
+
+test("a confirmation next to conditional wording on the same line, or repeating a line of the form, counts", async () => {
+  for (const [before, after] of [
+    ["", "Your reservation is confirmed. Once your reservation is confirmed, you can add guests."],
+    ["Reservation confirmed", "Reservation confirmed"],  // a step label on the form, then a second one as the heading
+  ]) {
+    const t = setup();
+    if (before) addNote(t, before);
+    t.btn.addEventListener("click", () => addNote(t, after));
+    await t.run();
+    assert.ok(t.bot.outcome.booked, after);
+  }
+});

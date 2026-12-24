@@ -108,8 +108,19 @@
   const findCompleteButton = () => document.querySelector(SEL_COMPLETE) ||
     [...document.querySelectorAll("button")].find((b) => /complete reservation/i.test(b.innerText || ""));
 
-  const confirmed = () => /confirm|\/booking\/view/i.test(location.pathname) ||
-    /you['’]re all set|reservation (is )?confirmed|booking confirmed/i.test(document.body.innerText || "");
+  // Lines of the page that read like a confirmation. The restaurant's own notes can too: don't count
+  // ones with a condition before the phrase ("Once your reservation is confirmed, ..."), nor lines the form already had before the
+  // click (completeBooking keeps those in `p.notes`), unless there are more of them now.
+  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed/gi;
+  const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
+  const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
+    .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !RE_CONDITIONAL.test(l.slice(0, m.index))));
+  function confirmed(p) {
+    if (/confirm|\/booking\/view/i.test(location.pathname)) return true;
+    const now = confirmedLines(), notes = (p && p.notes) || [];
+    const count = (list, line) => list.filter((l) => l === line).length;
+    return now.some((l) => count(now, l) > count(notes, l));
+  }
 
   // Does the booking page name the same restaurant? Its headings hold the name
   // ("You're almost done! / Some Restaurant").
@@ -207,11 +218,12 @@
 
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
+    p.notes = confirmedLines();
     if (!(await bot.confirming())) return;
     const formPath = location.pathname;
     button.click();
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
-    const done = await TW.waitFor(() => location.pathname !== formPath || confirmed(), CONFIRM_WAIT_MS);
+    const done = await TW.waitFor(() => location.pathname !== formPath || confirmed(p), CONFIRM_WAIT_MS);
     if (done) { await TW.sleep(1000); return afterClick(bot); }
     return bot.failed("clicked Complete but still on form - needs card/checkbox/login?");
   }
@@ -256,7 +268,7 @@
   }
 
   async function afterClick(bot) {
-    if (confirmed()) return bot.booked(location.href);
+    if (confirmed(bot.pending)) return bot.booked(location.href);
     const login = /authenticate|login|sign-?in/i.test(location.pathname);
     return bot.failed(login ? "OpenTable asked you to sign in / verify before booking - sign in again in the " +
                               "bot tab (it was NOT booked unless you get a confirmation email)"
