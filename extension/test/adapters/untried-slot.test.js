@@ -64,7 +64,7 @@ function setup(ctx) {
     await sleep(50);
     t.window.close();
   }
-  return { look, noSeating, open, events, st };
+  return { look, noSeating, open, events, st, world };
 }
 
 test("a slot that failed gives way to the next best one, and is tried again after the others", async (ctx) => {
@@ -101,4 +101,31 @@ test("a slot skipped for opening another restaurant's booking page gives way too
   await until(() => s.events.some((e) => e.type === "warn") && !s.st().pending, "the skip");
   t.window.close();
   assert.equal(await s.look(["19:00", "20:00"]), "20:00");
+});
+
+for (const [what, title, next] of [
+  ["an error page gives way too", "Something went wrong", "20:00"],
+  ["a block of the whole site says nothing about the slot: it stays first", "Access Denied", "19:00"],
+]) {
+  test(`booking page broken: ${what}`, async (ctx) => {
+    const s = setup(ctx);
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+    const t = s.open("booking-details.html", `${ORIGIN}/booking/details`, (d) => {
+      d.title = title;
+      d.body.innerHTML = `<h1>${title}</h1>`;
+    });
+    await until(() => s.events.some((e) => e.type === "reset"), "the reset");
+    t.window.close();
+    assert.equal(await s.look(["19:00", "20:00"]), next);
+  });
+}
+
+test("after an hour a failed slot is the best one again (the failure may have been temporary)", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  await s.noSeating();
+  const st = structuredClone(s.st());
+  st.tried.t["2026-12-20T19:00"] -= 61 * 60 * 1000;
+  await s.world.send({ op: "save", st }, 1);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
 });

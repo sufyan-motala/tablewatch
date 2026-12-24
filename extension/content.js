@@ -257,7 +257,7 @@
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
     const broken = r.found ? null : brokenPage(true);
-    if (!broken) forgetTried(c, r.slots);
+    if (r.found) forgetTried(c, r.slots);
     // In the window, not yet passed, closest to preferred first; slots that couldn't be booked last.
     const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
     const best = slots[0];
@@ -285,7 +285,9 @@
 
   // Slots given up on before the click (seating not accepted, wrong restaurant, ...), kept in st.tried as
   // { target: { when: epoch ms } }. Without this the slot closest to `preferred` would be picked again every
-  // round for as long as it's offered, and other acceptable ones never tried.
+  // round for as long as it's offered, and other acceptable ones never tried. Only for an hour: the failure
+  // may have been temporary, or the target's seating changed since.
+  const TRIED_MS = 60 * 60 * 1000;
   function markTried(p) {
     st.tried = st.tried || {};
     st.tried[p.target] = { ...st.tried[p.target], [p.slot]: Date.now() };
@@ -295,7 +297,7 @@
     const tried = (st.tried || {})[c.target] || {};
     for (const when of Object.keys(tried)) {
       const gone = when.slice(0, 10) === c.date && !offered.some((s) => s.when === when);
-      if (gone || when < st.plan.not_before) delete tried[when];
+      if (gone || when < st.plan.not_before || Date.now() - tried[when] > TRIED_MS) delete tried[when];
     }
   }
 
@@ -417,6 +419,7 @@
     if (st !== mine) return;
     if (st.pending) {
       const p = st.pending;
+      if (!reason.startsWith("blocked")) markTried(p);  // a block is about the whole site, not this slot
       st.pending = null;
       await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
                     message: `page broke before booking: ${reason}` });
