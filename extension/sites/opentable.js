@@ -109,13 +109,17 @@
   const findCompleteButton = () => document.querySelector(SEL_COMPLETE) ||
     [...document.querySelectorAll("button")].find((b) => /complete reservation/i.test(b.innerText || ""));
 
-  // Lines of the page that read like a confirmation. The restaurant's own notes can too: don't count
-  // ones with a condition before the phrase ("Once your reservation is confirmed, ..."), nor lines the form already had before the
-  // click (completeBooking keeps those in `p.notes`), unless there are more of them now. Nor ones where the condition comes
-  // right after ("A booking is confirmed once ...") or that ask ("Is your booking confirmed?").
-  const RE_CONFIRMED = /you['’]re all set|(?:reservation|booking) (?:is )?confirmed/gi;
-  const RE_CONDITIONAL = /\b(once|when|while|whether|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
-  const RE_CONDITION_NEXT = /^(?:\?| (?:only )?(?:once|when|after|if|unless|as soon as)\b)/i;
+  // Lines of the page that read like a confirmation. The restaurant's own notes can too, so these don't count:
+  // - a condition before the phrase ("Once your reservation is confirmed, ...") or right after it ("... is confirmed
+  //   once you pay"), or a question;
+  // - "booking is confirmed" in the middle of a sentence ("No booking is confirmed until ...", "make sure your booking
+  //   is confirmed");
+  // - lines the form already had before the click (completeBooking keeps those in `p.notes`), unless there are more
+  //   of them now.
+  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed|(?<=^|[^\p{L}\p{N}\s"'“‘(]\s*)(?:your )?booking is confirmed/giu;
+  const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
+  // After a comma or dash "if" and "when" usually start something new ("..., if you need to cancel, call us").
+  const RE_CONDITION_NEXT = /^(?:\?| (?:only )?(?:when|after|if|unless|until)\b|[\s,(–—-]+(?:only )?(?:once|as soon as|upon|subject to|provided|pending)\b)/i;
   const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !RE_CONDITIONAL.test(l.slice(0, m.index)) &&
       !RE_CONDITION_NEXT.test(l.slice(m.index + m[0].length))));
@@ -126,11 +130,18 @@
     return now.some((l) => count(now, l) > count(notes, l));
   }
 
-  // The click led to another page. Its confirmation can render well after the URL changed: give it time, as calling
-  // a real booking unclear means the target is watched again later and could be booked twice.
+  // After the click, once the page has changed. The confirmation can render well after the URL: give it time, as a
+  // real booking called unclear is watched again later and could be booked twice. It must hold for two looks in a
+  // row: while the page changes, a note of the form can briefly be there twice.
   async function readResult(bot) {
     const p = bot.pending;
-    await TW.waitFor(() => bot.pending !== p || confirmed(p), RESULT_WAIT_MS);
+    bot.ui(`waiting for the confirmation of ${p.target} ${p.slot}...`, "#ffd700");
+    let before = false;
+    await TW.waitFor(() => {
+      const now = confirmed(p), sure = now && before;
+      before = now;
+      return sure || bot.pending !== p;
+    }, RESULT_WAIT_MS);
     if (bot.pending === p) return afterClick(bot);
   }
 
