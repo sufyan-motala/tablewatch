@@ -67,8 +67,8 @@ function setup({ url = DETAILS, pending = {}, body } = {}) {
   const clock = makeClock();
   clock.install(window);
   if (body !== undefined) window.document.body.innerHTML = body;
-  const reports = [], bar = [];
-  const report = (r) => { reports.push({ ...r, t: clock.t }); };
+  const reports = [], bar = [], reportedAfterDrop = [];
+  const report = (r) => { reports.push({ ...r, t: clock.t }); if (bot.pending !== first) reportedAfterDrop.push(r); };
   const bot = {
     mode: "book", active: true, check: {},
     pending: { target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1`, restaurants: ["Some Restaurant"], ...pending },
@@ -80,7 +80,8 @@ function setup({ url = DETAILS, pending = {}, body } = {}) {
     rehearsed: async () => report({ rehearsed: true }),
     route: async () => report({ routed: window.location.pathname }),
   };
-  const t = { site, window, clock, bot, reports, bar, clicks: 0, clickedAt: null, limit: GIVE_UP_MS * 2, onClick() {} };
+  const first = bot.pending;
+  const t = { site, window, clock, bot, reports, reportedAfterDrop, bar, clicks: 0, clickedAt: null, limit: GIVE_UP_MS * 2, onClick() {} };
   // Delegated: counts a click on any Complete button, also one rendered later.
   window.document.addEventListener("click", (e) => {
     if (!e.target.closest(COMPLETE)) return;
@@ -227,14 +228,14 @@ for (const [way, open] of Object.entries(WAYS)) {
       ["it is a sign-in page", "/authenticate/login", () => {}],
       ["nothing shows", NEXT, () => {}],
     ]) {
-      test(`${way}: pending booking ${what} within a second of the URL change, ${ending} -> nothing reported, no error`, async () => {
+      test(`${way}: pending booking ${what} within a second of the URL change, ${ending} -> nothing reported from then on, no error`, async () => {
         const wrong = [];
         for (const ms of [0, 100, 300, 500, 700, 900, 990]) {
           const t = open((t, at) => { at(ms, () => { t.bot.pending = next; }); end(t, at); }, { to });
           try { await t.run(); } catch (e) { wrong.push(`${ms} ms: threw ${e.message}`); }
-          // A freshly loaded page may have been reported before the booking went, while it was still pending.
-          const bad = t.reports.filter((r) => way === "in-page navigation" || r.t >= t.opened + ms || !r.booked && !SIGN_IN.test(r.failed));
-          if (bad.length || t.reports.length > 1) wrong.push(`${ms} ms: ${JSON.stringify(t.reports)}`);
+          // The outcome may have been reported before the booking went, while it was still pending; never after.
+          const bad = t.reports.filter((r) => r.t > t.opened + ms || !r.booked && !SIGN_IN.test(r.failed));
+          if (bad.length || t.reportedAfterDrop.length || t.reports.length > 1) wrong.push(`${ms} ms: ${JSON.stringify(t.reports)}`);
           assert.equal(t.clicks, t.wantClicks);
         }
         assert.deepEqual(wrong, []);
@@ -397,6 +398,8 @@ const NOT_CONFIRMED = [
   "Upon payment of the deposit, your booking is confirmed.",
   "Subject to availability, your booking is confirmed.",
   "Provided the deposit is paid, your booking is confirmed.",
+  "Reservation Confirmed Once You Pay The Deposit",
+  "RESERVATION CONFIRMED ONCE YOU PAY THE DEPOSIT",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -419,7 +422,65 @@ const STILL_CONFIRMED = [
   "Your reservation is confirmed until 7:45 PM, then the table is released",
   "Your reservation is confirmed - once you arrive, check in with the host",
   "Reservation confirmed, pending charges will drop off your card in 3 days",
+  "Reservation confirmed When you arrive, ask for the host.",
+  "Reservation Confirmed When you arrive, ask for the host.",
+  "RESERVATION CONFIRMED If you need to cancel, call us.",
+  "Reservation confirmed When Sam arrives, ask for the host.",
+  "You're all set Once you arrive, check in with the host.",
+  "Your booking is confirmed After you arrive, check in with the host.",
 ];
+
+// The confirmation shows only for a moment, then the page moves on: it was booked all the same.
+const goHome = (t) => { push(t.window, "/"); t.window.document.body.innerHTML = "<h1>Find your table</h1>"; };
+for (const [what, end] of [
+  ["the text goes away", (t, el) => el.remove()],
+  ["the page moves home", goHome],
+]) {
+  test(`still on the form's URL: confirmation text, 1.5 s later ${what} -> booked`, async () => {
+    for (const ms of [0, 100, 300, 1000, 5000, 5250]) {
+      const t = setup();
+      t.wantClicks = 1;
+      t.onClick = () => {
+        t.opened = t.clock.t;
+        t.clock.at(ms, () => { const el = addLine(t.window, "Reservation confirmed", "h1"); t.clock.at(1500, () => end(t, el)); });
+      };
+      const r = await outcome(t);
+      assertBooked(r, `text after ${ms} ms`);
+      assert.ok(r.after < ms + 1500, `text after ${ms} ms: reported only after ${r.after} ms`);
+    }
+  });
+}
+
+test("in-page navigation to a page with the text, home 1.5 s later -> booked", async () => {
+  for (const ms of [0, 100, 300, 5000, 5250]) {
+    const t = setup();
+    t.wantClicks = 1;
+    t.onClick = () => t.clock.at(ms, () => {
+      t.opened = t.clock.t;
+      push(t.window, NEXT);
+      addLine(t.window, "Reservation confirmed", "h1");
+      t.clock.at(1500, () => goHome(t));
+    });
+    assertBooked(await outcome(t), `URL after ${ms} ms`);
+  }
+});
+
+test("a confirmation URL needs one look: home 1.2 s (or 450 ms) later -> booked, with the confirmation's link", async () => {
+  for (const stay of [1200, 450]) {
+    for (const ms of [0, 100, 300, 5000, 5250]) {
+      const t = setup();
+      t.wantClicks = 1;
+      t.onClick = () => t.clock.at(ms, () => {
+        t.opened = t.clock.t;
+        push(t.window, "/booking/confirmation");
+        t.clock.at(stay, () => goHome(t));
+      });
+      const r = await outcome(t);
+      assertBooked(r, `URL after ${ms} ms, for ${stay} ms`);
+      assert.equal(r.booked, `${ORIGIN}/booking/confirmation`);
+    }
+  }
+});
 
 test("still on the form's URL: 'Your booking is confirmed' in place counts, conditional wording and questions don't", async () => {
   let t = setup();

@@ -123,33 +123,42 @@
   // reservation confirmed" and "Reservation confirmed until 7:45 PM" are real, and missing one risks a second booking.
   const RE_BOOKING_CONDITIONAL = /\b(upon|subject to|provided)\b[^.!?]*$/i;
   const RE_BOOKING_CONDITION_NEXT = /^(?: (?:after|until)\b|[\s,(–—-]+(?:only (?:once|when|after|if|upon)|once|as soon as|upon|subject to|provided|pending)\b)/i;
+  // "Reservation confirmed When you arrive, ...": a capital starts a new sentence, except in a title ("Reservation
+  // Confirmed Once You Pay").
+  const newSentence = (phrase, next) => /^ \p{Lu}\p{Ll}/u.test(next) &&
+    !(/\p{Lu}\p{Ll}+$/u.test(phrase) && /^ \S+ \p{Lu}/u.test(next));
   function confirms(line, m) {
-    const before = line.slice(0, m.index), next = line.slice(m.index + m[0].length);
+    const before = line.slice(0, m.index), rest = line.slice(m.index + m[0].length);
+    const next = newSentence(m[0], rest) ? "" : rest;
     if (RE_CONDITIONAL.test(before) || RE_CONDITION_NEXT.test(next)) return false;
     return !/booking is/i.test(m[0]) || !(RE_BOOKING_CONDITIONAL.test(before) || RE_BOOKING_CONDITION_NEXT.test(next));
   }
   const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => confirms(l, m)));
+  const confirmedUrl = () => /confirm|\/booking\/view/i.test(location.pathname);
   function confirmed(p) {
-    if (/confirm|\/booking\/view/i.test(location.pathname)) return true;
+    if (confirmedUrl()) return true;
     const now = confirmedLines(), notes = (p && p.notes) || [];
     const count = (list, line) => list.filter((l) => l === line).length;
     return now.some((l) => count(now, l) > count(notes, l));
   }
 
-  // Wait for a confirmation that holds for two looks in a row (while the page changes, a note of the form can briefly
-  // be there twice), or for `stop()`.
-  async function waitConfirmed(p, ms, stop) {
+  // Wait for a confirmation: "confirmed" at once on a confirmation URL, else when the text holds for two looks in a row
+  // (while the page changes, a note of the form can briefly be there twice). "stopped" if `stop()` or the pending
+  // booking is gone, null if the time is up.
+  async function waitConfirmed(bot, p, ms, stop = () => false) {
     let before = false;
-    const done = await TW.waitFor(() => {
-      const now = confirmed(p), sure = now && before;
+    const look = () => {
+      if (bot.pending !== p) return "stopped";
+      const now = confirmed(p), sure = now && (before || confirmedUrl());
       before = now;
-      return sure || stop();
-    }, ms);
-    if (done) return true;
+      return sure ? "confirmed" : stop() ? "stopped" : null;
+    };
+    const result = (await TW.waitFor(look, ms)) || look();
+    if (result || !before) return result;
     // Only there at the end (or Chrome slowed this tab's timers): look twice here too.
-    if (confirmed(p)) await TW.sleep(1000);
-    return stop() || confirmed(p);
+    await TW.sleep(1000);
+    return look();
   }
 
   // After the click, once the page has changed. The confirmation can render well after the URL: give it time, as a
@@ -157,8 +166,9 @@
   async function readResult(bot, p) {
     if (bot.pending !== p) return;
     bot.ui(`waiting for the confirmation of ${p.target} ${p.slot}...`, "#ffd700");
-    await waitConfirmed(p, RESULT_WAIT_MS, () => bot.pending !== p);
-    if (bot.pending === p) return afterClick(bot);
+    const result = await waitConfirmed(bot, p, RESULT_WAIT_MS);
+    if (result === "confirmed") return bot.booked(location.href);
+    if (!result) return notConfirmed(bot);
   }
 
   // Does the booking page name the same restaurant? Its headings hold the name
@@ -262,8 +272,10 @@
     const formPath = location.pathname;
     button.click();
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
-    const done = await waitConfirmed(p, CONFIRM_WAIT_MS, () => location.pathname !== formPath);
-    if (done) { await TW.sleep(1000); return readResult(bot, p); }
+    // Report it right away: the page may move on, and the confirmation with it.
+    const result = await waitConfirmed(bot, p, CONFIRM_WAIT_MS, () => location.pathname !== formPath);
+    if (result === "confirmed") return bot.booked(location.href);
+    if (result === "stopped") return readResult(bot, p);
     return bot.failed("clicked Complete but still on form - needs card/checkbox/login?");
   }
 
@@ -306,8 +318,7 @@
     return followNavigation(bot, p, location.pathname, "selected seating but no booking form opened");
   }
 
-  async function afterClick(bot) {
-    if (confirmed(bot.pending)) return bot.booked(location.href);
+  async function notConfirmed(bot) {
     const login = /authenticate|login|sign-?in/i.test(location.pathname);
     return bot.failed(login ? "OpenTable asked you to sign in / verify before booking - sign in again in the " +
                               "bot tab (it was NOT booked unless you get a confirmation email)"
