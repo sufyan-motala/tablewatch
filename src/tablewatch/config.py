@@ -44,6 +44,11 @@ def _parse_time(value) -> time:
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise ValueError(f"bad time {value!r}, expected HH:MM")
     if isinstance(value, int):  # YAML 1.1 reads an unquoted 19:30 as base-60 1170: accepted when it fits a day
+        # 1-59 never comes from HH:MM (1:00 is 60, and YAML leaves 0:17 as text): it's a bare hour, `17` for
+        # 17:00, which used to become 00:17 and move the whole booking window.
+        if 0 < value < 60:
+            hint = f'like "{value:02d}:00"' if value < 24 else 'as "HH:MM"'
+            raise ValueError(f"got {value}, which isn't a time; write it {hint}")
         if 0 <= value < 24 * 60:
             return time(value // 60, value % 60)
         hint = f' like "{value // 60}:{value % 60:02d}"' if 60 <= value < 3600 else ' as "HH:MM"'

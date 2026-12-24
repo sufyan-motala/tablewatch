@@ -18,6 +18,7 @@ settings:
 # Rules (all checked at startup; a bad value stops the program with a message naming the field):
 #  - Quote every time: "19:30". YAML reads an unquoted 19:30 as the number 1170;
 #    the program tolerates that only when it fits in a day, and rejects 25:00 (1500) with a "quote it" message.
+#    A bare hour (17) is rejected too: write "17:00".
 #  - party_size, poll_interval_seconds, jitter_seconds, next_days and release numbers are whole numbers
 #    (3 or "3"); 2.5 and true/false are rejected. page_gap_seconds is [min, max] whole seconds, min <= max.
 #  - earliest must not be after latest (equal = one exact time); preferred must lie between them (inclusive).
