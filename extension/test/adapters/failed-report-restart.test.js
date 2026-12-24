@@ -20,14 +20,15 @@ const plan = { mode: "rehearse", not_before: "", page_gap_ms: [60000, 60000], ro
 
 // Runs `outcome(bot)` once the check finds a table, and holds the first save it makes: before background.js
 // gets it ("request"), or its answer on the way back ("answer").
-function open(ctx, outcome, hold) {
+function open(ctx, outcome, hold, server = {}) {
   const events = [];
   let armed = false, release = null, startHeld = null;
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, origin: ORIGIN, unsent: [], plan, idx: 0, expect: 0 } } },
-    tabs: [{ id: 1, url: PAGE }],
+    tabs: [{ id: 1, url: PAGE }, { id: 2, url: `${ORIGIN}/` }],
     server: async (p, body) => {
       if (p === "/plan") return { ...plan, checks: [] };
+      if (p === "/event" && server.down) throw new Error("down");
       if (p === "/event") events.push(body);
       return { ok: true };
     },
@@ -136,3 +137,63 @@ for (const hold of ["request", "answer"]) {
     assert.deepEqual(t.world.store.inflight || [], [], "the target is not held");
   });
 }
+
+// Only Stop, no new Start: background.js reports it. Nothing was clicked, so nothing may be held.
+const nothingHeld = async (t) => {
+  assert.deepEqual(t.world.store.inflight || [], [], "the target is not held");
+  assert.deepEqual(t.world.store.owed || [], [], "nothing queued");
+};
+for (const [what, outcome] of [
+  ["a failed booking", (bot) => bot.failed("no table")],
+  ["a page that broke before booking", (bot) => bot.handleBroken("blocked")],
+]) for (const hold of ["request", "answer"]) {
+  test(`Stop during the save of ${what} (${hold} held): "book it manually", target not held`, async (ctx) => {
+    const t = open(ctx, outcome, hold);
+    await until(t.held, "the save");
+    await t.stop();
+    t.release();
+    await until(() => t.of("failed").length, "the failed report");
+    await sleep(50);
+    const [ev, ...more] = t.of("failed");
+    assert.equal(more.length, 0, "reported once");
+    assert.equal(ev.target, "t");
+    assert.equal(ev.slot, SLOT);
+    assert.equal(ev.unknown, undefined, "never clicked, so not 'check your reservations'");
+    assert.equal(ev.late, true, "must not undo Stop");
+    assert.doesNotMatch(t.text(), /check your reservations/);
+    assert.equal(t.world.store.bot, null, "still stopped");
+    await nothingHeld(t);
+  });
+}
+
+test("Start in another tab during the save of a failed booking: not held in the new tab's plan", async (ctx) => {
+  const t = open(ctx, (bot) => bot.failed("no table"), "request");
+  await until(t.held, "the save");
+  await t.world.send({ op: "start", origin: ORIGIN }, 2);
+  t.release();
+  await until(() => t.of("failed").length, "the failed report");
+  assert.equal(t.of("failed")[0].unknown, undefined);
+  assert.equal(t.world.store.bot.tabId, 2, "the new tab stays the bot");
+  await nothingHeld(t);
+});
+
+test("Stop during the save of a failed booking, server down: not kept for a stale alert later", async (ctx) => {
+  const server = {};
+  const t = open(ctx, (bot) => bot.failed("no table"), "request", server);
+  await until(t.held, "the save");
+  await t.stop();
+  server.down = true;
+  t.release();
+  await until(() => /couldn't book/.test(t.text()), "the bar");
+  await nothingHeld(t);
+  server.down = false;
+  await t.world.alarm();
+  assert.equal(t.of("failed").length, 0);
+});
+
+test("a \"failed\" that doesn't say whether it was clicked is still held as unknown", async (ctx) => {
+  const t = open(ctx, () => {}, "request");
+  await t.world.send({ op: "settle", ev: { type: "failed", target: "t", slot: SLOT } }, 1);
+  assert.equal(t.of("failed")[0].unknown, true);
+  assert.equal(t.world.store.inflight[0].pending.target, "t");
+});
