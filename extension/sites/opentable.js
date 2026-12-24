@@ -108,8 +108,8 @@
   const findCompleteButton = () => document.querySelector(SEL_COMPLETE) ||
     [...document.querySelectorAll("button")].find((b) => /complete reservation/i.test(b.innerText || ""));
 
-  // Lines of the page that read like a confirmation. The restaurant's own notes can too: never count
-  // conditional ones ("Once your reservation is confirmed, ..."), nor lines the form already had before the
+  // Lines of the page that read like a confirmation. The restaurant's own notes can too: don't count
+  // ones with a condition before the phrase ("Once your reservation is confirmed, ..."), nor lines the form already had before the
   // click (completeBooking keeps those in `p.notes`), unless there are more of them now.
   const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed/gi;
   const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
