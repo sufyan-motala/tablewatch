@@ -27,9 +27,10 @@ function makeClock() {
   let timers = [];
   const clock = {
     get t() { return now - start; },
+    throttle: 0,  // least delay of the page's timers, as in a background tab; the script's own at() is exempt
     at(ms, fn, owner = null) { timers.push({ id: ++seq, at: now + Math.max(0, Number(ms) || 0), fn, owner }); return seq; },
     install(window) {
-      window.setTimeout = (fn, ms, ...a) => clock.at(ms, () => fn(...a), window);
+      window.setTimeout = (fn, ms, ...a) => clock.at(Math.max(Number(ms) || 0, clock.throttle), () => fn(...a), window);
       window.clearTimeout = (id) => { timers = timers.filter((t) => t.id !== id); };
       window.Date.now = () => now;
       window.performance.now = () => now - start;
@@ -79,7 +80,7 @@ function setup({ url = DETAILS, pending = {}, body } = {}) {
     rehearsed: async () => report({ rehearsed: true }),
     route: async () => report({ routed: window.location.pathname }),
   };
-  const t = { site, window, clock, bot, reports, bar, clicks: 0, clickedAt: null, onClick() {} };
+  const t = { site, window, clock, bot, reports, bar, clicks: 0, clickedAt: null, limit: GIVE_UP_MS * 2, onClick() {} };
   // Delegated: counts a click on any Complete button, also one rendered later.
   window.document.addEventListener("click", (e) => {
     if (!e.target.closest(COMPLETE)) return;
@@ -91,10 +92,10 @@ function setup({ url = DETAILS, pending = {}, body } = {}) {
     let done = false, error = null;
     const p = site.routeBooking(bot);
     Promise.resolve(p).then(() => { done = true; }, (e) => { done = true; error = e; });
-    await clock.run(GIVE_UP_MS * 2, () => done);
+    await clock.run(t.limit, () => done);
     if (error) throw error;
     assert.ok(done, "routeBooking never ended");
-    await clock.run(GIVE_UP_MS);  // anything reported afterwards would be a second report
+    await clock.run(t.limit / 2);  // anything reported afterwards would be a second report
     return reports[0];
   };
   return t;
@@ -127,6 +128,12 @@ async function outcome(t) {
   assert.equal(t.reports.length, 1, `exactly one report: ${JSON.stringify(t.reports)}`);
   assert.equal(t.clicks, t.wantClicks, "Complete clicks");
   return { ...r, after: r.t - t.opened };
+}
+// A background tab: every timer of the page fires at least a minute after it was set.
+function throttled(t) {
+  t.clock.throttle = 60000;
+  t.limit = 60 * 60000;
+  return t;
 }
 const assertBooked = (r, what = "") => assert.ok(r.booked, `${what}: not booked: ${JSON.stringify(r)}`);
 const assertUnclear = (r, what = "") => assert.match(r.failed || JSON.stringify(r), UNCLEAR, what);
@@ -210,6 +217,41 @@ for (const [way, open] of Object.entries(WAYS)) {
       });
     }
   }
+
+  // "right after the URL changes": the first second, whatever the page goes on to show.
+  for (const [what, next] of [["dropped", null], ["replaced", { target: "u", slot: "2099-01-03T19:30", restaurants: ["Other"], clicked: false }]]) {
+    for (const [ending, to, end] of [
+      ["the text is already there", NEXT, (t) => addLine(t.window, "Reservation confirmed", "h1")],
+      ["the text shows later", NEXT, (t, at) => at(1500, () => addLine(t.window, "Reservation confirmed", "h1"))],
+      ["it is a confirmation URL", "/booking/view/1", () => {}],
+      ["it is a sign-in page", "/authenticate/login", () => {}],
+      ["nothing shows", NEXT, () => {}],
+    ]) {
+      test(`${way}: pending booking ${what} within a second of the URL change, ${ending} -> nothing reported, no error`, async () => {
+        const wrong = [];
+        for (const ms of [0, 100, 300, 500, 700, 900, 990]) {
+          const t = open((t, at) => { at(ms, () => { t.bot.pending = next; }); end(t, at); }, { to });
+          try { await t.run(); } catch (e) { wrong.push(`${ms} ms: threw ${e.message}`); }
+          // A freshly loaded page may have been reported before the booking went, while it was still pending.
+          const bad = t.reports.filter((r) => way === "in-page navigation" || r.t >= t.opened + ms || !r.booked && !SIGN_IN.test(r.failed));
+          if (bad.length || t.reports.length > 1) wrong.push(`${ms} ms: ${JSON.stringify(t.reports)}`);
+          assert.equal(t.clicks, t.wantClicks);
+        }
+        assert.deepEqual(wrong, []);
+      });
+    }
+  }
+
+  // ---------------------------------------------------------------- throttled background tab
+  test(`${way}, throttled tab: a confirmation rendered during the wait -> booked, once`, async () => {
+    for (const ms of [0, 1000, 5000, 14000]) {
+      assertBooked(await outcome(throttled(open((t, at) => at(ms, () => addLine(t.window, CONFIRMED, "h1"))))), `after ${ms} ms`);
+    }
+  });
+
+  test(`${way}, throttled tab: no confirmation -> one 'unclear result'`, async () => {
+    assertUnclear(await outcome(throttled(open(() => {}))));
+  });
 
   // ---------------------------------------------------------------- 3. wording
   test(`${way}: every confirmation wording is recognised when it renders late`, async () => {
@@ -352,6 +394,9 @@ const NOT_CONFIRMED = [
   "Your booking is confirmed, provided that you pay the deposit",
   "Please make sure your booking is confirmed before travelling.",
   "You will receive an email saying your booking is confirmed.",
+  "Upon payment of the deposit, your booking is confirmed.",
+  "Subject to availability, your booking is confirmed.",
+  "Provided the deposit is paid, your booking is confirmed.",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -367,6 +412,13 @@ const STILL_CONFIRMED = [
   "Your booking is confirmed, if you need to cancel call us",
   "Your reservation is confirmed for 7:30 PM",
   "While We Were Young: booking confirmed",
+  "Newcastle upon Tyne: reservation confirmed",
+  "The Dirty Duck, Stratford-upon-Avon: booking confirmed",
+  "Based on the details provided, your reservation is confirmed",
+  "Subject to our cancellation policy, your reservation is confirmed for 7:30 PM",
+  "Your reservation is confirmed until 7:45 PM, then the table is released",
+  "Your reservation is confirmed - once you arrive, check in with the host",
+  "Reservation confirmed, pending charges will drop off your card in 3 days",
 ];
 
 test("still on the form's URL: 'Your booking is confirmed' in place counts, conditional wording and questions don't", async () => {
@@ -379,6 +431,29 @@ test("still on the form's URL: 'Your booking is confirmed' in place counts, cond
     t.wantClicks = 1;
     t.onClick = () => { t.opened = t.clock.t; t.clock.at(5000, () => addLine(t.window, text)); };
     assert.match((await outcome(t)).failed || "booked", /still on form/, text);
+  }
+});
+
+test("still on the form's URL, throttled tab: a confirmation rendered during the wait -> booked, once; none -> 'still on form', once", async () => {
+  for (const ms of [0, 1000, 5000, 14000, null]) {
+    const t = throttled(setup());
+    t.wantClicks = 1;
+    t.onClick = () => { t.opened = t.clock.t; if (ms !== null) t.clock.at(ms, () => addLine(t.window, CONFIRMED, "h1")); };
+    const r = await outcome(t);
+    if (ms === null) assert.match(r.failed || "booked", /still on form/);
+    else assertBooked(r, `after ${ms} ms`);
+  }
+});
+
+test("throttled tab: the URL changes some time after the click, then the text -> booked, once", async () => {
+  for (const [url, text] of [[3000, 3000], [3000, 8000], [10000, 20000]]) {
+    const t = throttled(setup());
+    t.wantClicks = 1;
+    t.onClick = () => {
+      t.clock.at(url, () => { t.opened = t.clock.t; push(t.window, NEXT); });
+      t.clock.at(text, () => addLine(t.window, CONFIRMED, "h1"));
+    };
+    assertBooked(await outcome(t), `URL after ${url} ms, text after ${text} ms`);
   }
 });
 
