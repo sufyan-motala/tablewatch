@@ -66,7 +66,9 @@
       try { u = new URL(a.href, location.origin); } catch { continue; }
       if (u.origin !== location.origin) continue;
       const path = u.pathname.replace(/\/$/, "");
-      if (path && !path.startsWith(pagePath()) && !/^\/booking\b/.test(path)) return path;
+      // This page or below it. Whole segments only: /r/nobu-malibu is not part of /r/nobu.
+      const here = path === pagePath() || path.startsWith(pagePath() + "/");
+      if (path && !here && !/^\/booking\b/.test(path)) return path;
     }
     return null;
   }
