@@ -344,6 +344,26 @@ const books = (html) => test(`books: ${html}`, async () => {
   "24-hour cancellation policy. $50 per person will be charged, non-refundable.",
   "Dinner is $95. 24-hour cancellation policy. $95 per person will be charged.",
   "Cancellation policy. $50 per person will be charged.",
+  // "we bill / debit your card"
+  "We will debit your card $95 now",
+  "We'll bill your card $95 per person.",
+  "By booking you authorize us to debit your card $95.",
+  "We will bill you $95 at booking.",
+  "OpenTable bills your card $95 now.",
+  "We will deduct $95 from your card today.",
+  // "no tickets" excuses only itself
+  "No tickets required, but your card will be charged $95 per person.",
+  "You don't need to buy tickets, a $50 deposit is due now.",
+  "You don't need to buy tickets until you confirm.",
+  "No tickets, no reservation: tickets required.",
+  // a party-size fee doesn't cover the price of the booking
+  "You will be charged $95 per person and changes to party size within 24 hours will be charged $25.",
+  "Changes to party size will be charged $25 and your card will be charged $95 per person.",
+  "Changes to party size within 24 hours will be charged $25 per person at booking.",
+  "You will be charged $95 per person even if you change your party size.",
+  "You will be charged $95 per person, changes to party size are not allowed.",
+  "Your card will be charged $95 per person, based on your party size.",
+  "If you change your party size, we will adjust the $95 per person you are charged and your card will be charged $95.",
 ].forEach(blocks);
 
 // The final button itself, relabelled.
@@ -379,6 +399,15 @@ blocks(`${CARD}<p>Prix fixe $65 per person, paid at booking</p>`);
 blocks(`${CARD}<p>Prix fixe menu: $130 for 2 guests</p>`);
 blocks(`${CARD}<p>Prix fixe $130.00 for 2 guests</p>`);
 blocks(`${CARD}<p>$130 prix fixe menu for 2 guests</p>`);
+
+// A corkage or cake fee explains only its own amount, and "no tickets" explains none.
+blocks(`${CARD}<p>Corkage: $35 per bottle</p><p>$95 per person</p>`);
+blocks(`${CARD}<p>$95 per person, corkage $35 per bottle</p>`);
+blocks(`${CARD}<p>$95 per person, corkage included</p>`);
+blocks(`${CARD}<p>$95 per person corkage included</p>`);
+blocks(`${CARD}<p>$95 per person plus $5 cake fee</p>`);
+blocks(`${CARD}<p>Cake decorating class $95 per person</p>`);
+blocks(`${CARD}<p>No tickets required</p><p>$95 per person</p>`);
 
 // ---------------------------------------------------------------- ordinary reservations and card holds
 [
@@ -655,6 +684,40 @@ blocks(`${CARD}<p>$130 prix fixe menu for 2 guests</p>`);
   `${CARD}<p>Menu price: $95</p><p>A $25 no-show fee applies.</p>`,
   `${CARD}<p>Price: $31 to $50</p><p>Cancellation fee may apply</p>`,
   `${CARD}<p>Price: $95 per person</p><p>You will only be charged if you no-show.</p>`,
+  // no tickets
+  "No tickets required",
+  "No ticket is needed for this reservation.",
+  "Tickets are not required.",
+  "You don't need to buy tickets",
+  "You do not need a ticket.",
+  "You do not need to purchase tickets in advance.",
+  "This isn't a ticketed event.",
+  // a fee for changing the party size
+  "Changes to party size within 24 hours will be charged $25",
+  "Changes to your party size within 24 hours will be charged $25 per person.",
+  "Party size reductions within 24 hours will be charged $25 per guest.",
+  "Within 24 hours, changes to party size will be charged $25.",
+  "Changes to party size and cancellations within 24 hours will be charged $25.",
+  "If you reduce your party size within 24 hours, you will be charged $25 per person.",
+  "A $25 fee will be charged if your party size changes within 24 hours.",
+  "You will be charged $25 per person for changes to party size within 24 hours.",
+  `${CARD}<p>Changes to party size within 24 hours will be charged $25</p>`,
+  // a card form and an extra paid at the restaurant
+  `${CARD}<p>Corkage: $35 per bottle</p>`,
+  `${CARD}<p>Corkage fee is CA$35</p>`,
+  `${CARD}<p>Corkage (750ml): $35</p>`,
+  `${CARD}<div>Corkage</div><div>$35.00</div>`,
+  `${CARD}<p>$35 corkage per bottle, $70 per magnum</p>`,
+  `${CARD}<p>Cake cutting fee: $5 per person</p>`,
+  `${CARD}<p>Cake fee $5 per person</p>`,
+  `${CARD}<p>A $5 per person cake fee applies.</p>`,
+  `${CARD}<p>$5 per person for outside cakes</p>`,
+  // near "we bill / debit your card"
+  "If you no-show, we will debit your card $25 per person.",
+  "We will bill your card $25 for late cancellations.",
+  "We will not debit your card today.",
+  "Your $10 reward is applied to your final bill.",
+  "Credit and debit cards accepted now",
 ].forEach(books);
 
 test("books: a hidden block next to the app's root element doesn't make the site's header count", async () => {

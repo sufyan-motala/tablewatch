@@ -258,7 +258,7 @@
   //  - RE_CHARGE (no word on when) is excused by a no-show / cancellation condition, a card hold, a
   //    minimum spend or paying at the restaurant;
   //  - a card form alone is a normal hold. With an amount and nothing on the page explaining either, it blocks
-  //    (a discount or a menu's price per person explains itself);
+  //    (a discount, a menu's price per person or a corkage or cake fee explains itself);
   //    "Price: $190" is only explained by saying when the card is charged, not by "Cancellation fee may apply".
   // Patterns run on plain(): lower case, no accents, straight apostrophes.
   const plain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'")
@@ -271,7 +271,9 @@
   const AT_BOOKING = String.raw`(?:at|upon|on) (?:the )?(?:time of )?(?:booking|reservation|purchase|checkout)\b`;
   const TO_BOOK = String.raw`(?:to|in order to|pour) (?:reserve|book|secure|confirm|complete|hold|guarantee|reserver|confirmer|garantir)`;
   const MONEY = String.raw`(?:advance |full |partial |up ?front |immediate )?(?:deposits?|pre-?payments?|payments?|charges?)`;
-  const CHARGED = String.raw`(?:charged?|billed|debited|deducted|debitee?s?|facturee?s?|prelevee?s?)`;
+  // "bill" and "debit" only as verbs: "we will debit your card", not "your final bill" or "debit cards".
+  const WE_BILL = String.raw`(?<=\b(?:we|will|may|to|we'll) (?:(?:then|also|now|automatically|immediately) )?)(?:(?:bill|debit)(?= (?:you|your|the|this|an?|[a-z]{0,3}[$€£\d]))|deduct(?= .{0,40}\bfrom (?:your|the) (?:credit |debit |bank )?card\b))|\b(?:bills|debits)(?= (?:you|your)\b)`;
+  const CHARGED = String.raw`(?:${WE_BILL}|charged?|billed|debited|deducted|debitee?s?|facturee?s?|prelevee?s?)`;
   const ACOMPTE = String.raw`(?:acomptes?|arrhes|depots?|pre-?paiements?|paiements?|frais|montants?)`;
 
   const COST = String.raw`(?:costs?|prices?|fees?|amounts?|sum|value)`;
@@ -303,6 +305,15 @@
     String.raw`\b(?:aucuns?|aucune|pas de|pas d'|sans) ${ACOMPTE}(?: (?:ou|ni) ${ACOMPTE})*(?: (?:n'est|ne ser(?:a|ont)|n'est pas))?(?: (?:requis|exige|necessaire|du|${CHARGED}))?(?: ${NOW})?`,
     String.raw`\b${ACOMPTE} non (?:requis|exige|necessaire)`,
     String.raw`\b(?:ne |n')\w+ (?:pas|jamais) (?:etre )?${CHARGED}(?! (?:avant|plus de))(?: ${NOW})?`,
+  ], "g");
+
+  // "No tickets required", "You don't need to buy tickets". Kept apart from REASSURANCE: it says nothing about
+  // the card, so it doesn't explain an amount next to a card form.
+  const NO_TICKETS = rx([
+    String.raw`\b(?:no|zero) tickets?(?: (?:is|are))? (?:required|needed|necessary)\b(?! ${UNTIL})`,
+    String.raw`\btickets?(?: (?:is|are))?(?: not|n't) (?:required|needed|necessary)\b(?! ${UNTIL})`,
+    String.raw`(?:\bnot|n't|\bnever) (?:need|have|required?)(?: to (?:buy|purchase|select|choose|reserve|book|have))? (?:an?y? )?tickets?\b(?! ${UNTIL})`,
+    String.raw`n't an? ticketed\b`,
   ], "g");
 
   const RE_CHARGE_NOW = rx([
@@ -352,7 +363,14 @@
   const LATE_FEE = String.raw`(?!.*\b(?:kept|keep|lost|already|was|were)\b)(?=.{0,80}\b(?:fee|penalty|${CHARGED})\b|[.!]?$| (?:and|or) )`;
   // "Less than 24 hours notice will be charged $25", not "Bookings made with less than 24 hours notice ...".
   const SHORT_NOTICE = String.raw`(?<!\b(?:book|reserv|made|mak|order)[a-z]*\b.{0,60})\b(?:(?:less|fewer) than|under|without) (?:at least )?[a-z\d-]+[- ](?:hours?|hrs?|days?)'?s? (?:of |advance |prior )?notice\b`;
+  // A fee for changing the party size late: "Changes to party size within 24 hours will be charged $25". Not when
+  // the sentence charges something else before it, or after an "and": "$95 is charged and changes to party size ...".
+  const PARTY_SIZE = String.raw`(?:(?:party|group) size|number of (?:guests|people|diners))`;
+  const PARTY_CHANGE = String.raw`(?:(?:chang(?:es?|ed|ing)|reduc(?:es?|ed|ing|tions?)|decreas(?:es?|ed|ing)|modif(?:y|ied|ying|ications?)|lower(?:ed|ing)?) (?:(?:to|in|of|the|your) )*${PARTY_SIZE}|${PARTY_SIZE} (?:(?:is|has|was) )?(?:chang|reduc|reduction|decreas|modif|lower|drop)[a-z]*)\b`;
+  const NOT_ALSO_CHARGED = String.raw`(?!.*\b(?:and|but) (?:you|your|we|the|an?)\b.*\b(?:${CHARGED})\b)`;
   const RE_HOLD = rx([
+    String.raw`^(?:(?!${PRICE}|\b${CHARGED}\b|\bno\b).)*?\b${PARTY_CHANGE}${NOT_ALSO_CHARGED}(?:(?!\b(?:charg|bill|but|you|your|card|experience|menu)|[,;:]).){0,50}? (?:(?:is|are|(?:will|may|can) be) (?:automatically |also )?${CHARGED}|(?:(?:will|may) )?(?:incurs?|results? in)|(?:is|are|(?:will|may) be) subject to)\b`,
+    String.raw`\b(?:if|when|should|for)\b (?:(?:you|your|the|any|late|last[- ]minute|need|to) )*${PARTY_CHANGE}${NOT_ALSO_CHARGED}(?: (?:within|after|on|less|with|under) [^,;]{0,40}?)?${LATE_FEE}`,
     SHORT_NOTICE,
     String.raw`\b(?:if|when|should|event|case|cas|si|who|for)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${LATE}${LATE_FEE}`,
     String.raw`^(?:an? )?late arrivals?\b${LATE_FEE}|^(?:guests|parties|diners) ${LATE}${LATE_FEE}|\blate[- ]arrival (?:fee|charge|penalty)\b`,
@@ -385,6 +403,13 @@
   const MENU = String.raw`(?:prix[- ]fixe|menu)(?: (?:menu|lunch|brunch|dinner))?`;
   const RE_NOT_THE_PRICE = new RegExp(String.raw`${PRICE} (?:off|discount|(?:dining )?rewards?|gift cards?|de (?:rabais|reduction))\b|\b(?:save|earn) (?:up to )?${PRICE}` +
     String.raw`|\b${MENU}(?: price)?(?: ?[:–-]| is| at| a)? ?[a-z]{0,3}${PRICE}(?![\d.,]*\d| for\b)|${PRICE}(?: ?(?:per |\/ ?)(?:person|guest))? (?:[a-z\d-]+ )?${MENU}\b(?!(?: [a-z]+)? for \d)`, "g");
+  // Extras paid at the restaurant: "Corkage: $35 per bottle", "Cake cutting fee $5 per person", "$5 per person cake fee".
+  // Only their own amount is cut out: "$95 per person, corkage $35" still leaves the $95.
+  const EXTRA_FEE = String.raw`(?:corkage|cakeage|(?:cake[- ])?(?:cutting|plating)|cake(?= (?:fee|charge)))`;
+  const RE_EXTRA_PRICE = new RegExp(String.raw`(?<!\bno )\b${EXTRA_FEE}\b(?: ?\([^)$€£]{0,20}\))?(?:(?!\b(?:and|includ\w*|free|waived|class|menu|experience|dinner)\b)[^$€£\d.,;+]){0,30}?${PRICE}` +
+    String.raw`|${PRICE} ?(?:per |\/ ?|a )(?:bottle|magnum)\b` +
+    String.raw`|${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|cake|slice|table))? (?:${EXTRA_FEE}\b(?! (?:is )?(?:includ|free|waived|class))` +
+    String.raw`|(?:(?:fee|charge) )?(?:(?:applies|will apply|is charged|will be charged) )?(?:for|to|on) (?:(?:bringing|cutting|plating|outside|your|own|an?|any|the|birthday|in) ){0,4}cakes?\b(?! (?:class|decorat|workshop|experience|menu|tasting)))`, "g");
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
   // The "+" and "and" of a party size or between two extras add nothing to the bill: "20% gratuity for parties of 6+".
   const RE_NOT_PLUS = new RegExp(String.raw`\b(?:part(?:y|ies)|groups?|tables?|bookings?|reservations?) (?:sizes? )?(?:of |with |over )?[a-z\d]+ ?(?:\+|and (?:more|up|over|above|larger|greater)\b)` +
@@ -421,7 +446,7 @@
 
   // What the sentence still says about a charge once the reassurance is gone.
   function isChargeSentence(sentence, previous, inPolicy) {
-    const s = dropHoldTiming(plain(sentence).replace(REASSURANCE, " ~ "));
+    const s = dropHoldTiming(plain(sentence).replace(NO_TICKETS, " ~ ").replace(REASSURANCE, " ~ "));
     if (RE_CHARGE_NOW.test(s)) return true;
     if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
@@ -515,7 +540,7 @@
     const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));
     const amount = lines.flatMap((l) => l.filter((s, k) => {
       const t = plain(s);
-      if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ").replace(RE_NOT_THE_PRICE, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
+      if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ").replace(RE_NOT_THE_PRICE, " ~ ").replace(RE_EXTRA_PRICE, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
       if (!holds.length && !policyFee) return true;
       // "Price: $190" isn't explained by "Cancellation fee may apply" elsewhere; a menu's price is.
       return !saysWhenCharged && RE_CHECKOUT_PRICE.test(t) && !isHold(t) && !(k && isHold(plain(l[k - 1])));
