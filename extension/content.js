@@ -301,10 +301,17 @@
       p.clickedAt = Date.now();  // tells the server this click from a later one on the same slot
       const r = await send({ op: "save", st }).catch((e) => ({ bot: false, error: e.message }));
       if (r.bot && isBot) return true;
-      p.clicked = false;
-      await send({ op: "unclick", target: p.target }).catch((e) => log(e.message));
+      await bot.unconfirm();
       disarm(isBot ? "idle (the bot moved to another tab)" : "stopped");
       return false;
+    },
+    // confirming() returned true, but the button wasn't pressed after all: forget the click, so bot.failed()
+    // sends "book it manually" and the target isn't held.
+    async unconfirm() {
+      const p = st.pending;
+      if (!p) return;
+      p.clicked = false;
+      await send({ op: "unclick", target: p.target }).catch((e) => log(e.message));
     },
     // Drop the slot without a "book manually" alert (wrong restaurant, ...).
     skip() {

@@ -42,7 +42,13 @@ picks the one closest to `preferred`. What happens next depends on `mode`:
 | `rehearse` (default) | opens the booking form, checks the final button is there, **doesn't press it**, alerts you     |
 | `book`               | presses it; the confirmation records the target in `data/booked.json` and it's no longer watched |
 
-If booking fails (card required, slot gone, ...), you get the link to finish by hand.
+If booking fails (card required, slot gone, ...), you get the link to finish by hand. On OpenTable, `book` mode also
+refuses to press the final button when the form looks like it takes money now, and sends you the link with the
+line it saw: a deposit, prepayment, tickets, "due today", "you will be charged $50", "$50 is collected at booking", a
+total or a "Pay" or "Purchase" button, in English or French, or a card form next to an amount the page doesn't explain. A card form alone, no-show and late-cancellation
+fees, card holds, a discount, a menu's price per person, a corkage, cake, split-plate or parking fee, "you will not be charged today" and "no deposit required" don't stop it. It matches text and
+doesn't detect charges: it can miss unusual wording, other languages and text inside embedded payment frames, and can refuse an ordinary hold,
+so only use `book` for restaurants you've checked.
 
 ## Quick start (rehearsal: never books)
 

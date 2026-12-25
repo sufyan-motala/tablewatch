@@ -93,6 +93,7 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 | `bot.check` | the current check: `{ target, site, date, url, party_size, earliest, latest, preferred, seating }` |
 | `bot.active` | false once the user pressed Stop or moved the bot to another tab: don't click anything then |
 | `bot.confirming()` | await it right before pressing the final booking button; `false`: don't press it. After `true`, `bot.booked`/`bot.failed` still report if the user presses Stop |
+| `bot.unconfirm()` | `bot.confirming()` returned true but you did **not** press the button (the form changed meanwhile): await it, then `bot.failed` |
 | `bot.event(ev)` | log to the server (`booking_page`, `seating`, `warn` and `log` events are understood) |
 | `bot.save()` / `bot.go(url)` | persist state / save and navigate |
 | `bot.ui(text, color)` | the status bar |
@@ -115,6 +116,11 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 - **Only tick boxes the booking requires** (terms, cancellation policy), never marketing opt-ins.
 - **Fail loudly.** Anything unexpected → `bot.failed(...)` with a message saying what was seen; before the click
   the user gets the link and can book by hand.
+- **Don't auto-book a form that charges now.** In `book` mode, read the form right before the final click (again after
+  `bot.confirming()`, which takes a moment) and `bot.failed(...)` if it mentions a deposit, prepayment, tickets or a charge (see `chargeNotice()` in
+  `opentable.js`). Reassurance ("no deposit required") only cancels itself, never the rest of its sentence.
+  Skip only the site's own top-level header and footer; one inside a dialog or the form can hold the total.
+  A card form alone, or a fee only for no-shows / late cancellations, is a normal hold and must still book.
 - **Don't add speed.** Pace is set centrally (`poll_interval_seconds` ≥ 30); don't add extra page loads
   or retries.
 
