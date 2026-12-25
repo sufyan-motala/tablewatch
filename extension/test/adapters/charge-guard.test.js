@@ -11,7 +11,7 @@ const FORM = window.document.body.innerHTML;
 const CARD = "<input autocomplete='cc-number'>";
 
 // One run over a fresh copy of the form with `html` added; `onEvent` can change the page mid-booking.
-async function run(html, { mode = "book", onEvent, onConfirming, wrap = (form) => form } = {}) {
+async function run(html, { mode = "book", check = {}, onEvent, onConfirming, wrap = (form) => form } = {}) {
   const { document } = window;
   document.body.innerHTML = wrap(FORM);
   document.body.insertAdjacentHTML("beforeend", html.startsWith("<") ? html : `<p>${html}</p>`);
@@ -21,7 +21,7 @@ async function run(html, { mode = "book", onEvent, onConfirming, wrap = (form) =
     document.body.innerHTML = "<h1>Reservation confirmed</h1>";
   });
   const bot = {
-    mode, active: true, check: {},
+    mode, active: true, check,
     pending: { target: "t", slot: "2026-12-20T19:30", href: null, restaurants: ["Some Restaurant"] },
     ui() {}, async save() {}, brokenPage: () => null, handleBroken() {},
     async event(e) { if (e.type === "booking_page") r.charge = e.charge; if (onEvent) onEvent(document); },
@@ -448,6 +448,28 @@ const books = eachCurrency((html) => test(`books: ${html}`, async () => {
   `${CARD}<p>$95 per person with valet parking</p>`,
   `${CARD}<p>$95 per person, parking $20</p>`,
   `${CARD}<div>Kids</div><div>$25.00</div>`,
+  // the day of the booking, not of the visit
+  "The bill must be paid in full on the day you book.",
+  "The bill must be paid in full on the day of booking.",
+  "Payment in full is due on the day of booking.",
+  "Your card will be charged $95 on the day you book.",
+  "Your card will be charged $95 on the day of booking.",
+  "Your card will be charged $95 on the day your reservation is made.",
+  "You will be charged $95 on the day you make your reservation.",
+  // a late-cancellation fee after the charge doesn't excuse it
+  "You will be charged $95 per person and reservations cancelled within 24 hours are charged $25.",
+  "You will be charged $95 per person, and bookings cancelled within 24 hours will be charged $25.",
+  "You will be charged $95 per person and guests who cancel within 24 hours are charged $25.",
+  // a deposit for this party, or a charge after a checkout timer
+  "A deposit may be required.",
+  "For parties of 8 or more, a deposit may be required. A deposit of $50 is due.",
+  "For parties of 8 or more, a deposit may be required and your card will be charged $95.",
+  "For parties of 2 or more, a deposit is required.",
+  "Your table is held for 5 minutes, after which your card will be charged $95.",
+  "Your table is held for 5 minutes while you check out, after which a $95 fee is charged.",
+  "Tables are held for 15 minutes, after which a $25 fee is charged at booking.",
+  "You will be charged $95. Tables are held for 15 minutes, after which a $25 fee is charged.",
+  `${CARD}<p>$95 per person</p><p>For parties of 8 or more, a deposit may be required.</p>`,
   // a final sale
   "All sales are final. $95 per person.",
   "$95 per person. All sales are final.",
@@ -929,6 +951,23 @@ for (const other of [
   "The bill must be paid at the restaurant in full.",
   "Payment in full is due at the restaurant.",
   "Payment in full is required at the end of your meal.",
+  // the day of the visit
+  "The bill must be paid in full on the day.",
+  "The bill must be paid in full on the day of your visit.",
+  "Your card will be charged $95 on the day of your reservation.",
+  // reservations cancelled late, on their own
+  "Reservations cancelled within 24 hours are charged $25.",
+  "No-shows are charged $50 and reservations cancelled within 24 hours are charged $25.",
+  // a deposit for larger parties
+  "For parties of 8 or more, a deposit may be required",
+  "A deposit may be required for parties of 8+.",
+  `${CARD}<p>For parties of 8 or more, a $25 per person deposit may be required.</p>`,
+  // the table is given up after a while
+  "Your table will be held for 15 minutes, after which a $25 fee is charged.",
+  "Your table will be held for 15 minutes after your reservation time, after which a $25 per person fee will be charged.",
+  "Tables are held for 15 minutes. After that, a $25 fee is charged.",
+  "There is a 15-minute grace period, after which a $25 late fee may be charged.",
+  `${CARD}<p>Your table will be held for 15 minutes, after which a $25 fee is charged.</p>`,
   // extras on the restaurant's bill
   "Split plates are charged $10",
   "Split plates will be charged $10 each.",
@@ -951,6 +990,14 @@ for (const other of [
   `${CARD}<p>Kids under 10 are charged $25</p>`,
   "Gift card sales are final.",
 ].forEach(books);
+
+test("a deposit for parties of 8 or more counts when the target's party is that large", async () => {
+  const html = "For parties of 8 or more, a deposit may be required.";
+  for (const [party_size, clicks] of [[2, 1], [7, 1], [8, 0], [10, 0]]) {
+    const r = await run(html, { check: { party_size } });
+    assert.equal(r.clicks, clicks, `party of ${party_size}`);
+  }
+});
 
 test("books: a hidden block next to the app's root element doesn't make the site's header count", async () => {
   const r = await run("", { wrap: (form) => `<div id="root"><header>Deposit required</header>${form}</div><div hidden>Menu</div>` });

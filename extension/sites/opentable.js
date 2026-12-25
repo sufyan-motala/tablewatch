@@ -438,14 +438,19 @@
   ], "g");
   const isHold = (s) => RE_HOLD.test(s.replace(RE_FINAL, " ~ "));
   const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)|\bnon-? ?refundable (?:if|when|unless)\b/;  // so it was taken first
-  const RE_LATER = /\b(?:at|in) the (?:restaurant|venue|end)\b|\bon arrival\b|\bon the day\b|\bau restaurant\b/;
+  // The day of the visit, not of the booking: "on the day you book", "on the day of booking", "on the day your booking is
+  // made". "On the day of your reservation" is the visit.
+  const ON_THE_DAY = String.raw`on the day\b(?! (?:(?:that |when )?(?:you|we) (?:book|reserv|confirm|complet|purchas|buy|order|submit|check ?out|(?:make|place) )` +
+    String.raw`|of (?:(?:the|your) )?(?:booking|purchase|checkout|confirmation|order)|of (?:reservation|reserving|making|confirming|completing)` +
+    String.raw`|(?:that |when )?(?:the|your) (?:reservation|booking|order|purchase) (?:is|was|gets) (?:made|placed|confirmed|booked|completed|submitted)))`;
+  const RE_LATER = new RegExp(String.raw`\b(?:at|in) the (?:restaurant|venue|end)\b|\bon arrival\b|\b${ON_THE_DAY}|\bau restaurant\b`);
   // The whole bill is paid at the restaurant, which explains an amount next to a card form. Only as a full sentence:
   // not "You'll pay the balance / for drinks at the restaurant", nor a bare "Pay at the restaurant" option.
   const RE_PAY_LATER = new RegExp(String.raw`^(?:(?:you|you'll|you will|guests|guests will) (?:only |simply |just )?pay|payment (?:is|will be) (?:made|taken|due|collected|processed)|(?:vous paierez|vous payez|le paiement (?:se fait|se fera|est effectue|sera effectue)))` +
     String.raw` (?:directly |directement )?(?:(?:at|in) the (?:restaurant|venue)|au restaurant)(?: after (?:your|the) (?:meal|visit|dinner)| on (?:arrival|the day))?[.!;]?$`);
   // "The bill must be paid in full at the restaurant": there "in full" is how much, not when. Only words about paying may
   // stand between the two: not "paid in full before you dine at the restaurant" or "... at the restaurant when you book".
-  const AT_VENUE = String.raw`(?:(?:at|in) the (?:restaurant|venue)|at the end of (?:the|your) (?:meal|visit|dinner|evening|night)|on arrival|on the day)\b`;
+  const AT_VENUE = String.raw`(?:(?:at|in) the (?:restaurant|venue)|at the end of (?:the|your) (?:meal|visit|dinner|evening|night)|on arrival|${ON_THE_DAY})\b`;
   const RE_FULL_LATER = new RegExp(String.raw` in full(?=(?: (?:is|are|will|must|be|due|payable|paid|made|taken|collected|required|directly|by|in|with|cash|or|credit|debit|card)){0,7} ${AT_VENUE}(?!.*(?<![a-z])${NOW}))`, "g");
   const RE_PART_PAID = /\b(?:balance|remain\w*|rest of|solde)\b/;
   const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
@@ -522,11 +527,28 @@
 
   // "24-hour cancellation policy: $25 per person", also as a heading with only the amount under it.
   const RE_POLICY_AMOUNT = new RegExp(String.raw`^\d+[- ](?:hours?|hrs?|days?) cancell?ation policy ?[:–-] ?[a-z]{0,3}${PRICE}(?: ?(?:per |\/ ?)(?:person|guest))?(?: fee)?\.?$`);
+  // The fee for turning up late: "Tables are held for 15 minutes, after which a $25 fee is charged", in one sentence or two.
+  // Only a fee: not "$95 is charged", nor a table held while you check out.
+  const RE_TABLE_HELD = new RegExp(String.raw`^(?:(?!${PRICE}|\b(?:${CHARGED}|complet\w*|confirm\w*|check ?out|pay\w*|purchas\w*|while|to (?:book|reserve))\b).)*\b(?:held|hold|grace)\b` +
+    String.raw`(?:(?!${PRICE}|\b(?:${CHARGED}|complet\w*|confirm\w*|check ?out|pay\w*|purchas\w*|while|to (?:book|reserve))\b).)*[,.;]? (?:after (?:which|that|this)|thereafter),? ` +
+    String.raw`(?:(?:your|the) (?:table|reservation) (?:may|will) be (?:released|given away|cancelled) and )?(?:(?:you|your card) (?:will|may) be charged )?` +
+    String.raw`(?:an? )?${PRICE}(?: per (?:person|guest))? (?:(?:late|no[- ]?show|late arrival|cancellation) )?fee(?: per (?:person|guest))?(?: (?:applies|(?:will|may) apply|(?:is|(?:will|may) be) charged))?(?: to your card)?[.!;]?$`);
   // Charged only for cancelling late, in this sentence or as the end of the one before it.
   // ("$95 per person, not charged if you need to cancel" isn't, but "not charged if you cancel in time, otherwise $25" is.)
   const isLateCancel = (s, before) => isHold(/\b(?:otherwise|thereafter|after (?:that|this|then|which))\b/.test(s) ? s : s.replace(RE_FREE_CANCEL, " ~ ")) ||
     RE_POLICY_AMOUNT.test(s) || RE_POLICY_AMOUNT.test(`${before.replace(/ ?[:.]$/, "")}: ${s}`) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
+    (/\d+[- ]min/.test(`${before} ${s}`) && (RE_TABLE_HELD.test(s) || RE_TABLE_HELD.test(`${before} ${s}`))) ||
     (RE_AFTER_THAT.test(s) && (isHold(before) || allowsCancelUntil(before)));
+
+  // "For parties of 8 or more, a deposit may be required": says nothing about a table for 2. The whole sentence must say
+  // just that, and it still counts when the target's party is that large.
+  const LARGE_PARTY = String.raw`for (?:parties|groups|tables|bookings|reservations) of (\d+)(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater))(?: (?:guests|people|persons|diners))?`;
+  const MAY_DEPOSIT = String.raw`(?:an? )?(?:${PRICE} (?:per (?:person|guest) )?)?(?:deposits?|pre-?payments?) may be (?:required|requested|needed|taken)`;
+  const RE_LARGE_PARTY = new RegExp(String.raw`^(?:${LARGE_PARTY},? ${MAY_DEPOSIT}|${MAY_DEPOSIT} ${LARGE_PARTY})[.!;]?$`);
+  function isForLargerParty(sentence, partySize) {
+    const m = RE_LARGE_PARTY.exec(plain(sentence));
+    return !!m && !(partySize >= Number(m[1] || m[2]));
+  }
 
   // What the sentence still says about a charge once the reassurance is gone.
   function isChargeSentence(sentence, previous, inPolicy) {
@@ -535,8 +557,8 @@
     if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
-    // Nor does "... and (all, same-day) cancellations are charged $25"; not split: "charged $25 for late arrivals and no-shows".
-    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )|(?:,? (?:and|but)|,) (?=(?:(?!(?:if|when|where|should|unless|only|for|with)\b)[a-z\d-]+ ){0,3}(?:no[- ]?shows?|cancell?ations?)\b[^,;]{0,40}? (?:is|are|will|may|can|incurs?|pay) )/)[0].split(RE_PLUS_HOLD)[0];
+    // Nor does "... and (all, same-day) cancellations / reservations cancelled late are charged $25"; not split: "charged $25 for late arrivals and no-shows".
+    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )|(?:,? (?:and|but)|,) (?=(?:(?!(?:if|when|where|should|unless|only|for|with)\b)[a-z\d-]+ ){0,3}(?:no[- ]?shows?|cancell?ations?|(?:reservations?|bookings?|tables?) (?:(?:that|which) (?:are|is) |not )?(?:cancel\w*|missed)|(?:guests|parties|diners|those|anyone) who (?:cancel\w*|no[- ]?show|miss|fail))\b[^,;]{0,40}? (?:is|are|will|may|can|incurs?|pay) )/)[0].split(RE_PLUS_HOLD)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
       !(isLateCancel(c, before) && !RE_MONEY_BACK.test(c)) &&
       !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)) && !RE_ON_SITE.test(c));
@@ -602,9 +624,9 @@
   const RE_WHEN_CHARGED = new RegExp(String.raw`\b(?!charge\b)${CHARGED}\b|\bhold\b|\bpre-?authori[sz]`);
   // "Price: $190", "$190 for 2 guests"; not "Menu price", nor a restaurant's price range ("Price: $31 to $50").
   const RE_CHECKOUT_PRICE = new RegExp(String.raw`^(?:(?!menu\b)[a-z]+ ){0,2}(?:price|cost|amount)\b(?! range)[^$€£\d]{0,25}${PRICE}(?![\d.,]*\d| ?(?:to|-|–) ?[a-z]{0,3}[$€£\d])|^[a-z]{0,3}${PRICE}(?: for \d+(?: [a-z]+)?)?$`);
-  const chargeNotice = () => noticeIn(pageLines(true)) || noticeIn(pageLines(false));
-  function noticeIn(page) {
-    const lines = page.map(sentences);
+  const chargeNotice = (partySize) => noticeIn(pageLines(true), partySize) || noticeIn(pageLines(false), partySize);
+  function noticeIn(page, partySize) {
+    const lines = page.map((line) => sentences(line).map((s) => (isForLargerParty(s, partySize) ? "" : s)));
     let policyFee = false;
     for (const [i, l] of lines.entries()) {
       const above = i ? lines[i - 1] : [""];
@@ -658,7 +680,8 @@
     const agreed = button ? await agreeToRequiredBoxes(bot, p) : [];
     if (bot.pending !== p) return;
     p.terms = restaurantTerms(); bot.save();
-    const charge = chargeNotice();
+    const partySize = bot.check && bot.check.party_size;
+    const charge = chargeNotice(partySize);
     await bot.event({
       type: "booking_page", target: p.target, slot: p.slot, href: p.href, title: document.title,
       button: !!button, button_text: button ? button.innerText.trim() : null,
@@ -686,7 +709,7 @@
     // still completes, and the log shows the notice). Read again: a total can render late.
     const refuse = (notice) => bot.failed(`this booking may charge you now (${JSON.stringify(notice)}) - ` +
                                           "not booked automatically, finish by hand if you want it");
-    const notice = chargeNotice() || charge;
+    const notice = chargeNotice(partySize) || charge;
     if (notice && bot.mode === "book") return refuse(notice);
     if (bot.mode === "rehearse") return bot.rehearsed();
 
@@ -695,7 +718,7 @@
     p.notes = confirmedLines();
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
-    const late = chargeNotice();
+    const late = chargeNotice(partySize);
     if (late) {
       await bot.unconfirm();
       return bot.pending === p ? refuse(late) : undefined;
