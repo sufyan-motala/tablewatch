@@ -384,7 +384,7 @@
   ]);
 
   // A hold's wording: charged only for a no-show or a late cancellation, or only held on the card.
-  const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:not|[a-z]+n't) (?:show|arrive|honou?r|attend|turn up)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
+  const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:(?:can)?not|[a-z]+n't) (?:show|arrive|honou?r|attend|turn up|make it)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
   // "If you arrive late, a $25 fee will be charged", not "..., if you arrive late your table may be released".
   const LATE = String.raw`(?:(?:arriv\w*|show(?:ing)? up|turn(?:ing)? up|is|are|be|runs?|running)(?: (?!(?:and|or|but)\b)[a-z\d+-]+){0,5} (?:late|en retard)|late arrivals?)\b`;
   const LATE_FEE = String.raw`(?!.*\b(?:kept|keep|lost|already|was|were)\b)(?=.{0,80}\b(?:fee|penalty|${CHARGED})\b|[.!]?$| (?:and|or) )`;
@@ -405,10 +405,12 @@
     // "for late arrivals and no-shows", not "for this experience and can cancel ..."
     String.raw`\b(?:for|upon)\b(?! (?:this|the|your|our|\d+) (?!late|last|no[- ]|cancel|miss|fail))(?:(?!\b(?:charg|bill|book|pay|with|can\b|may\b|experience|menu|dinner|meal)).){0,50}?\b${NO_SHOW}\b`,
     String.raw`^(?:an? )?(?:late |later |last[- ]minute )?${NO_SHOW}\b|\b(?:to|on) (?:all |any |late )?no[- ]?shows?\b`,
-    String.raw`\bcancel\b.{0,60}\b(?:to avoid|or you)\b|^to avoid\b`,
+    String.raw`\bcancel\b.{0,60}\b(?:to avoid\b|or you\b|or your\b(?=.*\b(?:${CHARGED}|fee|penalty)\b))|^to avoid\b`,
     String.raw`\b(?:reservations?|bookings?|tables?) (?:(?:that are|which are|not) )?(?:cancel\w*|missed)\b`,
     // the cancellation is what's charged: "Same-day cancellations are charged $25", "Within 24 hours, cancellations will be charged $50"
     String.raw`(?<!\b(?:free|no|with|without|including|allows?|of) )\b(?:cancell?ations?|no[- ]?shows?)\b(?:(?!\b(?:charg|bill|and|but|you|your|card|experience|menu)|[,;:]).){0,50}? (?:(?:is|are|(?:will|may|can) be) (?:automatically |also )?${CHARGED}|(?:(?:will|may) )?(?:incurs?|results? in)|(?:is|are|(?:will|may) be) subject to)\b`,
+    // "Toute annulation à moins de 24 h sera facturée 25 $", unless something else is charged before or after it
+    String.raw`^(?:(?!${PRICE}|\b${CHARGED}\b).)*?(?<!\bsans )\bannulations?\b(?:(?!\b(?:(?:et|mais) (?!(?:toute )?(?:non|absence))|vous|votre|carte|experience|menu|repas|gratuit|possible)|[,;:]).){0,50}? (?:est|sont|sera|seront) ${CHARGED}\b(?!.*\b${CHARGED}\b|.*${PRICE}.*${PRICE})`,
     String.raw`\b(?:no[- ]?show|cancell?ation)(?: or (?:no[- ]?show|(?:late )?cancell?ation))? (?:fee|charge|penalty)\b|\bfrais d'annulation\b|\bmissing guests?\b`,
     String.raw`\b(?:not|[a-z]+n't|without) cancel`,
     String.raw`\b(?:temporary|card|authori[sz]ation) hold\b|\bhold (?:of|on your)\b|\bpre-?authori[sz]`,
@@ -422,6 +424,10 @@
   const isHold = (s) => RE_HOLD.test(s.replace(RE_FINAL, " ~ "));
   const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)|\bnon-? ?refundable (?:if|when|unless)\b/;  // so it was taken first
   const RE_LATER = /\b(?:at|in) the (?:restaurant|venue|end)\b|\bon arrival\b|\bon the day\b|\bau restaurant\b/;
+  // The whole bill is paid at the restaurant, which explains an amount next to a card form. Only as a full sentence:
+  // not "You'll pay the balance / for drinks at the restaurant", nor a bare "Pay at the restaurant" option.
+  const RE_PAY_LATER = new RegExp(String.raw`^(?:(?:you|you'll|you will|guests|guests will) (?:only |simply |just )?pay|payment (?:is|will be) (?:made|taken|due|collected|processed)|(?:vous paierez|vous payez|le paiement (?:se fait|se fera|est effectue|sera effectue)))` +
+    String.raw` (?:directly |directement )?(?:(?:at|in) the (?:restaurant|venue)|au restaurant)(?: after (?:your|the) (?:meal|visit|dinner)| on (?:arrival|the day))?[.!;]?$`);
   const RE_PART_PAID = /\b(?:balance|remain\w*|rest of|solde)\b/;
   const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
   const RE_MIN_SPEND = new RegExp(String.raw`${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|table))? minimum spend\b|\bminimum spend(?: (?:of|is))?:? ${PRICE}`, "g");
@@ -578,7 +584,7 @@
     }
     if (!document.querySelector(SEL_CARD)) return null;
     const all = lines.flat().map((s) => plain(s).replace(RE_FREE_CANCEL, " ~ "));
-    if (all.some((s) => NOT_CHARGED.test(s))) return null;
+    if (all.some((s) => NOT_CHARGED.test(s) || RE_PAY_LATER.test(s))) return null;
     const holds = all.filter(isHold);
     const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));
     const amount = lines.flatMap((l, i) => l.filter((s, k) => {

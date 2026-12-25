@@ -395,6 +395,20 @@ const books = (html) => test(`books: ${html}`, async () => {
   "Your card will be charged $95 per person and all cancellations (or same-day cancellations) are charged $25",
   "Your card will be charged $95 per person, late cancellations will be charged $25.",
   "Your card will be charged $95 per person, but last minute cancellations incur a $25 fee.",
+  // near "or your card", "don't make it", French cancellations and paying at the restaurant
+  "You will be charged $95 and can cancel by phone or your account page.",
+  "You will be charged $95 if you don't make changes.",
+  "Vous serez facturé 95 $ et toute annulation sera facturée 25 $.",
+  "Toute annulation sera facturée 25 $ et votre carte sera débitée de 95 $.",
+  "Toute annulation est gratuite et l'expérience sera facturée 95 $.",
+  "Aucune annulation, la réservation sera facturée 95 $.",
+  `${CARD}<p>$125 per person</p><p>You'll pay the balance at the restaurant.</p>`,
+  `${CARD}<p>$125 per person</p><p>You'll pay at the restaurant for drinks.</p>`,
+  `${CARD}<p>$125 per person</p><p>You won't pay at the restaurant.</p>`,
+  `${CARD}<p>$125 per person</p><p>Gratuity is paid at the restaurant.</p>`,
+  `${CARD}<p>$125 per person</p><p>Pay at the restaurant</p>`,
+  `${CARD}<p>$125 per person</p><p>Free parking at the restaurant.</p>`,
+  `${CARD}<p>Total: $125</p><p>You'll pay at the restaurant.</p>`,
 ].forEach(blocks);
 
 // The final button itself, relabelled.
@@ -822,6 +836,23 @@ for (const other of [
   `${CARD}<p>You won't be charged if you cancel 24 hours in advance. Otherwise, a $25 per person fee applies.</p>`,
   "Your card details will be processed at booking.",
   `${CARD}<p>You won't be charged if you cancel up to 24 hours before. After that, a $25 per person fee applies.</p>`,
+  // cancel "or your card will be charged"
+  "Please cancel 24 hours in advance or your card will be charged $25 per person",
+  "Please cancel 24 hours in advance or your credit card will be charged a $25 fee.",
+  `${CARD}<p>Cancel 24 hours in advance or your card will be charged $25 per person.</p>`,
+  // not making it is a no-show
+  "Your card will be charged $25 if you don't make it",
+  "If you can’t make it, you will be charged $25 per person.",
+  "If you cannot make it, you will be charged $25 per person.",
+  // French: the cancellation is what's charged
+  "Toute annulation à moins de 24 h sera facturée 25 $",
+  "Toute annulation ou non-présentation sera facturée 25 $ par personne.",
+  "Les annulations tardives seront facturées 25 $ par personne.",
+  // a card form, a price and paying at the restaurant
+  `${CARD}<p>$125 per person</p><p>You'll pay at the restaurant</p>`,
+  `${CARD}<p>$125 per person</p><p>You will pay at the restaurant after your meal.</p>`,
+  `${CARD}<p>$125 per person</p><p>Payment will be taken at the restaurant.</p>`,
+  `${CARD}<p>125 $ par personne</p><p>Vous paierez au restaurant.</p>`,
 ].forEach(books);
 
 test("books: a hidden block next to the app's root element doesn't make the site's header count", async () => {
