@@ -95,7 +95,8 @@
     // r.pending: this tab clicked the final button and was stopped before the outcome showed.
     st = r.pending ? { pending: r.pending } : r.st || {};
   } catch (e) { log(e.message); }
-  const save = () => (isBot ? send({ op: "save", st }).catch((e) => log(e.message)) : Promise.resolve());
+  // Stopped while a click's outcome is awaited: background.js keeps what the adapter noted on `pending`.
+  const save = () => (isBot || awaiting() ? send({ op: "save", st }).catch((e) => log(e.message)) : Promise.resolve());
   if (isBot && site && !onBusyPage() && st.origin !== location.origin) { st.origin = location.origin; save(); }
   const resumeUrl = () => `${st.origin || site.home}/?tablewatch=resume`;
   // Save state before leaving the page; never navigate once this tab stopped being the bot.
