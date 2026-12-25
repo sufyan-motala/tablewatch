@@ -40,21 +40,34 @@ def _int(value, what: str, default=None) -> int:
         raise ValueError(f"{what}: expected a whole number, got {value!r}") from None
 
 
+class _Loader(yaml.SafeLoader):
+    """SafeLoader, but only plain decimals are numbers.
+
+    YAML 1.1 also reads 19:30 as base-60 1170 and 0730 as octal 472. As text, a time keeps what was
+    written, and one without a colon can be told apart (900 used to load as 15:00).
+    """
+
+
+_INT_TAG = "tag:yaml.org,2002:int"
+_Loader.yaml_implicit_resolvers = {
+    first: [(tag, pattern) for tag, pattern in resolvers if tag != _INT_TAG]
+    for first, resolvers in yaml.SafeLoader.yaml_implicit_resolvers.items()
+}
+_Loader.add_implicit_resolver(_INT_TAG, re.compile(r"[-+]?(?:0|[1-9][0-9_]*)$"), list("-+0123456789"))
+
+
 def _parse_time(value) -> time:
-    if isinstance(value, bool) or not isinstance(value, (int, str)):
+    if isinstance(value, int) and not isinstance(value, bool):  # 17 or 1930: no colon, so not clearly a time
+        hour, minute = (value, 0) if 0 <= value < 24 else divmod(value, 100)
+        clear = 0 <= hour < 24 and minute < 60 and not 24 <= value < 100
+        hint = f'like "{hour:02d}:{minute:02d}"' if clear else 'as "HH:MM"'
+        raise ValueError(f"got {value}, which isn't a time; write it {hint}")
+    if not isinstance(value, str):
         raise ValueError(f"bad time {value!r}, expected HH:MM")
-    if isinstance(value, int):  # YAML 1.1 reads an unquoted 19:30 as base-60 1170: accepted when it fits a day
-        # 1-59 never comes from HH:MM (1:00 is 60, and YAML leaves 0:17 as text): it's a bare hour, `17` for
-        # 17:00, which used to become 00:17 and move the whole booking window.
-        if 0 < value < 60:
-            hint = f'like "{value:02d}:00"' if value < 24 else 'as "HH:MM"'
-            raise ValueError(f"got {value}, which isn't a time; write it {hint}")
-        if 0 <= value < 24 * 60:
-            return time(value // 60, value % 60)
-        hint = f' like "{value // 60}:{value % 60:02d}"' if 60 <= value < 3600 else ' as "HH:MM"'
-        raise ValueError(f"got {value}, which YAML read from an unquoted time; quote it{hint}")
     try:
-        return datetime.strptime(str(value), "%H:%M").time()
+        if not re.fullmatch(r"\d{1,2}:\d\d", value):  # strptime reads 19:3, probably 19:30 cut short, as 19:03
+            raise ValueError
+        return datetime.strptime(value, "%H:%M").time()
     except ValueError:
         raise ValueError(f"bad time {value!r}, expected HH:MM") from None
 
@@ -199,9 +212,9 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     latest = _field(_parse_time, raw.get("latest", "21:30"), where, "latest")
     if "preferred" in raw:
         preferred = _field(_parse_time, raw["preferred"], where, "preferred")
-    else:  # midpoint of the window, rounded down to the quarter hour
+    else:  # midpoint of the window, rounded down to the quarter hour (but not to before the window)
         mid = (earliest.hour * 60 + earliest.minute + latest.hour * 60 + latest.minute) // 2
-        preferred = time(mid // 60, mid % 60 // 15 * 15)
+        preferred = max(earliest, time(mid // 60, mid % 60 // 15 * 15))
     for key, default in (("weekdays", "to allow any day"), ("seating", 'for the default ["standard"]')):
         if raw.get(key) is not None and not _as_list(raw[key]):  # [] would check no day / accept no seating
             raise ValueError(f"{where}: {key} is empty: list at least one, or remove it {default}")
@@ -235,15 +248,12 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     t.site  # noqa: B018 - raises for a URL no site adapter handles
     if not (t.dates or t.date_range or t.next_days or t.release):
         raise ValueError(f"target {t.name!r}: set at least one of dates / date_range / next_days / release")
-    unquoted = [k for k in ("earliest", "latest", "preferred") if isinstance(raw.get(k), int)]
-    note = (f" (note: {', '.join(unquoted)} came from unquoted YAML times read as numbers; "
-            'quote times like "19:30")') if unquoted else ""
     if earliest > latest:
         raise ValueError(f"target {t.name!r}: earliest is after latest: "
-                         f"earliest {earliest:%H:%M}, latest {latest:%H:%M}{note}")
+                         f"earliest {earliest:%H:%M}, latest {latest:%H:%M}")
     if not earliest <= preferred <= latest:
         raise ValueError(f"target {t.name!r}: preferred {preferred:%H:%M} is outside earliest-latest "
-                         f"({earliest:%H:%M}-{latest:%H:%M}){note}")
+                         f"({earliest:%H:%M}-{latest:%H:%M})")
     if t.party_size < 1:
         raise ValueError(f"target {t.name!r}: party_size must be at least 1, got {t.party_size!r}")
     if (t.next_days is not None and t.next_days < 0) or t.next_days_from < 0:
@@ -294,7 +304,8 @@ def _parse_gap(value) -> tuple[int, int]:
 def load_config(path: str | Path) -> Config:
     text = Path(path).read_text()  # outside the try: a UnicodeDecodeError is a ValueError, not a dates problem
     try:
-        raw = yaml.safe_load(text) or {}
+        raw = yaml.load(text, _Loader) or {}
+        plain = yaml.safe_load(text) or {}  # same document, for the target names below
     except ValueError as e:  # PyYAML builds dates itself: an unquoted 2026-13-45 raises a bare ValueError
         raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
@@ -358,6 +369,11 @@ def load_config(path: str | Path) -> Config:
         raw_targets = []
     if not isinstance(raw_targets, list):
         raise ValueError(f"targets: expected a list of targets, got {raw_targets!r}")
+    # Names key booked.json, so they must keep reading as they did when a booking was recorded (an unquoted
+    # 007 as "7", 12:30 as "750"): under a new name a booked target would be booked again.
+    for t, old in zip(raw_targets, plain.get("targets") or [], strict=True):
+        if isinstance(t, dict) and "name" in t:
+            t["name"] = old["name"]
     targets = [_parse_target(t, f"target #{i}") for i, t in enumerate(raw_targets, 1)]
     if not targets:
         raise ValueError("config has no targets")

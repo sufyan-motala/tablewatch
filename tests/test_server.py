@@ -33,8 +33,8 @@ def sent(monkeypatch):
     return calls
 
 
-def test_target_defaults_and_yaml_int_time():
-    t = _target(earliest=1080, latest=1260, next_days=2)  # YAML 1.1: unquoted 18:00 -> 1080
+def test_target_defaults():
+    t = _target(earliest="18:00", latest="21:00", next_days=2)
     assert t.earliest == time(18, 0) and t.latest == time(21, 0)
     assert t.preferred == time(19, 30)
     assert t.url == "https://www.opentable.com/r/x"

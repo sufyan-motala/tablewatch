@@ -24,18 +24,26 @@ CASES = [
     (_t(base="name: a, party_size: 0, next_days: 1"), ["party_size", "0"]),
     (_t("earliest: '21:00', latest: '17:00'"), ["earliest", "21:00", "17:00"]),
     (_t("earliest: '25:00'"), ["earliest", "'25:00'"]),
-    (_t("earliest: 25:00"), ["earliest", "got 1500", "unquoted time", 'quote it like "25:00"']),
-    (_t("earliest: 30:00"), ["earliest", "got 1800", 'quote it like "30:00"']),
-    # in-range numbers are still accepted, but the ordering errors they cause point at the real cause
-    (_t("earliest: 19:30, latest: 12:30"), ["earliest is after latest", "earliest, latest", "unquoted", '"19:30"']),
-    (_t("earliest: 12:30, latest: '21:00', preferred: '11:00'"), ["preferred", "outside", "earliest", "unquoted"]),
-    (_t("release: {days_ahead: 7, at: 25:30}"), ["release", "at", "got 1530", 'quote it like "25:30"']),
-    (_t("earliest: 19:30:15"), ["earliest", "got 70215", 'quote it as "HH:MM"']),
+    (_t("earliest: 25:00"), ["earliest", "'25:00'", "expected HH:MM"]),
+    (_t("earliest: 30:00"), ["earliest", "'30:00'", "expected HH:MM"]),
+    (_t("earliest: 19:30, latest: 12:30"), ["earliest is after latest", "19:30", "12:30"]),
+    (_t("earliest: 12:30, latest: '21:00', preferred: '11:00'"), ["preferred", "outside", "12:30-21:00"]),
+    (_t("release: {days_ahead: 7, at: 25:30}"), ["release", "at", "'25:30'"]),
+    (_t("earliest: 19:30:15"), ["earliest", "'19:30:15'", "expected HH:MM"]),
     (_t("earliest: 1500000"), ["earliest", "got 1500000", 'as "HH:MM"']),
     # a bare hour used to be read as minutes after midnight: 17 silently became 00:17
     (_t("earliest: 17"), ["earliest", "got 17", 'like "17:00"']),
     (_t("earliest: 17, latest: 22"), ["earliest", "got 17", 'like "17:00"']),
     (_t("earliest: 9"), ["earliest", "got 9", 'like "09:00"']),
+    # without the colon these used to be minutes after midnight: 900 loaded as 15:00, octal 0730 as 07:52
+    (_t("earliest: 900"), ["earliest", "got 900", 'like "09:00"']),
+    (_t("latest: 1930"), ["latest", "got 1930", 'like "19:30"']),
+    (_t("latest: 1170"), ["latest", "got 1170", 'as "HH:MM"']),
+    (_t("earliest: 0730"), ["earliest", "'0730'", "expected HH:MM"]),
+    (_t("earliest: 19:3"), ["earliest", "'19:3'", "expected HH:MM"]),
+    (_t("earliest: '19:3'"), ["earliest", "'19:3'", "expected HH:MM"]),
+    (_t("earliest: 0"), ["earliest", "got 0", 'like "00:00"']),
+    (_t("earliest: -5"), ["earliest", "got -5", 'as "HH:MM"']),
     (_t("latest: 59"), ["latest", "got 59", 'as "HH:MM"']),
     (_t("release: {days_ahead: 7, at: 10}"), ["release", "at", "got 10", 'like "10:00"']),
     (_t("latest: dinner"), ["latest", "'dinner'"]),
@@ -130,15 +138,15 @@ def test_cli_exits_with_one_line_message(tmp_path, monkeypatch, cmd):
     assert msg.startswith("tablewatch: ") and "party_size" in msg and "'lots'" in msg and "\n" not in msg
 
 
-def test_in_range_unquoted_time_still_accepted(tmp_path):
+def test_unquoted_times_accepted(tmp_path):
     p = tmp_path / "c.yaml"
-    p.write_text(_t("earliest: 17:00, latest: 21:00, preferred: 19:00"))  # 1020 / 1260 / 1140
+    p.write_text(_t("earliest: 17:00, latest: 21:00, preferred: 19:00"))
     t = load_config(p).targets[0]
     assert (t.earliest.hour, t.latest.hour, t.preferred.hour) == (17, 21, 19)
 
 
-@pytest.mark.parametrize("raw, want", [("1:00", (1, 0)), ("0:17", (0, 17)), ("0", (0, 0))])
-def test_unquoted_times_near_the_bare_hour_limit_still_accepted(tmp_path, raw, want):
+@pytest.mark.parametrize("raw, want", [("1:00", (1, 0)), ("0:17", (0, 17)), ("9:05", (9, 5)), ("07:30", (7, 30))])
+def test_early_unquoted_times_accepted(tmp_path, raw, want):
     p = tmp_path / "c.yaml"
     p.write_text(_t(f"earliest: {raw}, latest: '23:59'"))
     t = load_config(p).targets[0]
@@ -150,6 +158,27 @@ def test_single_time_window_accepted(tmp_path):
     p.write_text(_t("earliest: '19:00', latest: '19:00'"))
     t = load_config(p).targets[0]
     assert t.earliest == t.latest == t.preferred
+
+
+@pytest.mark.parametrize("earliest, latest, want", [
+    ("19:10", "19:10", (19, 10)),  # the quarter hour before is outside the window: this was refused
+    ("19:05", "19:12", (19, 5)),
+    ("19:10", "19:30", (19, 15)),
+])
+def test_default_preferred_stays_inside_a_narrow_window(tmp_path, earliest, latest, want):
+    p = tmp_path / "c.yaml"
+    p.write_text(_t(f"earliest: '{earliest}', latest: '{latest}'"))
+    t = load_config(p).targets[0]
+    assert (t.preferred.hour, t.preferred.minute) == want
+
+
+def test_only_plain_decimals_are_numbers(tmp_path):
+    p = tmp_path / "c.yaml"
+    p.write_text("settings: {jitter_seconds: 0, poll_interval_seconds: 1_00, ntfy_topic: 0123}\n"
+                 + _t(base="name: a, party_size: 010, next_days: +3"))
+    cfg = load_config(p)
+    assert (cfg.settings.jitter_seconds, cfg.settings.poll_interval_seconds, cfg.settings.ntfy_topic) == (0, 100, "0123")
+    assert (cfg.targets[0].party_size, cfg.targets[0].next_days) == (10, 3)
 
 
 def test_non_utf8_file_gets_no_quote_dates_hint(tmp_path):
