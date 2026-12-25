@@ -305,6 +305,7 @@ def load_config(path: str | Path) -> Config:
     text = Path(path).read_text()  # outside the try: a UnicodeDecodeError is a ValueError, not a dates problem
     try:
         raw = yaml.load(text, _Loader) or {}
+        plain = yaml.safe_load(text) or {}  # same document, for the target names below
     except ValueError as e:  # PyYAML builds dates itself: an unquoted 2026-13-45 raises a bare ValueError
         raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
@@ -368,6 +369,11 @@ def load_config(path: str | Path) -> Config:
         raw_targets = []
     if not isinstance(raw_targets, list):
         raise ValueError(f"targets: expected a list of targets, got {raw_targets!r}")
+    # Names key booked.json, so they must keep reading as they did when a booking was recorded (an unquoted
+    # 007 as "7", 12:30 as "750"): under a new name a booked target would be booked again.
+    for t, old in zip(raw_targets, plain.get("targets") or [], strict=True):
+        if isinstance(t, dict) and "name" in t:
+            t["name"] = old["name"]
     targets = [_parse_target(t, f"target #{i}") for i, t in enumerate(raw_targets, 1)]
     if not targets:
         raise ValueError("config has no targets")

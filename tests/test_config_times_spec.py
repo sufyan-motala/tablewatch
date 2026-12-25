@@ -1,9 +1,12 @@
 """Times are H:MM or HH:MM and nothing else, and every valid window has a usable default `preferred`."""
-from datetime import date, time
+import json
+from datetime import date, datetime, time
 
 import pytest
 
 from tablewatch.config import load_config
+from tablewatch.server import build_plan
+from tablewatch.store import BookedStore
 
 HEAD = "targets:\n"
 FIELDS = ["earliest", "latest", "preferred", "at"]
@@ -89,3 +92,15 @@ def test_unquoted_dates_are_still_dates(tmp_path):
                  + _target("b", dates="date_range: {start: 2026-12-24, end: 2026-12-26}")).targets
     assert a.dates == [date(2026, 12, 24), date(2026, 12, 25)]
     assert b.date_range == (date(2026, 12, 24), date(2026, 12, 26))
+
+
+@pytest.mark.parametrize("raw,key", [
+    ("007", "7"), ("12:30", "750"), ("0x1F", "31"), ("0b11", "3"), ("1_0", "10"), ("7", "7"),
+    ("'007'", "007"), ("!!str 007", "007"), ("'12:30'", "12:30"), ("bistro", "bistro"),
+])
+def test_a_booking_in_an_existing_ledger_still_stops_its_target(tmp_path, raw, key):
+    """The keys are what booked.json already holds for these names; reading one differently books it twice."""
+    (tmp_path / "booked.json").write_text(json.dumps({key: {"slot": "2026-12-24T19:00:00"}}))
+    cfg = _load(tmp_path, f"settings: {{data_dir: '{tmp_path}'}}\n" + HEAD + _target(raw) + _target("other"))
+    plan = build_plan(cfg, BookedStore(cfg.settings.booked_path), datetime(2026, 12, 20, 12, 0))
+    assert {c["target"] for c in plan["checks"]} == {"other"}
