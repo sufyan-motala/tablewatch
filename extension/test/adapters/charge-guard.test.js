@@ -302,6 +302,23 @@ const books = (html) => test(`books: ${html}`, async () => {
   "Same-day cancellations are charged $25 and you will be charged $95 per person at booking.",
   "This menu allows cancellations and will be charged $95 per person.",
   "Within 24 hours of your reservation, no cancellations and you will be charged $50.",
+  // a payment line, and amounts processed at booking
+  "Full payment at time of booking: $95 per person",
+  "Payment at booking: $95",
+  "Payment upon booking.",
+  "$95 per person at time of booking",
+  "At time of booking: $95 per person",
+  "Payment: $190.00",
+  "Payment amount: CA$190.00",
+  "<div>Payment</div><div>$190.00</div>",
+  "Paiement : 190,00 $",
+  "$190 will be processed at booking",
+  "We process a payment of $190 at booking.",
+  "$190 will be captured when you book.",
+  // short notice doesn't explain the price of the booking
+  "Bookings made with less than 24 hours notice will be charged $50 per person.",
+  "Less than 24 hours notice will be charged $25 per person at booking.",
+  "You will be charged $95 per person and less than 24 hours notice will be charged $25.",
   // shown, whatever is around it
   "<div style='visibility:hidden'><p style='visibility:visible'>Deposit required</p></div>",
   "<select><option>Standard</option><option selected>Chef's counter, deposit required</option></select>",
@@ -316,6 +333,14 @@ blocks(`${CARD}<p>Minimum 2 guests, $95 per person</p>`);
 blocks(`${CARD}<p>Price: $190</p><p>Cancellation fee may apply</p>`);
 blocks(`${CARD}<div>Price</div><div>$190.00</div><p>A $25 no-show fee applies.</p>`);
 blocks(`${CARD}<p>$190 for 2 guests</p><p>Cancellation fee may apply</p>`);
+// A discount or a menu's price explains itself, not the amount next to it.
+blocks(`${CARD}<p>Use 1,000 points to get $10 off</p><p>$95 per person</p>`);
+blocks(`${CARD}<p>$95 per person, $10 off with points</p>`);
+blocks(`${CARD}<p>Prix fixe $65 per person</p><p>$130.00</p>`);
+blocks(`${CARD}<p>Prix fixe $65 per person, paid at booking</p>`);
+blocks(`${CARD}<p>Prix fixe menu: $130 for 2 guests</p>`);
+blocks(`${CARD}<p>Prix fixe $130.00 for 2 guests</p>`);
+blocks(`${CARD}<p>$130 prix fixe menu for 2 guests</p>`);
 
 // ---------------------------------------------------------------- ordinary reservations and card holds
 [
@@ -551,6 +576,27 @@ blocks(`${CARD}<p>$190 for 2 guests</p><p>Cancellation fee may apply</p>`);
   "Guests arriving more than 15 minutes late will be charged $25 per person.",
   "If you arrive 15+ minutes late, a $25 fee will be charged.",
   "Guests who are 15 minutes late will be charged $25.",
+  // short notice is a late cancellation
+  "Less than 24 hours notice will be charged $25 per person.",
+  "Less than 24 hours' notice will be charged $25 per person.",
+  "Your card will be charged $25 per person with less than 48 hours notice.",
+  "Without 24 hours notice, your card will be charged $25 per person.",
+  // near the payment lines that block
+  "No payment at time of booking.",
+  "Payment at booking is not required.",
+  "Payment on completion of your meal.",
+  "No-show payment: $25",
+  "If you no-show, $25 per person will be processed.",
+  "Payment at the restaurant: $65 per person",
+  "Refunds of $50 are processed in 5 days.",
+  // a card form and an amount that isn't the price of the booking
+  `${CARD}<p>Use 1,000 points to get $10 off</p>`,
+  `${CARD}<p>Save $10 with points</p>`,
+  `${CARD}<p>Redeem 2,000 points for a $20 reward</p>`,
+  `${CARD}<p>Prix fixe $65 per person</p>`,
+  `${CARD}<p>Prix fixe menu: $65.00 per person</p>`,
+  `${CARD}<p>$65 per person prix fixe</p>`,
+  `${CARD}<p>$65 3-course menu</p>`,
   // a card form, a price that isn't the checkout's and a hold
   `${CARD}<p>Tasting menu $95 per person</p><p>Cancellation fee may apply</p>`,
   `${CARD}<p>Menu price: $95</p><p>A $25 no-show fee applies.</p>`,
