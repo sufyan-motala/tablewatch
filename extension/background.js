@@ -216,6 +216,10 @@ async function handle(msg, sender) {
         const was = now.st && now.st.pending;  // only the page that clicked resolves it, not a fresh rotation
         await setBot({ ...now, st: msg.st });
         if (!(p && p.clicked) && was && was.clicked) await clearInflight(tabId, was.target);
+      } else if (msg.st && msg.st.pending) {  // stopped, still waiting for the outcome of its click
+        const p = msg.st.pending;
+        await update("inflight", (l) => (l.some((e) => sameClick(e, tabId, p.target))
+          ? l.map((e) => (sameClick(e, tabId, p.target) ? { ...e, pending: p } : e)) : l));
       }
       return { bot: mine };
     case "unclick":  // recorded the click, then didn't press the button

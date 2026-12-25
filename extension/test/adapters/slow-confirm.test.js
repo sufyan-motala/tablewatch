@@ -212,6 +212,27 @@ for (const [way, open] of Object.entries(WAYS)) {
     assert.equal(r.booked, `${ORIGIN}/booking/view/1`);
   });
 
+  // Signed in within the wait, and on to a page that greets the account: that says nothing about the booking.
+  const signIn = (to, text) => open((t, at) => at(3000, () => {
+    push(t.window, to);
+    t.window.document.body.innerHTML = "";
+    if (text) addLine(t.window, text, "h1");
+  }), { to: "/authenticate/start" });
+
+  test(`${way}: signed in, then "You're all set" or an account URL -> 'sign in again', not booked`, async () => {
+    for (const [to, text] of [["/", "You're all set, Sam!"], ["/", "You\u2019re all set!"], [NEXT, "You're all set, Sam!"],
+                              ["/account/confirm-email", null], ["/", null]]) {
+      assert.match((await outcome(signIn(to, text))).failed || "booked", SIGN_IN, `${to} ${text}`);
+    }
+  });
+
+  test(`${way}: signed in, then wording or a URL of the booking -> booked`, async () => {
+    for (const [to, text] of [[NEXT, "Reservation confirmed"], ["/", CONFIRMED], ["/booking/confirmation", null],
+                              [NEXT, "You're all set, Sam! Your reservation is confirmed."]]) {
+      assertBooked(await outcome(signIn(to, text)), `${to} ${text}`);
+    }
+  });
+
   test(`${way}: the form comes back during the wait -> not clicked again, one report, not booked`, async () => {
     const form = `<h2>Some Restaurant</h2><button ${COMPLETE.slice(1, -1)}>Complete reservation</button>`;
     const r = await outcome(open((t, at) => at(4000, () => { push(t.window, "/booking/details"); t.window.document.body.innerHTML = form; })));
@@ -355,6 +376,18 @@ for (const [way, open] of Object.entries(WAYS)) {
       assert.deepEqual(wrong, [], "reported as booked when shown twice from these times (ms)");
     });
   }
+
+  test(`${way}: a line of the form shown twice for 900 ms doesn't count`, async () => {
+    const wrong = [];
+    for (let start = 3000; start < 3400; start += 50) {
+      const r = await outcome(open((t, at) => {
+        if (way === "full page load") addLine(t.window, CONFIRMED);
+        at(start, () => { const copy = addLine(t.window, CONFIRMED); at(900, () => copy.remove()); });
+      }, { notes: [CONFIRMED], keepForm: true }));
+      if (!UNCLEAR.test(r.failed || "")) wrong.push(start);
+    }
+    assert.deepEqual(wrong, []);
+  });
 
   test(`${way}: a line of the form briefly shown twice, several times over, doesn't count`, async () => {
     for (const shift of [0, 100, 200, 300]) {
@@ -706,6 +739,29 @@ for (const way of ["in-page navigation", "full page load"]) {
       assert.match(ev.message, UNCLEAR);
       assert.equal(s.clicks, 1);
     });
+  }
+}
+
+// The sign-in is remembered across page loads, also once the tab is no longer the bot.
+for (const what of ["nothing pressed", "Stop", "Start in another tab"]) {
+  for (const when of ["before", "after"]) {
+    for (const [text, type] of [["You're all set, Sam!", "failed"], ["Reservation confirmed", "booked"]]) {
+      test(`real bot, ${what} ${when} the sign-in page, signed in, full page load with "${text}" -> ${type}`, async (ctx) => {
+        const s = realBot(ctx);
+        s.open();
+        await s.clock.run(20000, () => s.clicks > 0);
+        if (when === "before") await s.interrupt[what]();
+        s.open(`${ORIGIN}/authenticate/start`, "<h1>Sign in</h1><p>Enter the code we have sent to your phone.</p>");
+        await s.clock.run(3000);
+        if (when === "after") await s.interrupt[what]();
+        await s.clock.run(3000);
+        s.open(`${ORIGIN}/`, `<h1>${text}</h1><p>Find your table for any occasion.</p>`);
+        await s.clock.run(GIVE_UP_MS);
+        assert.deepEqual(s.outcomes().map((e) => e.type), [type], JSON.stringify(s.outcomes()));
+        if (type === "failed") assert.match(s.outcomes()[0].message, SIGN_IN);
+        assert.equal(s.clicks, 1);
+      });
+    }
   }
 }
 
