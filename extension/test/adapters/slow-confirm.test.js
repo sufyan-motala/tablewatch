@@ -541,6 +541,20 @@ const NOT_CONFIRMED = [
   "Votre réservation est confirmée sous 24 à 48\u00a0h",
   "Votre réservation est confirmée sous 2 jours",
   "Sous 24 h, votre réservation est confirmée.",
+  "Réservation confirmée dans les 24 h",
+  "Réservation confirmée (dans les 24 h)",
+  "Votre réservation est confirmée dans un délai de 24 h",
+  "Votre réservation est confirmée dans les prochaines 24 heures",
+  "Votre réservation est confirmée dans les 24 prochaines heures",
+  "Votre réservation est confirmée dans 24 h",
+  "Réservation confirmée d'ici 24 h",
+  "Votre réservation est confirmée d’ici 24 à 48 h",
+  "Dans les 24 h, votre réservation est confirmée",
+  "Dans un délai de 24 h, votre réservation est confirmée",
+  "D'ici 24 h, votre réservation est confirmée",
+  "Votre réservation est confirmée tant que l'acompte est payé",
+  "Votre réservation est confirmée, tant qu'un acompte est payé",
+  "Tant que l'acompte est payé, votre réservation est confirmée",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -592,6 +606,9 @@ const STILL_CONFIRMED = [
   "Votre réservation est confirmée, si vous devez annuler, appelez-nous",
   "Votre réservation est confirmée, sous 24 h vous recevrez un courriel",
   "Réservation confirmée sous 12345",
+  "Votre réservation est confirmée, dans les 24 h vous recevrez un courriel",
+  "Rendez-vous dans 2 jours : votre réservation est confirmée",
+  "Réservation confirmée dans les jardins, 2 personnes",
 ];
 
 test("full page load with the text already there, gone 300 ms later -> booked", async () => {
