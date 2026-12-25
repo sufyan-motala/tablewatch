@@ -217,6 +217,57 @@ test("the hold covers the target's other dates: it is booked once", async (ctx) 
   assert.equal(await s.look(["19:00", "20:00"], "2026-12-21"), null);
 });
 
+// Rounds as the bot runs them: /plan, then each date's page, until it opens a slot or the round ends.
+// `slots`: { date: times }. `onPage(date)` runs before a page loads. Resolves to the "date time" it went for (null: none).
+async function round(s, slots, onPage = () => {}) {
+  s.plan.checks = Object.keys(slots).map((date) => ({ ...checkOf(date), url: `${PAGE}?d=${date}` }));
+  s.plan.page_gap_ms = [0, 0];
+  await s.world.send({ op: "save", st: { ...structuredClone(s.st()), plan: null, idx: -1, expect: null } }, 1);
+  let t = s.open("restaurant-open.html", `${ORIGIN}/?tablewatch=resume`);
+  for (;;) {
+    const text = () => (t.window.document.querySelector("#tablewatch-bar span") || {}).textContent;
+    await until(() => t.navigations.length || /round done/.test(text()), "the next page, or the end of the round");
+    const to = t.navigations[0];
+    t.window.close();
+    if (!to) return null;
+    if (s.st().pending) return s.st().pending.slot.replace("T", " ");
+    const date = new URL(to).searchParams.get("d");
+    onPage(date);
+    t = s.open("restaurant-open.html", to, (d) => {
+      const signIn = d.querySelector("header a"); if (signIn) signIn.remove();
+      d.querySelector("[data-test='time-slots']").innerHTML = slots[date].map((x) =>
+        `<a href="${ORIGIN}/booking/seating-options?datetime=${date}T${encodeURIComponent(x)}">${x}</a>`).join("");
+    });
+  }
+}
+const BAR_ONLY = { "2026-12-20": ["18:00", "18:30", "19:00", "19:30", "20:00"], "2026-12-21": ["19:00"] };
+
+test("after the hold, a date without a failed slot goes before the failed date's other slots", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 19:00");
+  await s.noSeating();
+  assert.equal(await round(s, BAR_ONLY), null, "held");
+  s.hourLater();
+  assert.equal(await round(s, BAR_ONLY), "2026-12-21 19:00");
+  assert.equal(s.count("failed"), 1, "one alert, one hold");
+});
+
+test("a hold that ends between two dates of a round: the failed date still lets the other one go first", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 19:00");
+  await s.noSeating();
+  assert.equal(await round(s, BAR_ONLY, (date) => { if (date === "2026-12-20") s.hourLater(); }), null);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-21 19:00");
+});
+
+test("the failed date's other slots are tried in the same round if the other date has none", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 19:00");
+  await s.noSeating();
+  s.hourLater();
+  assert.equal(await round(s, { ...BAR_ONLY, "2026-12-21": [] }), "2026-12-20 18:30");
+});
+
 test("the hold survives Stop and Start", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");

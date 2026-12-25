@@ -52,7 +52,7 @@ so only use `book` for restaurants you've checked.
 
 After a "Book manually" alert, `book` mode books nothing for that target, on any date, for an hour, so it can't add a
 second reservation to yours; the alert says so. A slot that opens meanwhile still gets an "Opening" alert, without being booked. If you do book by hand, remove the target before the hour is up:
-after it, tablewatch goes on with the target's other slots.
+after it, tablewatch goes on with the target's other slots, first on dates where none has failed.
 
 ## Quick start (rehearsal: never books)
 

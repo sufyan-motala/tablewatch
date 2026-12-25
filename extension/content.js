@@ -200,7 +200,9 @@
       if (replaced()) return;
       st.plan = plan;
       // The server doesn't know yet about a booking still in st.unsent: never check that target again.
-      st.plan.checks = TW.withoutBooked(st.plan.checks, st.unsent);
+      // Dates with a failed slot go last: their other slots may fail the same way, and each failure holds the
+      // target for an hour, on every date.
+      st.plan.checks = TW.failedLast(TW.withoutBooked(st.plan.checks, st.unsent), st.tried);
     } catch (e) {
       if (replaced()) return;
       console.error("[tablewatch] /plan failed:", e);
@@ -261,8 +263,9 @@
     if (!broken) forgetTried(c, r.slots);  // no slots box at all is how a fully booked day shows
     // In the window, not yet passed, closest to preferred first; slots already tried last.
     const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
-    const held = slots.length > 0 && st.plan.mode === "book" && await heldForUser(c);
+    const held = slots.length > 0 && st.plan.mode === "book" && (waitsForOtherDate(c) || await heldForUser(c));
     if (replaced()) return;
+    if (held) c.held = true;
     const best = held ? null : slots[0];
     await event({
       type: "check", target: c.target, date: c.date, title: document.title, broken, boxes: r.boxes,
@@ -300,6 +303,12 @@
     if (!r.ok) throw new Error(r.error);  // can't tell -> don't book
     return r.held;
   }
+
+  // The hold ended during this round, after it kept another date's slot from being booked: a date with a failed
+  // slot waits for the next round, which gives that other date the first try.
+  const waitsForOtherDate = (c) => Object.entries((st.tried || {})[c.target] || {})
+    .some(([when, t]) => t.failed && when.slice(0, 10) === c.date) &&
+    st.plan.checks.some((o) => o.held && o.target === c.target);
 
   // Slots that couldn't be booked, kept in st.tried as { target: { when: { at, failed } } }.
   // Without this the slot closest to `preferred` would be picked again every round for as long as it's

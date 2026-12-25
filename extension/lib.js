@@ -56,6 +56,12 @@ const TW = {
     const at = (s) => (tried[s.when] || { at: 0 }).at;
     return [...slots].sort((a, b) => at(a) - at(b));  // stable: untried slots keep their order
   },
+  // `checks` with the dates that have a failed slot last, longest ago first. `tried`: { target: { when: { at, failed } } }.
+  failedLast(checks, tried = {}) {
+    const at = (c) => Math.max(0, ...Object.entries(tried[c.target] || {})
+      .filter(([when, t]) => t.failed && when.slice(0, 10) === c.date).map(([, t]) => t.at));
+    return [...checks].sort((a, b) => at(a) - at(b));  // stable: the others keep their order
+  },
   // For comparing names: lowercase ASCII words (accents dropped, so "Rôtisserie" -> "rotisserie").
   norm: (x) => (x || "").toLowerCase().normalize("NFKD").replace(/[\u0300-\u036f]/g, "").replace(/[^a-z0-9 ]+/g, " ").replace(/\s+/g, " ").trim(),
   isDisabled: (el) => el.disabled || el.getAttribute("aria-disabled") === "true",
