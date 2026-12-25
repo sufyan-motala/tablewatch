@@ -269,6 +269,7 @@
       container_found: r.found, shown: r.slots.length,
       shown_times: r.slots.map((s) => s.when), acceptable: slots.map((s) => s.when),
       slot: best ? best.when : "", href: best ? (best.href || location.href) : undefined, html: r.html,
+      held: held || undefined,  // the server alerts about new slots, as nothing here will book them
     });
     if (replaced()) return;
     if (broken) return handleBroken(broken);
@@ -286,7 +287,7 @@
       return nextCheck(false);
     }
     st.pending = { target: c.target, slot: best.when, href: best.href || location.href, clicked: false,
-                   restaurants: site.restaurantNames() };
+                   mode: st.plan.mode, restaurants: site.restaurantNames() };
     ui(`opening booking page ${c.target} ${best.when}...`, "#ffd700");
     return site.openSlot(best, bot);
   }
@@ -367,7 +368,7 @@
       st.signInAt = Date.now();
       const c = bot.check;
       st.pending = null;
-      return loginRequired(c);
+      return loginRequired(c, true);
     },
     // rehearse mode: reached the last step and stopped before confirming.
     async rehearsed() {
@@ -418,7 +419,7 @@
     markTried(p, true);
     st.pending = null;
     const mine = st;
-    const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
+    const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message, mode: p.mode });
     if (isBot && st !== mine) return;  // restarted meanwhile: the new rotation owns the page
     if (sent) return nextCheck(false);
     ui(`couldn't book ${p.target} ${p.slot} - it may still be open, book it yourself`, "#ffb3b3");
@@ -453,7 +454,7 @@
       markTried(p, true);
       st.pending = null;
       await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
-                    message: `page broke before booking: ${reason}` });
+                    message: `page broke before booking: ${reason}`, mode: p.mode });
     }
     if (st !== mine) return;
     st.breaks = (st.breaks || 0) + 1;
@@ -479,8 +480,11 @@
     [...document.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open]")].some(TW.visible) ||
     (document.activeElement && /^(input|textarea|select)$/i.test(document.activeElement.tagName));
 
-  async function loginRequired(c) {
+  // `booking`: asked for on the way to a slot (bot.signIn). An open slot is waiting, so the server always alerts,
+  // even if it sent a sign-in alert just before. Kept in `st` until the server has it.
+  async function loginRequired(c, booking = false) {
     const mine = st;
+    st.loginForSlot = booking || undefined;
     st.login = true; st.expect = null; save();
     await reportLogin({ target: c && c.target, date: c && c.date });
     // Stopped (and maybe started again) during the send: waiting now would cancel the new rotation's timer.
@@ -490,8 +494,8 @@
   // the next poll tries again.
   async function reportLogin(ev) {
     const mine = st;  // Stop or a new Start replaces it
-    const ok = await event({ type: "login_required", site: site.name, ...ev });
-    if (ok && isBot && st === mine) { st.login = Date.now(); save(); }
+    const ok = await event({ type: "login_required", site: site.name, booking: st.loginForSlot, ...ev });
+    if (ok && isBot && st === mine) { st.login = Date.now(); delete st.loginForSlot; save(); }
   }
   function waitForLogin() {
     clearTimeout(timer);

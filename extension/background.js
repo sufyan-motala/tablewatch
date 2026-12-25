@@ -163,8 +163,10 @@ const heldTargets = async () => [...(await inflight()).map((e) => e.pending.targ
 // outlives Stop and Start.
 // Noted before sending: the alert may have gone out even if no answer comes back. Taken back if the server
 // says it sent none (it alerts once per slot): else a slot that never works would hold the target forever.
+// Only book mode holds: a rehearsal's alert says nothing about a pause, also not after a switch to book mode.
+const holds = (ev) => ev.type === "failed" && !ev.unknown && ev.mode !== "rehearse";
 async function sendEvent(ev) {
-  if (!ev || ev.type !== "failed" || ev.unknown) return server("/event", ev);
+  if (!ev || !holds(ev)) return server("/event", ev);
   const warn = (e) => console.warn("[tablewatch]", e.message);  // storage failing: the alert still has to go out
   const e = { target: ev.target, slot: ev.slot, at: Date.now() };
   await update("manual", (l) => [...l.filter((x) => !expired(x)), e]).catch(warn);
@@ -174,7 +176,7 @@ async function sendEvent(ev) {
 }
 // Also held while the alert is still waiting for the server.
 async function heldForUser(bot, target) {
-  return keptUnsent(bot).some((e) => e.type === "failed" && e.target === target) ||
+  return keptUnsent(bot).some((e) => holds(e) && e.target === target) ||
     (await update("manual", (l) => l)).some((e) => !expired(e) && e.target === target);
 }
 async function plan() {

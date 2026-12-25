@@ -51,7 +51,7 @@ doesn't detect charges: it can miss unusual wording, other languages and text in
 so only use `book` for restaurants you've checked.
 
 After a "Book manually" alert, `book` mode books nothing for that target, on any date, for an hour, so it can't add a
-second reservation to yours; the alert says so. If you do book by hand, remove the target before the hour is up:
+second reservation to yours; the alert says so. A slot that opens meanwhile still gets an "Opening" alert, without being booked. If you do book by hand, remove the target before the hour is up:
 after it, tablewatch goes on with the target's other slots.
 
 ## Quick start (rehearsal: never books)
@@ -181,7 +181,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 
 | Alert                                       | When                                                                         | Priority   |
 | ------------------------------------------- | ---------------------------------------------------------------------------- | ---------- |
-| 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now                                  | high       |
+| 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now (or not, in the hour after a "Book manually" alert: book it yourself) | high (**urgent** if not booking it) |
 | 🎉 **Booked …!**                            | booking confirmed; the target is no longer watched                           | high       |
 | 🎉 **Booked …!** (urgent variant)          | the booking went through but `booked.json` couldn't be written; the alert says so. Fix the data directory or remove the target, or a restart could book it again | **urgent** |
 | ⚠️ **Check your reservations**              | the booking button was pressed but the outcome is unclear (no confirmation, odd, broken or busy page, tab closed, browser restarted); it may be booked, and the target isn't checked for the rest of the hour | **urgent** |

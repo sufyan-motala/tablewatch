@@ -63,7 +63,7 @@ and `stopped`. Report it in plain words:
   watched again within an hour).
 - A "Book … manually!" alert: a slot is open but tablewatch couldn't book it (the button was not pressed).
   The user can book it from the link. In `book` mode nothing is booked for that target, on any date, for an
-  hour after the alert; then tablewatch goes on with its other slots. If the user books by hand, remove the target
+  hour after the alert (a slot that opens meanwhile gets an "Opening" alert only); then tablewatch goes on with its other slots. If the user books by hand, remove the target
   within that hour, or it may book a second table.
 - A "can't read slots!" alert means the site's markup changed and the adapter in `extension/sites/` needs a
   code fix; config edits won't help. Tell the user. A "Booked …!" alert saying it couldn't save

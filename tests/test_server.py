@@ -117,6 +117,32 @@ def test_book_manually_alert_says_the_target_is_paused(cfg, monkeypatch, mode, h
     assert ("If you book by hand, remove the target" in alert.message) is held
 
 
+def test_slot_opening_during_the_hold_alerts_without_booking(cfg, monkeypatch):
+    alerts = []
+    monkeypatch.setattr(server_mod, "notify", lambda s, alert: alerts.append(alert))
+    cfg.settings.mode = "book"
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    old, other, new = (f"2026-11-10T{t}" for t in ("19:00", "20:00", "20:30"))
+
+    def check(*slots, **kw):
+        alerts.clear()
+        h.handle({"type": "check", "target": "a", "date": "2026-11-10", "container_found": bool(slots),
+                  "shown": len(slots), "shown_times": slots, "acceptable": list(slots), "slot": "", **kw})
+        return [a.title for a in alerts]
+
+    assert check(old, other, slot=old) == ["Opening at a"]
+    h.handle({"type": "failed", "target": "a", "slot": old, "message": "card"})
+    assert check(other, old, held=True) == []  # both were open before the hold
+    assert check(other, new, old, held=True) == ["Opening at a"]
+    [alert] = alerts
+    assert "08:30 PM" in alert.message and "not booking it" in alert.message
+    assert "trying to book" not in alert.message
+    assert "20%3A30" in alert.click  # the restaurant page at that time
+    assert check(other, new, old, held=True) == []  # once
+    assert check(held=True) == []
+    assert check(old, held=True) == ["Opening at a"]  # gone and back: a new chance
+
+
 def test_stale_browser_warning(cfg, sent, monkeypatch):
     h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
     h.check_stale()
@@ -422,6 +448,16 @@ def test_login_pause_alerts(cfg, sent):
     h.last_login_alert -= server_mod.LOGIN_ALERT_EVERY + 1
     h.handle({"type": "login_required"})
     assert sent[-1] == "Sign in to the booking site!"  # no site in the event
+
+
+def test_sign_in_asked_for_on_the_way_to_a_slot_always_alerts(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "login_required", "target": "a", "site": "opentable"})
+    h.handle({"type": "login_ok"})
+    h.handle({"type": "login_required", "target": "a", "site": "opentable", "booking": True})  # minutes later
+    assert sent == ["Sign in to OpenTable!", "tablewatch signed in", "Sign in to OpenTable!"]
+    h.handle({"type": "login_required", "site": "opentable", "reminder": True})
+    assert len(sent) == 3  # reminders stay limited
 
 
 def test_config_errors_are_readable(tmp_path):

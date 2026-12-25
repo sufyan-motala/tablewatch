@@ -319,7 +319,9 @@ class EventHandler:
                 self.login_paused = True
                 blog.warning("NOT SIGNED IN to %s%s - paused until you sign in in the bot tab",
                              sites.label(ev.get("site")), "" if ev.get("reminder") else f" ({where})")
-                if _time.time() - self.last_login_alert > LOGIN_ALERT_EVERY:
+                # `booking`: asked for on the way to an open slot (the extension sends it at most once a day per
+                # Start). Always alert: nothing else tells the user that everything is paused now.
+                if ev.get("booking") or _time.time() - self.last_login_alert > LOGIN_ALERT_EVERY:
                     self.last_login_alert = _time.time()
                     site = sites.label(ev.get("site"))
                     self._alert(f"Sign in to {site}!", f"tablewatch is paused: the bot tab isn't signed in to "
@@ -442,6 +444,9 @@ class EventHandler:
         day = ev.get("date") or ""
         self.alerted = {a for a in self.alerted
                         if not (a[1] == name and day and a[2][:10] == day and a[2] not in acceptable)}
+        # "offered" isn't an alert: it marks the slots seen before, so that one that opens during a hold stands out.
+        new = [s for s in acceptable if ("offered", name, s) not in self.alerted]
+        self.alerted.update(("offered", name, s) for s in new)
         if not ev.get("container_found"):
             blog.warning("%s: no time slots on page (title=%r). Fully booked, page didn't load, or the site "
                          "changed its markup (see its adapter in extension/sites/). url=%s",
@@ -463,6 +468,14 @@ class EventHandler:
                 self._alert_once("opening", name, slot, f"Opening at {name}",
                                  f"{_fmt(slot)}{more} - trying to book it now...", HIGH, "fork_and_knife",
                                  click=href, actions=self._book_actions(name, slot, href))
+            if new and ev.get("held"):  # paused after a "Book manually" alert: nobody else will book it
+                more = f" (+{len(new) - 1} more)" if len(new) > 1 else ""
+                self._alert_once("opening", name, new[0], f"Opening at {name}",
+                                 f"{_fmt(new[0])}{more} - not booking it: this target is paused for an hour after its "
+                                 "\"Book manually\" alert. Tap to book it yourself, unless you already have a table. "
+                                 "If you book by hand, remove the target.", URGENT, "fork_and_knife",
+                                 click=t.page_url(new[0]) if (t := self._target(name)) else None,
+                                 actions=self._book_actions(name, new[0], None))
         if self.reset_streak:
             blog.info("%s: page loads normally again after %d browsing-data reset(s)", where, self.reset_streak)
             self._alert("tablewatch unblocked", f"Pages load normally again after {self.reset_streak} browsing-data "
