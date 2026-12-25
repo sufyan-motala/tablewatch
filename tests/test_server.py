@@ -102,6 +102,21 @@ def test_rehearse_check_and_failure_events(cfg, sent, caplog):
     assert sent == ["Rehearsal OK: a", "Book a manually!"]
 
 
+@pytest.mark.parametrize("mode, held", [("book", True), ("rehearse", False)])
+def test_book_manually_alert_says_the_target_is_paused(cfg, monkeypatch, mode, held):
+    alerts = []
+    monkeypatch.setattr(server_mod, "notify", lambda s, alert: alerts.append(alert))
+    cfg.settings.mode = mode
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "failed", "target": "a", "slot": "2026-11-10T19:30", "message": "card"})
+    [alert] = alerts
+    assert alert.title == "Book a manually!"
+    assert "Tap to book it yourself now." in alert.message
+    # Only book mode holds the target, so only there is it true.
+    assert ("paused for 1 hour" in alert.message) is held
+    assert ("If you book by hand, remove the target" in alert.message) is held
+
+
 def test_stale_browser_warning(cfg, sent, monkeypatch):
     h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
     h.check_stale()

@@ -366,9 +366,13 @@ class EventHandler:
                                  URGENT, "warning")
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
+                # The hold itself is in the extension (background.js, `manual`), and only book mode has one.
+                paused = (" This target is now paused for 1 hour. If you book by hand, remove the target: "
+                          "after the hour tablewatch may book another table."
+                          if self.cfg.settings.mode == "book" else "")
                 alerted = self._alert_once(
                     kind, name, slot, f"Book {name} manually!",
-                    f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.",
+                    f"{_fmt(slot)} is open but auto-booking failed: {msg}. Tap to book it yourself now.{paused}",
                     URGENT, "warning", click=href, actions=self._book_actions(name, slot, href))
                 # The extension books nothing for the target for an hour after an alert, not after a repeat.
                 return {"ok": True, "booked": self.booked.has(name), "alerted": alerted}
