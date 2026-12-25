@@ -46,7 +46,8 @@ async function server(path, body) {
       signal: AbortSignal.timeout(10000),
     });
   } catch (e) {
-    throw new Error(`can't reach ${SERVER} (${e.message}) - is the container up? (docker compose ps)`);
+    throw Object.assign(new Error(`can't reach ${SERVER} (${e.message}) - is the container up? (docker compose ps)`),
+                        { unreachable: e.name !== "TimeoutError" });
   }
   if (!r.ok) throw Object.assign(new Error(`tablewatch server HTTP ${r.status}`), { status: r.status });
   return r.json();
@@ -161,8 +162,10 @@ const heldTargets = async () => [...(await inflight()).map((e) => e.pending.targ
 // `manual`: [{ target, slot, at }], "book it manually" alerts of the last hour. The user may be booking by hand,
 // so nothing is booked for that target meanwhile, on any date: a target is booked once. Kept here so it
 // outlives Stop and Start.
-// Noted before sending: the alert may have gone out even if no answer comes back. Taken back if the server
-// says it sent none (it alerts once per slot): else a slot that never works would hold the target forever.
+// Noted before sending: the alert may have gone out even if no answer comes back in time. Taken back if the
+// server says it sent none (it alerts once per slot): else a slot that never works would hold the target forever.
+// Also if the server is down or refuses: no alert, no hold. A queued one holds the target by itself
+// (heldForUser), until it's sent or Stop drops it.
 // Only book mode holds: a rehearsal's alert says nothing about a pause, also not after a switch to book mode.
 const holds = (ev) => ev.type === "failed" && !ev.unknown && ev.mode !== "rehearse";
 async function sendEvent(ev) {
@@ -170,9 +173,15 @@ async function sendEvent(ev) {
   const warn = (e) => console.warn("[tablewatch]", e.message);  // storage failing: the alert still has to go out
   const e = { target: ev.target, slot: ev.slot, at: Date.now() };
   await update("manual", (l) => [...l.filter((x) => !expired(x)), e]).catch(warn);
-  const r = await server("/event", ev);
-  if (r.alerted === false) await update("manual", (l) => l.filter((x) => !(x.target === e.target && x.slot === e.slot && x.at === e.at))).catch(warn);
-  return r;
+  const takeBack = () => update("manual", (l) => l.filter((x) => !(x.target === e.target && x.slot === e.slot && x.at === e.at))).catch(warn);
+  try {
+    const r = await server("/event", ev);
+    if (r.alerted === false) await takeBack();
+    return r;
+  } catch (err) {
+    if (err.unreachable || err.status) await takeBack();  // else (no or half an answer) it may have alerted
+    throw err;
+  }
 }
 // Also held while the alert is still waiting for the server.
 async function heldForUser(bot, target) {

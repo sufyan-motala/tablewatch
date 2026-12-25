@@ -159,7 +159,9 @@
     .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !(signedIn && /all set/i.test(m[0])) && confirms(l, m)));
   // Signing in has confirmations of its own ("You're all set!", /authenticate/confirm-code): never a booking.
   // They can also show on the page it leads to, so the pending booking remembers (`p.signIn`, kept across page loads).
-  const onLoginPage = () => /authenticate|login|sign-?in/i.test(location.pathname);
+  // Not a restaurant's page, whatever its name: /r/design-inn.
+  const onLoginPage = () => /authenticate|login|sign-?in/i.test(location.pathname) &&
+    !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?r\//i.test(location.pathname);
   const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
     (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.

@@ -27,14 +27,14 @@ const checkOf = (date) => ({ target: "t", date, url: PAGE, earliest: "17:00", la
 function setup(ctx) {
   const plan = { mode: "book", not_before: "2026-12-01T00:00", page_gap_ms: [60000, 60000], round_gap_ms: [60000, 60000],
                  checks: [checkOf("2026-12-20")] };
-  const s = { down: false, refused: [] };
+  const s = { down: false, timeout: false, refused: [] };
   const events = [], alerted = new Set();
   // As server.py: one "Book manually" alert per slot, and the answer says whether this event raised it.
   const failedAnswer = ({ slot }) => { const first = !alerted.has(slot); alerted.add(slot); return { ok: true, alerted: first }; };
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, plan, idx: 0, expect: 0, origin: ORIGIN, unsent: [] } } },
     tabs: [{ id: 1, url: PAGE }],
-    server: (p, body) => { if (s.down) { s.refused.push(body); throw new Error("server down"); }
+    server: (p, body) => { if (s.down) { s.refused.push(body); throw s.timeout ? new DOMException("timed out", "TimeoutError") : new Error("server down"); }
       if (p === "/event") events.push(body);
       return p === "/plan" ? plan : body && body.type === "failed" ? failedAnswer(body) : { ok: true }; },
   });
@@ -242,6 +242,45 @@ test("an alert the server doesn't have yet holds the target already", async (ctx
   assert.equal(await s.look(["19:00", "20:00"]), null);
 });
 
+// The slot fails while the server doesn't answer; then Stop, which drops the unsent alert, and Start.
+async function failUnansweredThenRestart(s) {
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  s.down = true;
+  const t = s.open("seating-options.html", `${ORIGIN}/booking/seating-options`, (d) => { d.getElementById("standard").remove(); });
+  await until(() => s.refused.some((e) => e && e.type === "failed") && !s.st().pending, "the lost report");
+  await sleep(50);
+  t.window.close();
+  s.down = false;
+  assert.equal((await s.world.send({ op: "held", target: "t" }, 1)).held, true, "held while the alert is queued");
+  await s.world.send({ op: "stop" }, 1);
+  await s.world.send({ op: "start", origin: ORIGIN }, 1);
+  assert.equal(s.count("failed"), 0);
+}
+
+test("an alert that never went out (server down, then Stop and Start) doesn't hold the target: it's retried and alerts", async (ctx) => {
+  const s = setup(ctx);
+  await failUnansweredThenRestart(s);
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  await s.noSeating();
+  assert.equal(s.count("failed"), 1);
+  assert.equal(await s.look(["19:00", "20:00"]), null, "held now that the user was alerted");
+});
+
+test("an alert that may have gone out (the server's answer timed out) still holds the target after Stop and Start", async (ctx) => {
+  const s = setup(ctx);
+  s.timeout = true;
+  await failUnansweredThenRestart(s);
+  assert.equal(await s.look(["19:00", "20:00"]), null);
+});
+
+test("an alert lost by a tab stopped meanwhile (server down) doesn't hold the target", async (ctx) => {
+  const s = setup(ctx);
+  s.down = true;
+  await s.world.send({ op: "settle", clicked: false, ev: { type: "failed", target: "t", slot: "2026-12-20T19:00" } }, 2);
+  s.down = false;
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+});
+
 test("rehearse mode books nothing, so nothing is held", async (ctx) => {
   const s = setup(ctx);
   s.plan.mode = "rehearse";
@@ -338,4 +377,28 @@ test("a sign-in page that comes back by itself pauses once; after that the slot 
   const again = signInPage();
   await until(() => s.count("login_required") === 2, "the second sign-in alert");
   again.window.close();
+});
+
+for (const path of ["/r/design-inn", "/fr-CA/r/design-inn"]) {
+  test(`a redirect to ${path} ("sign-in" in a restaurant's name) is no sign-in page: "Book manually", not paused`, async (ctx) => {
+    const s = setup(ctx);
+    assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+    await s.failedReport(s.open("booking-details.html", ORIGIN + path));
+    assert.match(s.events.findLast((e) => e.type === "failed").message, /unexpected redirect to .*design-inn/);
+    assert.equal(s.count("login_required"), 0);
+    assert.ok(!s.st().login);
+  });
+}
+
+test("signed in on the page of a watched restaurant with \"sign-in\" in its name: carries on", async (ctx) => {
+  const s = setup(ctx);
+  const plan = { ...structuredClone(s.plan), checks: [{ ...checkOf("2026-12-20"), url: `${ORIGIN}/r/design-inn` }] };
+  await s.world.send({ op: "save", st: { ...structuredClone(s.st()), plan, login: Date.now() } }, 1);
+  const t = s.open("restaurant-open.html", `${ORIGIN}/r/design-inn`, (d) => {
+    const signIn = d.querySelector("header a"); if (signIn) signIn.remove();
+    const w = d.defaultView, real = w.setTimeout.bind(w);
+    w.setTimeout = (fn, ms) => real(fn, Math.min(ms, 20));
+  });
+  await until(() => s.count("login_ok"), "the signed-in report");
+  t.window.close();
 });

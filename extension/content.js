@@ -476,7 +476,9 @@
   // Booking needs your login. Checked on every restaurant page in rehearse/book mode; when the site
   // shows you signed out, the bot pauses until you sign in in the bot tab.
   // Mid-login (sign-in page or dialog open, typing): don't conclude anything, don't navigate away.
-  const loggingIn = () => /authenticate|login|sign-?in|register/i.test(location.pathname) ||
+  // A page we check is a restaurant's, whatever its name (/r/design-inn).
+  const onCheckedPage = () => ((st.plan && st.plan.checks) || []).some((c) => new URL(c.url).pathname === location.pathname);
+  const loggingIn = () => (/authenticate|login|sign-?in|register/i.test(location.pathname) && !onCheckedPage()) ||
     [...document.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open]")].some(TW.visible) ||
     (document.activeElement && /^(input|textarea|select)$/i.test(document.activeElement.tagName));
 
