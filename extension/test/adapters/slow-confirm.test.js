@@ -555,6 +555,16 @@ const NOT_CONFIRMED = [
   "Votre réservation est confirmée tant que l'acompte est payé",
   "Votre réservation est confirmée, tant qu'un acompte est payé",
   "Tant que l'acompte est payé, votre réservation est confirmée",
+  "Votre réservation est confirmée (après paiement)",
+  "Votre réservation est confirmée, après paiement de l'acompte",
+  "Votre réservation est confirmée, après le versement de l'acompte",
+  "Votre réservation est confirmée (après la validation du paiement)",
+  "Votre réservation est confirmée dès validation du paiement",
+  "Votre réservation est confirmée dès la validation du paiement",
+  "Votre réservation est confirmée sous 1 semaine",
+  "Votre réservation est confirmée sous 2 semaines",
+  "Votre réservation est confirmée dans les 30 minutes",
+  "Votre réservation est confirmée sous 30 min",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -609,6 +619,8 @@ const STILL_CONFIRMED = [
   "Votre réservation est confirmée, dans les 24 h vous recevrez un courriel",
   "Rendez-vous dans 2 jours : votre réservation est confirmée",
   "Réservation confirmée dans les jardins, 2 personnes",
+  "Votre réservation est confirmée, après votre arrivée, adressez-vous à l'hôte",
+  "Votre réservation est confirmée, dans les 30 minutes vous recevrez un courriel",
 ];
 
 test("full page load with the text already there, gone 300 ms later -> booked", async () => {

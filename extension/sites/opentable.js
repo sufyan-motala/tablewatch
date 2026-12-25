@@ -131,13 +131,14 @@
   const FR_CONDITION = "une fois|aussitôt|sous (?:réserve|condition)|à (?:condition|(?:la )?réception)|pourvu qu|tant qu|moyennant|sauf";
   // "sous 24 h", "dans les 24 à 48 heures", "d'ici 2 jours": a promise. After a comma it is about something else ("...,
   // sous 24 h vous recevrez").
-  const FR_TIME = "\\d+ ?(?:(?:à|ou|-) ?\\d+ ?)?(?:prochaines? |prochains? )?(?:h|heures?|jours?)(?!\\p{L})";
+  const FR_TIME = "\\d+ ?(?:(?:à|ou|-) ?\\d+ ?)?(?:prochaines? |prochains? )?(?:h|heures?|min|minutes?|jours?|semaines?)(?!\\p{L})";
   const FR_WITHIN = "(?:sous|d['’]ici|dans (?:les(?: prochaine?s)?|un délai de)) " + FR_TIME;
   const RE_FR_CONDITIONAL = new RegExp("(?<!\\p{L}|chez )(?:(?:lorsque|quand|après|avant|si|en cas de|dès)(?![\\p{L}-])|(?:lorsqu|jusqu)['’]|s['’]il|" +
     FR_CONDITION + "|" + FR_WITHIN + ")[^.!?]*$", "iu");
+  const FR_STEP = "(?:(?:la )?(?:réception|validation)|(?:le )?(?:paiement|versement|règlement))(?!\\p{L})";
   // "confirmée dès maintenant" and "dès 19 h" are real. "dans 24 h" counts only here: "Rendez-vous dans 2 jours : ..." is real.
   const RE_FR_CONDITION_NEXT = new RegExp("^(?: (?:lorsqu|quand|après|avant|si |en cas de|s['’]il)| \\(?(?:" + FR_WITHIN + "|dans " + FR_TIME + ")|[\\s,(–—-]+(?:" + FR_CONDITION +
-    "|dès (?:que|qu['’]|lors|l['’]|(?:la )?réception|(?:le )?(?:paiement|versement|règlement))|en attente|seulement|uniquement))", "iu");
+    "|dès (?:que|qu['’]|lors|l['’]|" + FR_STEP + ")|après " + FR_STEP + "|en attente|seulement|uniquement))", "iu");
   // "Reservation confirmed When you arrive, ...": a capital starts a new sentence, except in a title ("Reservation
   // Confirmed Once You Pay").
   const newSentence = (phrase, next) => /^ \p{Lu}\p{Ll}/u.test(next) &&
