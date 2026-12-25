@@ -541,6 +541,30 @@ for (const label of ["Pay and complete reservation", "Pay", "Submit payment", "P
   "Please cancel 24 hours in advance. You will be charged $95 today, no refunds otherwise.",
   "If you no-show, you will be charged $25. You will be charged $95 otherwise.",
   "Please arrive on time. You will be charged $95 per guest otherwise.",
+  // sold in advance
+  "Must be purchased in advance. $95 per person.",
+  `${CARD}<p>Must be purchased in advance. $95 per person.</p>`,
+  "This experience must be purchased in advance.",
+  "Seats need to be purchased online.",
+  "This menu must be pre-purchased.",
+  // near "for private events"
+  "A deposit is required for this private event.",
+  "For private events, a deposit is required. A deposit is required.",
+  "For private events, a deposit is required and your card will be charged $95.",
+  "For private events and all reservations, a deposit is required.",
+  // near "won't be charged unless you don't show. The restaurant may charge a fee ..."
+  "The restaurant may charge a fee of $25.00 per person.",
+  "You won't be charged unless you don't show. Your card will be charged $95.",
+  "You won't be charged unless you don't show. The restaurant will charge a fee of $95 per person at booking.",
+  "You won't be charged unless you don't show. The restaurant will charge a booking fee of $25.",
+  "You won't be charged unless you complete your reservation. The restaurant may charge a fee of $25 per person.",
+  "You won't be charged a fee unless you don't show. The restaurant will charge a fee of $95 for the menu.",
+  // near a cover charge
+  "A $10 cover charge is charged at booking.",
+  "Your card will be charged a $10 cover charge.",
+  "A $95 cover charge applies for New Year's Eve dinner.",
+  "A $10 cover charge applies on Fridays and your card will be charged $95.",
+  `${CARD}<p>$95 per person</p><p>A $10 cover charge applies on Fridays.</p>`,
 ].forEach(blocks);
 
 // A card form next to an amount nobody explains can't be told from a payment form.
@@ -1082,6 +1106,31 @@ for (const other of [
   "If you book this menu, no-shows are charged $25 to the card on file at booking.",
   "If you need to cancel within 24 hours, a fee applies and you will be charged $25 to the card on file at booking.",
   "If you are more than 15 minutes late, a fee applies and you will be charged $25 to the card on file at booking.",
+  // a deposit for private events
+  "For private events, a deposit is required.",
+  "A $500 deposit is required for private events.",
+  "Private parties require a deposit.",
+  `${CARD}<p>For private events, a deposit is required.</p>`,
+  // "not charged unless you don't show", then the fee
+  ...["You won't be charged unless you don't show or cancel after 7:30 PM. The restaurant may charge a fee of $25.00 per person.",
+    "You won’t be charged unless you don’t show or cancel after 7:30 p.m. The restaurant may charge a fee of $25.00 per person.",
+    "Your card will not be charged unless you cancel late. A $25 per person fee will be charged.",
+    "You will only be charged if you no-show. You will be charged a fee of $25 per person.",
+  ].flatMap((h) => [h, `${CARD}<p>${h}</p>`]),
+  "<p>You won't be charged unless you don't show or cancel after 7:30 PM.</p><p>The restaurant may charge a fee of $25.00 per person.</p>",
+  // a cover charge at the restaurant
+  "A $10 cover charge applies on Fridays.",
+  "A $10 per person cover charge applies on Fridays and Saturdays.",
+  "There is a $10 cover charge for live music on weekends.",
+  "On Fridays, a $10 cover charge will be added to your bill.",
+  "Cover charge: $10 per person",
+  "A cover charge of $10 applies on Friday nights.",
+  `${CARD}<p>A $10 cover charge applies on Fridays.</p>`,
+  // not the booking that is bought
+  "Gift cards must be purchased in advance.",
+  "Tickets do not need to be purchased in advance.",
+  "Tickets don't need to be purchased in advance.",
+  "Drinks must be purchased at the restaurant.",
 ].forEach(books);
 
 for (const html of [

@@ -379,6 +379,8 @@
     String.raw`(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}\b${TAKE}\b${NO_CLAUSE}{0,40}?(?<![a-z])${NOW}`,
     String.raw`\b${TAKE}\b${NO_CLAUSE}{0,40}?(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}?(?<![a-z])${NOW}`,
     String.raw`(?<!\b(?:no|any|zero|without|or) )\b(?:advance|up[- ]?front) (?:payments?|${COST}|charges?)\b`,
+    // "Must be purchased in advance. $95 per person.", not "Gift cards must be purchased in advance"
+    String.raw`(?<!(?:\bnot|n't|\bgift (?:cards?|certificates?)|\b(?:parking|valet|cakes?|desserts?|flowers|pairings?|add-?ons?|merchandise)) )\b(?:must|needs? to|ha(?:s|ve) to) be (?:pre-?purchased|purchased (?:${NOW}|online\b|${TO_BOOK}))`,
     // buttons: "Pay", "Submit payment", "Book and pay" (not "Book and pay at the restaurant"), "Payer et réserver"
     String.raw`^(?:purchase|buy|pay|payer)(?: now)?$|\bsubmit (?:your |the )?payment\b|^(?:book|reserve|reserver|confirmer) (?:and|&|et) pay(?:er)?$|\bpayer (?:et|&) (?:reserver|confirmer|completer|finaliser)\b`,
     String.raw`\bdeposits?\b|\bpre-?pa(?:y|ys|id|ying|yments?)\b`,
@@ -495,7 +497,13 @@
   const CARD_FEE = String.raw`\d+(?:[.,]\d+)? ?% (?:(?:credit |debit )?card |processing |transaction )*${FEE}`;
   const CARD_PAYMENTS = String.raw`(?:all |any )?(?:credit |debit )?(?:(?:and|or) (?:credit |debit ))?card (?:payments?|transactions?)`;
   const PAID_BY = String.raw`(?:(?:an?|one|single) )*(?:(?:credit|debit|bank) (?:or (?:credit|debit) )?)?(?:cards?|cash|cheques?|visa|mastercard|amex|american express)`;
+  // "A $10 cover charge applies on Fridays": only the days or the music may follow, not "for New Year's Eve dinner".
+  const COVER = String.raw`(?:(?:live )?(?:music|entertainment) )?cover (?:charge|fee)`;
+  const COVER_DAYS = String.raw`(?:(?:,? |-)(?:on|every|during|for|from|to|through|and|or|&|live|music|entertainment|nights?|evenings?|weekends?|weeknights?|holidays?|(?:mon|tues|wednes|thurs|fri|satur|sun)days?)\b){0,8}`;
+  const APPLIES = String.raw`(?: (?:applies|will apply|may apply|(?:is|will be|may be) (?:charged|added|applied)))?(?: to (?:your|the) (?:final )?bill)?`;
   const RE_ON_SITE = rx([
+    String.raw`^(?:on${COVER_DAYS},? )?(?:(?:there is|there's|there will be|we charge) )?(?:an? )?${PRICE}${PER_ITEM} ${COVER}${PER_ITEM}${APPLIES}${COVER_DAYS}[.!;]?$`,
+    String.raw`^(?:on${COVER_DAYS},? )?(?:(?:there is|there's|there will be|we charge) )?(?:(?:an?|the|our) )?${COVER}(?: ?[:–-]| of| is)? ${PRICE}${PER_ITEM}${APPLIES}${COVER_DAYS}[.!;]?$`,
     String.raw`^${ON_SITE}(?: ${FEE})?(?: ?[:–-]| (?:is|are|will|be|available|costs?|charged|incurs?|at|for|of|an?|additional|extra|flat)\b){0,6} ?${PRICE}${PER_ITEM}(?: ${FEE})?[.!;]?$`,
     String.raw`^${KIDS} (?:is|are|pay|will be|will pay)(?: charged)?(?: at)?(?: an?)?(?: (?:flat|reduced))? ${PRICE}${PER_ITEM}[.!;]?$`,
     String.raw`^(?:(?:we|you will be|you'll be) charged? )?(?:an? )?(?:(?:additional|extra) )?${PRICE}(?: (?:extra|additional|per (?:plate|dish|entree|car|vehicle|(?:person|guest)(?= ${FEE}\b))))?(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged|is added|will be added))?(?: (?:for|to|on))? ${ON_SITE}(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged))?[.!;]?$`,
@@ -569,9 +577,16 @@
     String.raw`(?:(?!${PRICE}|\b(?:${CHARGED}|complet\w*|confirm\w*|check ?out|pay\w*|purchas\w*|while|to (?:book|reserve))\b).)*[,.;]? (?:after (?:which|that|this)|thereafter),? ` +
     String.raw`(?:(?:your|the) (?:table|reservation) (?:may|will) be (?:released|given away|cancelled) and )?(?:(?:you|your card) (?:will|may) be charged )?` +
     String.raw`(?:an? )?${PRICE}(?: per (?:person|guest))? (?:(?:late|no[- ]?show|late arrival|cancellation) )?fee(?: per (?:person|guest))?(?: (?:applies|(?:will|may) apply|(?:is|(?:will|may) be) charged))?(?: to your card)?[.!;]?$`);
+  // "You won't be charged unless you don't show or cancel after 7:30 PM. The restaurant may charge a fee of $25.00 per
+  // person.": the fee is the one the sentence before it is about. Only a "fee", not "Your card will be charged $95".
+  const RE_ONLY_NO_SHOW = new RegExp(String.raw`^(?:you|your (?:credit |debit )?card) (?:(?:will not|won't) be charged unless|will only be charged if) you (?:(?:do|are|have|need to|late) )?${NO_SHOW}\b` +
+    String.raw`(?!.*(?:${PRICE}|\b${CHARGED}\b|\b(?:and|but) (?:you|your|we|the|an?)\b|(?<![a-z])${NOW}))`);
+  const FEE_AMOUNT = String.raw`an? (?:fee of (?:up to )?${PRICE}|${PRICE}(?: per (?:person|guest))? fee)(?: per (?:person|guest))?`;
+  const RE_THE_FEE = new RegExp(String.raw`^(?:(?:the restaurant|we) (?:may|will) charge(?: you| your card)? ${FEE_AMOUNT}|(?:you|your card) (?:may|will) be charged ${FEE_AMOUNT}|${FEE_AMOUNT} (?:may|will) be charged)[.!;]?$`);
   // Charged only for cancelling late, in this sentence or as the end of the one before it.
   // ("$95 per person, not charged if you need to cancel" isn't, but "not charged if you cancel in time, otherwise $25" is.)
-  const isLateCancel = (s, before) => isHold(/\b(?:otherwise|thereafter|after (?:that|this|then|which))\b/.test(s) ? s : s.replace(RE_FREE_CANCEL, " ~ ")) ||
+  const isLateCancel = (s, before) => (RE_THE_FEE.test(s) && RE_ONLY_NO_SHOW.test(before)) ||
+    isHold(/\b(?:otherwise|thereafter|after (?:that|this|then|which))\b/.test(s) ? s : s.replace(RE_FREE_CANCEL, " ~ ")) ||
     RE_POLICY_AMOUNT.test(s) || RE_POLICY_AMOUNT.test(`${before.replace(/ ?[:.]$/, "")}: ${s}`) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
     (/\d+[- ]min/.test(`${before} ${s}`) && (RE_TABLE_HELD.test(s) || RE_TABLE_HELD.test(`${before} ${s}`))) ||
     ((RE_AFTER_THAT.test(s) || (RE_OTHERWISE_LAST.test(s) && !RE_ANY_CHARGE.test(before))) && (isHold(before) || allowsCancelUntil(before)));
@@ -596,6 +611,9 @@
   const DEPOSIT = String.raw`(?:an? )?(?:${PRICE}${EACH} )?(?:deposits?|pre-?payments?)(?: of ${PRICE}${EACH})?`;
   const NEEDS_DEPOSIT = String.raw`${DEPOSIT} (?:may be|is|are|will be) (?:required|requested|needed|taken|collected|charged)`;
   const RE_LARGE_PARTY = new RegExp(String.raw`^(?:for ${LARGE_PARTY},? ${NEEDS_DEPOSIT}|${NEEDS_DEPOSIT} for ${LARGE_PARTY}|${LARGE_PARTY} (?:(?:will|may) )?(?:require|need) ${DEPOSIT})[.!;]?$`);
+  // "For private events, a deposit is required." isn't about a table either; "for this private event" may be.
+  const PRIVATE = String.raw`(?:all )?private (?:events|parties|functions)`;
+  const RE_PRIVATE_EVENTS = new RegExp(String.raw`^(?:for ${PRIVATE},? ${NEEDS_DEPOSIT}|${NEEDS_DEPOSIT} for ${PRIVATE}|${PRIVATE} (?:(?:will|may) )?(?:require|need) ${DEPOSIT})[.!;]?$`);
   function isForLargerParty(sentence, partySize) {
     const s = plain(sentence), m = RE_LARGE_PARTY.exec(s);
     if (!m) return false;
@@ -691,7 +709,7 @@
   const chargeNotice = (partySize, names) => noticeIn(withoutNames(pageLines(true), names), partySize) ||
     noticeIn(withoutNames(pageLines(false), names), partySize);
   function noticeIn(page, partySize) {
-    const lines = page.map((line) => sentences(line).map((s) => (isForLargerParty(s, partySize) ? "" : s)));
+    const lines = page.map((line) => sentences(line).map((s) => (isForLargerParty(s, partySize) || RE_PRIVATE_EVENTS.test(plain(s)) ? "" : s)));
     let policyFee = false;
     for (const [i, l] of lines.entries()) {
       const above = i ? lines[i - 1] : [""];
