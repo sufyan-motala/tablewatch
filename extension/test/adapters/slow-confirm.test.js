@@ -533,6 +533,14 @@ const NOT_CONFIRMED = [
   "Vous recevrez un courriel : « Réservation confirmée »",
   "You will get an email: « Your booking is confirmed »",
   "Chez Sam, si l'acompte est payé : réservation confirmée",
+  "Votre réservation confirmée sera envoyée par courriel.",
+  "Votre réservation confirmée ne peut être annulée que 24 h à l'avance.",
+  "Réservation confirmée sous 24 h",
+  "Réservation confirmée (sous 24h)",
+  "Votre réservation est confirmée sous 48 heures.",
+  "Votre réservation est confirmée sous 24 à 48\u00a0h",
+  "Votre réservation est confirmée sous 2 jours",
+  "Sous 24 h, votre réservation est confirmée.",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -582,6 +590,8 @@ const STILL_CONFIRMED = [
   "Réservation confirmée. Si vous devez annuler, appelez-nous.",
   "Réservation confirmée Une fois sur place, adressez-vous à l'hôte.",
   "Votre réservation est confirmée, si vous devez annuler, appelez-nous",
+  "Votre réservation est confirmée, sous 24 h vous recevrez un courriel",
+  "Réservation confirmée sous 12345",
 ];
 
 test("full page load with the text already there, gone 300 ms later -> booked", async () => {
