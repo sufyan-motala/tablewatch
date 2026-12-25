@@ -13,7 +13,7 @@ const pump = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => 
 async function visit({ first = 1000, every = Infinity, clickedAt = 0, until = 10 * 60000, render = () => {} }) {
   const start = 4070908800000;
   let now = start, timers = [], report = null;
-  const pending = JSON.stringify({ target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, notes: [],
+  let saved = JSON.stringify({ target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, notes: [],
                                    ...(clickedAt === null ? {} : { clickedAt: start + clickedAt }) });
   const done = (r) => { report = report || { ...r, t: now - start }; };
   const open = () => {
@@ -24,8 +24,10 @@ async function visit({ first = 1000, every = Infinity, clickedAt = 0, until = 10
     const at = (ms, fn) => timers.push({ at: now + (Number(ms) || 0), fn });
     window.setTimeout = (fn, ms, ...a) => at(ms, () => fn(...a));
     render(window, at, now - start);
-    site.routeBooking({ mode: "book", active: true, check: {}, pending: JSON.parse(pending), ui() {}, async save() {}, async event() {},
-                        failed: async (m) => done({ failed: m }), booked: async () => done({ booked: true }) });
+    const bot = { mode: "book", active: true, check: {}, pending: JSON.parse(saved), ui() {}, async event() {},
+                  async save() { saved = JSON.stringify(bot.pending); },
+                  failed: async (m) => done({ failed: m }), booked: async () => done({ booked: true }) };
+    site.routeBooking(bot);
   };
   let load_ = start + first;
   while (!report && now - start < until) {
@@ -42,7 +44,7 @@ async function visit({ first = 1000, every = Infinity, clickedAt = 0, until = 10
 }
 const confirm = (window) => { window.document.body.innerHTML = "<h1>Your booking is confirmed</h1>"; };
 
-for (const every of [4000, 10000, 14000]) {
+for (const every of [1000, 2500, 4000, 10000, 14000]) {
   test(`a page that reloads every ${every / 1000} s ends as one unclear result within about 2.5 minutes`, async () => {
     const r = await visit({ every });
     assert.match((r && r.failed) || "never reported", /unclear result/);
@@ -60,8 +62,17 @@ test("one page still gets the full 15 s", async () => {
   assert.ok(r.booked, JSON.stringify(r));
 });
 
-test("a page that only loads long after the click (a slowed background tab) still gets a moment to render", async () => {
-  const r = await visit({ first: 5 * 60000, render: (w, at) => at(2000, () => confirm(w)) });
+test("a page that only loads long after the click (a bank's check, a slow load) still gets the full 15 s", async () => {
+  for (const first of [115000, 180000, 5 * 60000]) {
+    for (const ms of [2000, 5000, 10000, 14000]) {
+      const r = await visit({ first, render: (w, at) => at(ms, () => confirm(w)) });
+      assert.ok(r.booked, `loaded after ${first} ms, confirmed ${ms} ms later: ${JSON.stringify(r)}`);
+    }
+  }
+});
+
+test("a confirmation already there on the last look is booked", async () => {
+  const r = await visit({ every: 14000, render: (w, at, t) => { if (t > 120000) confirm(w); } });
   assert.ok(r.booked, JSON.stringify(r));
 });
 
