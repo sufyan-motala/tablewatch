@@ -186,6 +186,32 @@ for (const [way, open] of Object.entries(WAYS)) {
     assert.match(r.failed, SIGN_IN);
   });
 
+  // Signing in has confirmations of its own ("You're all set!", /authenticate/confirm-code): never a booking.
+  test(`${way}: confirmation wording on a sign-in page -> 'sign in again', not booked`, async () => {
+    for (const text of ["You're all set!", CONFIRMED, "Reservation confirmed"]) {
+      for (const ms of [0, 8000, 14900]) {
+        const r = await outcome(open((t, at) => at(ms, () => addLine(t.window, text, "h1")), { to: "/authenticate/login" }));
+        assert.match(r.failed || "booked", SIGN_IN, `${text} after ${ms} ms`);
+      }
+      const r = await outcome(open((t) => addLine(t.window, text, "h1"), { to: "/authenticate/login" }));
+      assert.match(r.failed || "booked", SIGN_IN, `${text} already there`);
+    }
+  });
+
+  test(`${way}: a sign-in URL with "confirm" in it -> 'sign in again', not booked`, async () => {
+    const CODE = "/authenticate/confirm-code";
+    for (const [from, ms] of [[CODE, 0], ["/authenticate/login", 8000], [NEXT, 8000]]) {
+      const r = await outcome(open((t, at) => at(ms, () => push(t.window, CODE)), { to: from }));
+      assert.match(r.failed || "booked", SIGN_IN, `from ${from}`);
+    }
+  });
+
+  test(`${way}: through a sign-in page to the booking's own page -> booked`, async () => {
+    const r = await outcome(open((t, at) => at(3000, () => push(t.window, "/booking/view/1")), { to: "/authenticate/login" }));
+    assertBooked(r);
+    assert.equal(r.booked, `${ORIGIN}/booking/view/1`);
+  });
+
   test(`${way}: the form comes back during the wait -> not clicked again, one report, not booked`, async () => {
     const form = `<h2>Some Restaurant</h2><button ${COMPLETE.slice(1, -1)}>Complete reservation</button>`;
     const r = await outcome(open((t, at) => at(4000, () => { push(t.window, "/booking/details"); t.window.document.body.innerHTML = form; })));
@@ -427,8 +453,17 @@ const STILL_CONFIRMED = [
   "RESERVATION CONFIRMED If you need to cancel, call us.",
   "Reservation confirmed When Sam arrives, ask for the host.",
   "You're all set Once you arrive, check in with the host.",
+  "You're all set when you arrive",
   "Your booking is confirmed After you arrive, check in with the host.",
 ];
+
+test("full page load with the text already there, gone 300 ms later -> booked", async () => {
+  const r = await outcome(WAYS["full page load"]((t, at) => {
+    const el = addLine(t.window, "Reservation confirmed", "h1");
+    at(300, () => el.remove());
+  }));
+  assertBooked(r);
+});
 
 // The confirmation shows only for a moment, then the page moves on: it was booked all the same.
 const goHome = (t) => { push(t.window, "/"); t.window.document.body.innerHTML = "<h1>Find your table</h1>"; };

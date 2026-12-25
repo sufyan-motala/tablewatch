@@ -111,7 +111,7 @@
 
   // Lines of the page that read like a confirmation. The restaurant's own notes can too, so these don't count:
   // - a condition before the phrase ("Once your reservation is confirmed, ...") or right after it ("... is confirmed
-  //   once you pay"), or a question mark right after it;
+  //   once you pay"), or a question mark right after it. "You're all set when you arrive" is real, though;
   // - "booking is confirmed" in the middle of a sentence ("No booking is confirmed until ...", "make sure your booking
   //   is confirmed");
   // - lines the form already had before the click (completeBooking keeps those in `p.notes`), unless there are more
@@ -130,13 +130,18 @@
   function confirms(line, m) {
     const before = line.slice(0, m.index), rest = line.slice(m.index + m[0].length);
     const next = newSentence(m[0], rest) ? "" : rest;
-    if (RE_CONDITIONAL.test(before) || RE_CONDITION_NEXT.test(next)) return false;
+    if (RE_CONDITIONAL.test(before)) return false;
+    if (/all set/i.test(m[0])) return true;
+    if (RE_CONDITION_NEXT.test(next)) return false;
     return !/booking is/i.test(m[0]) || !(RE_BOOKING_CONDITIONAL.test(before) || RE_BOOKING_CONDITION_NEXT.test(next));
   }
   const confirmedLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
     .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => confirms(l, m)));
-  const confirmedUrl = () => /confirm|\/booking\/view/i.test(location.pathname);
+  // Signing in has confirmations of its own ("You're all set!", /authenticate/confirm-code): never a booking.
+  const onLoginPage = () => /authenticate|login|sign-?in/i.test(location.pathname);
+  const confirmedUrl = () => !onLoginPage() && /confirm|\/booking\/view/i.test(location.pathname);
   function confirmed(p) {
+    if (onLoginPage()) return false;
     if (confirmedUrl()) return true;
     const now = confirmedLines(), notes = (p && p.notes) || [];
     const count = (list, line) => list.filter((l) => l === line).length;
@@ -319,10 +324,9 @@
   }
 
   async function notConfirmed(bot) {
-    const login = /authenticate|login|sign-?in/i.test(location.pathname);
-    return bot.failed(login ? "OpenTable asked you to sign in / verify before booking - sign in again in the " +
-                              "bot tab (it was NOT booked unless you get a confirmation email)"
-                            : `unclear result (landed on ${location.pathname}) - check your reservations`);
+    return bot.failed(onLoginPage() ? "OpenTable asked you to sign in / verify before booking - sign in again in the " +
+                                      "bot tab (it was NOT booked unless you get a confirmation email)"
+                                    : `unclear result (landed on ${location.pathname}) - check your reservations`);
   }
 
   // ---------------------------------------------------------------- adapter
@@ -360,7 +364,8 @@
     routeBooking(bot) {
       const p = bot.pending;
       const path = location.pathname;
-      if (p.clicked && path !== FORM_PATH) return readResult(bot, p);
+      // A page that loaded with the confirmation needs no second look: nothing of the form is left on it.
+      if (p.clicked && path !== FORM_PATH) return confirmed(p) ? bot.booked(location.href) : readResult(bot, p);
       if (path === FORM_PATH) {  // never click Complete twice for one slot
         return p.clicked ? bot.failed("still on booking form after submitting") : completeBooking(bot);
       }
