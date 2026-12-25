@@ -312,10 +312,10 @@
   // Slots that couldn't be booked, kept in st.tried as { target: { when: { at, failed } } }.
   // Without this the slot closest to `preferred` would be picked again every round for as long as it's
   // offered, and other acceptable ones never tried. A skip counts for an hour: the cause may have been temporary.
-  // `failed` (the user got an alert) counts for as long as the slot is offered: the target is held for an
-  // hour (heldForUser), so an hour's mark would be gone just when it's needed.
-  // st.failedDates, { target: { date: at } }, has each date's last failure. Kept when the slot goes: one that's
-  // missing at a look now and then would put its date first again after each hold, fail, and renew the hold.
+  // `failed` (the user got an alert) counts until the slot's time has passed: the target is held for an hour
+  // (heldForUser), so an hour's mark would be gone just when it's needed. Kept when the slot goes: one that's
+  // missing at a look now and then would go first again after each hold, fail, and renew the hold.
+  // st.failedDates, { target: { date: at } }, has each date's last failure, kept likewise.
   const TRIED_MS = 60 * 60 * 1000;
   function markTried(p, failed = false) {
     st.tried = st.tried || {};
@@ -324,12 +324,12 @@
     st.failedDates = st.failedDates || {};
     st.failedDates[p.target] = { ...st.failedDates[p.target], [p.slot.slice(0, 10)]: Date.now() };
   }
-  // A slot no longer offered was taken: if it comes back, it's a new chance.
+  // A skipped slot no longer offered was taken: if it comes back, it's a new chance.
   function forgetTried(c, offered) {
     const tried = (st.tried || {})[c.target] || {};
     for (const when of Object.keys(tried)) {
       const gone = when.slice(0, 10) === c.date && !offered.some((s) => s.when === when);
-      if (gone || when < st.plan.not_before || (!tried[when].failed && Date.now() - tried[when].at > TRIED_MS)) delete tried[when];
+      if (when < st.plan.not_before || (!tried[when].failed && (gone || Date.now() - tried[when].at > TRIED_MS))) delete tried[when];
     }
   }
 

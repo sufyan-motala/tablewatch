@@ -193,11 +193,34 @@ test("a slot that never works doesn't keep the others from being tried, on any d
   assert.equal(await s.look(["19:00", "20:30"]), "20:30");
 });
 
-test("a failed slot that comes back after a fully booked day (no slots box) is the best one again", async (ctx) => {
+test("a failed slot that comes back after a fully booked day (no slots box) still goes after the others", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["18:30", "19:00"]), "19:00");
   await s.noSeating();
   s.hourLater();
+  assert.equal(await s.look(null), null);
+  assert.equal(await s.look(["18:30", "19:00"]), "18:30");
+});
+
+// Each failure of a slot that was gone for a look alerts again and renews the hold: going first again, it
+// would keep the others from ever getting a try.
+test("a failed slot that's missing at a look now and then doesn't keep the others from being tried", async (ctx) => {
+  const s = setup(ctx);
+  const all = ["18:30", "19:00", "20:00"];
+  for (const want of ["19:00", "18:30", "20:00", "19:00"]) {
+    assert.equal(await s.look(all), want);
+    await s.noSeating();
+    assert.equal(await s.look(["18:30", "20:00"]), null, "held");
+    assert.equal(await s.look(all), null, "still held");
+    s.hourLater();
+  }
+  assert.equal(s.count("failed"), 4);
+});
+
+test("a skipped slot that comes back after a fully booked day (no slots box) is the best one again", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["18:30", "19:00"]), "19:00");
+  await s.wrongRestaurant();
   assert.equal(await s.look(null), null);
   assert.equal(await s.look(["18:30", "19:00"]), "19:00");
 });
@@ -264,8 +287,8 @@ test("a hold that ends between two dates of a round: the failed date still lets 
   assert.equal(await round(s, BAR_ONLY), "2026-12-21 19:00");
 });
 
-// A slot missing at one look (taken for a moment, or the page loaded slowly) is a new chance for the slot, and
-// alerts again. That must not put its date first again: each failure would renew the hold, and the good date never get a try.
+// A slot missing at one look (taken for a moment, or the page loaded slowly) alerts again when it's back and
+// fails. That must not put its date first again: each failure would renew the hold, and the good date never get a try.
 const BLINK = { ...BAR_ONLY, "2026-12-20": [] };
 test("the failed date stays last when its slot was gone for a look during the hold", async (ctx) => {
   const s = setup(ctx);
@@ -289,7 +312,7 @@ test("a hold that ends during a round: the failed date also waits if its slot wa
 
 test("dates that keep failing and blinking take turns", async (ctx) => {
   const s = setup(ctx);
-  for (const want of ["2026-12-20 19:00", "2026-12-21 19:00", "2026-12-20 19:00", "2026-12-21 19:00"]) {
+  for (const want of ["2026-12-20 19:00", "2026-12-21 19:00", "2026-12-20 18:30", "2026-12-21 19:00"]) {
     assert.equal(await round(s, BAR_ONLY), want);
     await s.noSeating();
     assert.equal(await round(s, { "2026-12-20": [], "2026-12-21": [] }), null);
