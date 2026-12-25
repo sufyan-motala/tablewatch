@@ -278,15 +278,18 @@
   const TAKE = String.raw`(?:collect(?:s|ed|ing)?|tak(?:es?|en|ing)|(?<!\brefunds?\b.{0,40})process(?:es|ed|ing)|(?<=\b(?:we|will|to|'ll) )process|captur(?:ed?|es|ing))`;
   const NO_CLAUSE = String.raw`(?:(?!\b(?:if|unless|when|once|cancel)\b).)`;
 
+  // "not charged until you dine" is paying at the restaurant; "until you confirm" is a charge at booking.
+  const UNTIL = String.raw`(?:before|until(?! (?:you (?:dine|have dined|arrive)|after (?:you dine|your (?:meal|visit)))\b))`;
+
   const REASSURANCE = rx([
     // "no deposit or prepayment required today" (but not "no deposit, no reservation")
     String.raw`\b(?:no|zero) ${MONEY}(?:(?:,| or| and| nor)+ (?:no )?${MONEY})*(?!,? no )(?: (?:is|are|will be))?(?: (?:required|needed|necessary|due|taken|collected|made))?(?: ${NOW})?`,
     String.raw`\bneither (?:an? )?${MONEY} nor (?:an? )?${MONEY} (?:is|are) (?:required|needed|due)`,
-    String.raw`\bnothing (?:is |will be )?(?:due|charged|taken)\b(?! (?:until|before))(?: ${NOW})?`,
+    String.raw`\bnothing (?:is |will be )?(?:due|charged|taken)\b(?! ${UNTIL})(?: ${NOW})?`,
     // "a deposit is not required"
     String.raw`\b(?:an? |any )?${MONEY}(?: ${NOW})? (?:is|are|will)(?: not|n't| never)(?: be)? (?:required|needed|necessary|taken|collected|due)(?: ${NOW})?`,
     // "will not be charged today" (but not "not be charged more than", nor "until you complete ...")
-    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited|collected|taken)\b(?! (?:more than|until|before))(?: (?:a |any |your )?(?:card|anything|booking fee|fee|${MONEY}(?: or (?:an? )?${MONEY})*(?! (?:until|before))\b))?(?: ${NOW})?`,
+    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited|collected|taken)\b(?! (?:more than|${UNTIL}))(?: (?:a |any |your )?(?:card|anything|booking fee|fee|${MONEY}(?: or (?:an? )?${MONEY})*(?! (?:until|before))\b))?(?: ${NOW})?`,
     String.raw`(?:\bnot|n't|\bnever) (?:charge|bill|debit|require|need|take|collect|ask for)\b(?! more than)(?: (?:an?|any|your))?(?: (?:card|${MONEY}(?: or (?:an? )?${MONEY})*))?(?: ${NOW})?`,
     String.raw`\bnot required to (?:pay|leave|make) (?:an? |any )?${MONEY}`,
     String.raw`\bnot an? (?:prepaid|pre-paid|ticketed|deposit|pre-?payment|payment|charge)\b`,
@@ -307,7 +310,7 @@
     // charged ... now, with no other clause between ("charged the amount shown at booking" is a hold's wording)
     String.raw`\b${CHARGED}\b(?:(?!\b(?:if|unless|shown|stated|agreed|specified|listed|when|once|cancel|si)\b).){0,60}?(?<![a-z])${NOW}`,
     String.raw`\b(?:charged|billed|debited) (?:until|before)\b.{0,30}\b(?:complete|confirm|submit|finali[sz]e|book|reserv)`,
-    String.raw`\b(?:pay|paid|payable) (?:${PRICE} )?${NOW}|\bpa(?:y|id) online\b|${PRICE} (?:per (?:person|guest) )?payment\b|\bpay(?:ment)? (?:and|&) (?:book|reserve|confirm)|\b(?:complete|confirm|finish|proceed)\b(?: to| and| &| with| your| the)* (?:pay|payment|purchase)\b`,
+    String.raw`\b(?:pay|paid|payable) (?:${PRICE} )?${NOW}|\bpa(?:y|id) online\b|${PRICE} (?:per (?:person|guest) )?payment\b|\bpay(?:ment)? (?:and|&) (?:book|reserve|confirm|complete\b)|\b(?:complete|confirm|finish|proceed)\b(?: to| and| &| with| your| the)* (?:pay|payment|purchase)\b`,
     String.raw`\b(?:payments?|full amount|total|balance)\b.{0,30}\b(?:required|needed|due|taken|collected|processed|made)\b.{0,20}?(?:${NOW}|${TO_BOOK})`,
     // "Full payment at time of booking: $95 per person", "$95 per person at booking", "At booking: $95"
     String.raw`\bpayments? ${NOW}(?! of (?:your|the) (?:meal|visit|dinner))`,
@@ -317,7 +320,8 @@
     String.raw`(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}\b${TAKE}\b${NO_CLAUSE}{0,40}?(?<![a-z])${NOW}`,
     String.raw`\b${TAKE}\b${NO_CLAUSE}{0,40}?(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}?(?<![a-z])${NOW}`,
     String.raw`(?<!\b(?:no|any|zero|without|or) )\b(?:advance|up[- ]?front) (?:payments?|${COST}|charges?)\b`,
-    String.raw`^(?:purchase|buy)(?: now)?$`,
+    // buttons: "Pay", "Submit payment", "Book and pay" (not "Book and pay at the restaurant"), "Payer et réserver"
+    String.raw`^(?:purchase|buy|pay|payer)(?: now)?$|\bsubmit (?:your |the )?payment\b|^(?:book|reserve|reserver|confirmer) (?:and|&|et) pay(?:er)?$|\bpayer (?:et|&) (?:reserver|confirmer|completer|finaliser)\b`,
     String.raw`\bdeposits?\b|\bpre-?pa(?:y|ys|id|ying|yments?)\b`,
     String.raw`\b(?:buy|purchase|select|choose|reserve|book|requires?|required|your) tickets?\b|\btickets? (?:are |is )?(?:required|non-?refundable|sold|purchased|charged)\b|\bticketed\b|\btickets?\b.{0,40}${PRICE}|${PRICE}.{0,40}\btickets?\b`,
     // French
@@ -335,6 +339,8 @@
     String.raw`^(?:[a-z]+ ){0,2}(?:payments?|paiements?)(?: (?:amount|of|de))? ?[:-]? ?[a-z]{0,3}${PRICE}`,
     String.raw`${PRICE}(?: for \d+(?: [a-z]+)?)?,? ?\(?(?:(?:cad|usd|in|au|grand) )*total\b`,
     String.raw`${PRICE}.{0,60}\b${TAKE}\b|\b${TAKE} (?:an? )?${PRICE}(?! off\b)|(?<!\b(?:no|any) )\b${COST}\b.{0,40}\b${TAKE} from\b`,
+    // "$50 will be applied to your card", not "a $50 hold will be applied ..."
+    String.raw`${PRICE}(?:(?!\b(?:hold|authori[sz]ation|discount|credit(?! card)|reward)\b).){0,60}\bapplied to (?:your|the) (?:credit |debit |bank )?card\b`,
     String.raw`\brequires? (?:an? |full |immediate )*payment\b|\border summary\b.{0,80}${PRICE}|\b\d+ ?[x×] .{1,60}${PRICE}`,
     String.raw`\b\d+ ?[x×] ?(?:[a-z]{0,2})${PRICE}|${PRICE} ?[x×] ?\d`,
   ]);
@@ -401,9 +407,10 @@
   }
 
   // A "No-show policy" heading explains the charge in the block right under it, unless that is about the price of
-  // the booking itself. A plain "Cancellation policy" doesn't say when the charge is made, so it isn't enough.
+  // the booking itself. A plain "Cancellation policy" doesn't say when the charge is made, so it isn't enough; a
+  // "24-hour cancellation policy" does. The heading can also be the first sentence of the block.
   const LATE_CANCEL = String.raw`(?:late |last[- ]minute )cancell?ations?`;
-  const RE_POLICY_HEADING = new RegExp(String.raw`^(?:(?:late |last[- ]minute )?cancell?ations?(?: ?[&\/,] ?| and | or ))?(?:no[- ]?shows?|${LATE_CANCEL})(?:(?: ?[&\/,] ?| and | or )(?:no[- ]?shows?|(?:late )?cancell?ations?))?(?: (?:policy|fees?|charges?))? ?:?$`);
+  const RE_POLICY_HEADING = new RegExp(String.raw`^(?:\d+[- ](?:hours?|hrs?|days?) cancell?ation policy|(?:(?:late |last[- ]minute )?cancell?ations?(?: ?[&\/,] ?| and | or ))?(?:no[- ]?shows?|${LATE_CANCEL})(?:(?: ?[&\/,] ?| and | or )(?:no[- ]?shows?|(?:late )?cancell?ations?))?(?: (?:policy|fees?|charges?))?) ?[:.]?$`);
   const RE_POLICY_FEE = new RegExp(String.raw`\b(?:${CHARGED}|charge|fee|penalty)\b`);
   const RE_BOOKING_PRICE = /refund|\b(?:returned|forfeit|even if|regardless|final|total|experience|event|menu|dinner|meal|class|tax(?:es)?|applied|credited|booking fee|reservation fee|to (?:hold|book|reserve|secure|confirm)|no[- ]?show (?:fee|charge)|\d+ ?[x×])\b/;
   function underPolicyHeading(line, above) {
@@ -489,9 +496,11 @@
   const chargeNotice = () => noticeIn(pageLines(true)) || noticeIn(pageLines(false));
   function noticeIn(page) {
     const lines = page.map(sentences);
+    let policyFee = false;
     for (const [i, l] of lines.entries()) {
       const above = i ? lines[i - 1] : [""];
-      const inPolicy = underPolicyHeading(l.join(" "), above.join(" "));
+      const inPolicy = underPolicyHeading(l.join(" "), above.join(" ")) || underPolicyHeading(l.slice(1).join(" "), l[0]);
+      policyFee ||= inPolicy;
       for (const [k, s] of l.entries()) {
         if (isChargeSentence(s, k ? l[k - 1] : above[above.length - 1], inPolicy)) return s.slice(0, 200);
         // "Non-refundable booking. $95 per person.": the amount explains the sentence before it.
@@ -507,7 +516,7 @@
     const amount = lines.flatMap((l) => l.filter((s, k) => {
       const t = plain(s);
       if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ").replace(RE_NOT_THE_PRICE, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
-      if (!holds.length) return true;
+      if (!holds.length && !policyFee) return true;
       // "Price: $190" isn't explained by "Cancellation fee may apply" elsewhere; a menu's price is.
       return !saysWhenCharged && RE_CHECKOUT_PRICE.test(t) && !isHold(t) && !(k && isHold(plain(l[k - 1])));
     }))[0];

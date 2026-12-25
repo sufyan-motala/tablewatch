@@ -322,7 +322,44 @@ const books = (html) => test(`books: ${html}`, async () => {
   // shown, whatever is around it
   "<div style='visibility:hidden'><p style='visibility:visible'>Deposit required</p></div>",
   "<select><option>Standard</option><option selected>Chef's counter, deposit required</option></select>",
+  // the final button takes the payment
+  "<button type='button'>Pay and complete reservation</button>",
+  "<button type='button'>Pay &amp; complete reservation</button>",
+  "<button type='button'>Pay</button>",
+  "<button type='button'>Submit payment</button>",
+  "<button type='button'>Book and pay</button>",
+  "<button type='button'>Payer</button>",
+  "<button type='button'>Payer et réserver</button>",
+  "<button type='button'>Réserver et payer</button>",
+  // applied to the card
+  "$50 will be applied to your card at booking",
+  "$50 per person will be applied to your credit card.",
+  "A refundable $50 will be applied to your card at booking.",
+  // "until you dine" excuses only itself
+  "Your card won't be charged until you dine, but a $50 deposit is due now.",
+  "Your card won't be charged until you confirm.",
+  // a notice period doesn't cover the price of the booking
+  "24-hour cancellation policy. $50 per person will be charged at booking.",
+  "24-hour cancellation policy. $95 per person will be charged for this experience.",
+  "24-hour cancellation policy. $50 per person will be charged, non-refundable.",
+  "Dinner is $95. 24-hour cancellation policy. $95 per person will be charged.",
+  "Cancellation policy. $50 per person will be charged.",
 ].forEach(blocks);
+
+// The final button itself, relabelled.
+for (const label of ["Pay and complete reservation", "Pay", "Submit payment", "Payer et réserver"]) {
+  test(`blocks: the Complete button says "${label}"`, async () => {
+    const r = await run("", { wrap: (form) => {
+      const page = window.document.createElement("div");
+      page.innerHTML = form;
+      page.querySelector(COMPLETE).textContent = label;
+      return page.innerHTML;
+    } });
+    assert.equal(r.clicks, 0);
+    assert.match(r.outcome, /may charge you now/);
+    assert.equal(r.charge, label);
+  });
+}
 
 // A card form next to an amount nobody explains can't be told from a payment form.
 blocks(`${CARD}<p>$50.00</p>`);
@@ -331,6 +368,7 @@ blocks(`${CARD}<p>No cancellations</p><p>$50 per person</p>`);
 blocks(`${CARD}<p>$50 minimum spend</p><p>$95 per person</p>`);
 blocks(`${CARD}<p>Minimum 2 guests, $95 per person</p>`);
 blocks(`${CARD}<p>Price: $190</p><p>Cancellation fee may apply</p>`);
+blocks(`${CARD}<p>Price: $190</p><p>24-hour cancellation policy. $50 per person will be charged.</p>`);
 blocks(`${CARD}<div>Price</div><div>$190.00</div><p>A $25 no-show fee applies.</p>`);
 blocks(`${CARD}<p>$190 for 2 guests</p><p>Cancellation fee may apply</p>`);
 // A discount or a menu's price explains itself, not the amount next to it.
@@ -589,6 +627,21 @@ blocks(`${CARD}<p>$130 prix fixe menu for 2 guests</p>`);
   "If you no-show, $25 per person will be processed.",
   "Payment at the restaurant: $65 per person",
   "Refunds of $50 are processed in 5 days.",
+  // near the pay buttons and "applied to your card"
+  "Apple Pay",
+  "Submit payment details to hold your table.",
+  "Book and pay at the restaurant.",
+  "A $50 hold will be applied to your card at booking.",
+  "A $25 fee will be applied to your card if you no-show.",
+  // charged only after the meal
+  "Your card won't be charged until you dine",
+  "You will not be charged until after your meal.",
+  "Nothing is due until you dine.",
+  // a notice period says the charge is for cancelling late
+  "24-hour cancellation policy. $50 per person will be charged.",
+  "<h3>24-hour cancellation policy</h3><p>$50 per person will be charged.</p>",
+  "No-show policy. You will be charged $50 per person.",
+  `${CARD}<p>24-hour cancellation policy. $50 per person will be charged.</p>`,
   // a card form and an amount that isn't the price of the booking
   `${CARD}<p>Use 1,000 points to get $10 off</p>`,
   `${CARD}<p>Save $10 with points</p>`,
