@@ -332,7 +332,7 @@
   ]);
 
   // A hold's wording: charged only for a no-show or a late cancellation, or only held on the card.
-  const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:not|n't) (?:show|arrive|honou?r|attend|turn up)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
+  const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:not|[a-z]+n't) (?:show|arrive|honou?r|attend|turn up)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
   const RE_HOLD = rx([
     String.raw`\b(?:if|when|unless|should|event|case|cas|si|who)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${NO_SHOW}\b`,
     // "for late arrivals and no-shows", not "for this experience and can cancel ..."
@@ -341,17 +341,17 @@
     String.raw`\bcancel\b.{0,60}\b(?:to avoid|or you)\b|^to avoid\b`,
     String.raw`\b(?:reservations?|bookings?|tables?) (?:(?:that are|which are|not) )?(?:cancel\w*|missed)\b`,
     String.raw`\b(?:no[- ]?show|cancell?ation)(?: or (?:no[- ]?show|(?:late )?cancell?ation))? (?:fee|charge|penalty)\b|\bfrais d'annulation\b|\bmissing guests?\b`,
-    String.raw`\b(?:not|n't|without) cancel`,
+    String.raw`\b(?:not|[a-z]+n't|without) cancel`,
     String.raw`\b(?:temporary|card|authori[sz]ation) hold\b|\bhold (?:of|on your)\b|\bpre-?authori[sz]`,
   ]);
   // "cannot cancel", "no cancellations": the booking is final, which is no hold (but "if you cannot cancel in time" is).
   const RE_FINAL = rx([
     String.raw`(?<!\b(?:if|unless|when|who|case) (?:[a-z]+ ){0,2})\b(?:(?:can ?not|can't|may not|must not|unable to|not able to|not allowed to) (?:be )?cancel\w*|no (?:(?!shows?\b)[a-z]+ (?:or|and) )?cancell?ations?\b(?! (?:fee|charge|penalty|notice)))`,
-    String.raw`\b(?:non-? ?|not (?:be )?)cancell?able\b|\bcancell?ations? (?:(?:is|are|will be) )?(?:not |n't )(?:be )?(?:allowed|permitted|possible|accepted|available)\b`,
+    String.raw`\b(?:non-? ?|not (?:be )?)cancell?able\b|\bcancell?ations? (?:(?:is|are|will be) )?(?:not |[a-z]+n't )(?:be )?(?:allowed|permitted|possible|accepted|available)\b`,
     String.raw`\bnon annulables?\b|\baucune annulation\b|\bannulations? (?:impossible|non )`,
   ], "g");
   const isHold = (s) => RE_HOLD.test(s.replace(RE_FINAL, " ~ "));
-  const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)/;  // so it was taken first
+  const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)|\bnon-? ?refundable (?:if|when|unless)\b/;  // so it was taken first
   const RE_LATER = /\b(?:at|in) the (?:restaurant|venue|end)\b|\bon arrival\b|\bon the day\b|\bau restaurant\b/;
   const RE_PART_PAID = /\b(?:balance|remain\w*|rest of|solde)\b/;
   const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
@@ -372,10 +372,23 @@
     return isHold(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
   }
 
+  // A "No-show policy" heading explains the charge in the block right under it, unless that is about the price of
+  // the booking itself. A plain "Cancellation policy" doesn't say when the charge is made, so it isn't enough.
+  const LATE_CANCEL = String.raw`(?:late |last[- ]minute )cancell?ations?`;
+  const RE_POLICY_HEADING = new RegExp(String.raw`^(?:(?:late |last[- ]minute )?cancell?ations?(?: ?[&\/,] ?| and | or ))?(?:no[- ]?shows?|${LATE_CANCEL})(?:(?: ?[&\/,] ?| and | or )(?:no[- ]?shows?|(?:late )?cancell?ations?))?(?: (?:policy|fees?|charges?))? ?:?$`);
+  const RE_POLICY_FEE = new RegExp(String.raw`\b(?:${CHARGED}|charge|fee|penalty)\b`);
+  const RE_BOOKING_PRICE = /refund|\b(?:returned|forfeit|even if|regardless|final|total|experience|event|menu|dinner|meal|class|tax(?:es)?|applied|credited|booking fee|reservation fee|to (?:hold|book|reserve|secure|confirm)|no[- ]?show (?:fee|charge)|\d+ ?[x×])\b/;
+  function underPolicyHeading(line, above) {
+    const block = plain(line);
+    return RE_POLICY_HEADING.test(plain(above)) && RE_POLICY_FEE.test(block) && !RE_BOOKING_PRICE.test(block) &&
+      block.search(RE_FINAL) < 0;
+  }
+
   // What the sentence still says about a charge once the reassurance is gone.
-  function isChargeSentence(sentence, previous) {
+  function isChargeSentence(sentence, previous, inPolicy) {
     const s = dropHoldTiming(plain(sentence).replace(REASSURANCE, " ~ "));
     if (RE_CHARGE_NOW.test(s)) return true;
+    if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
     const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|you|we) )/)[0];
@@ -399,7 +412,7 @@
     if (!el.matches(CHROME) || el.parentElement.closest(IN_CONTENT)) return false;
     // Up to <body>, only wrappers around the whole page (<div id="root">).
     for (let up = el.parentElement; up !== document.body; up = up.parentElement) {
-      if ([...up.parentElement.children].some((c) => c !== up && !/^(?:script|style|noscript|template|link)$/i.test(c.tagName) &&
+      if ([...up.parentElement.children].some((c) => c !== up && !TW.inBar(c) && !/^(?:script|style|noscript|template|link)$/i.test(c.tagName) &&
         c.textContent.trim())) return false;
     }
     return true;
@@ -410,7 +423,7 @@
       for (const n of node.childNodes) {
         if (n.nodeType === 3) lines[lines.length - 1] += `${n.nodeValue} `;
         if (n.nodeType !== 1 || /^(?:script|style|noscript|template)$/i.test(n.tagName)) continue;
-        if (isSiteChrome(n)) continue;
+        if (TW.inBar(n) || isSiteChrome(n)) continue;  // the bot's bar shows the target's name
         const block = !INLINE.test(n.tagName);
         if (block) lines.push("");
         walk(n);
@@ -436,9 +449,11 @@
 
   function chargeNotice() {
     const lines = pageLines().map(sentences);
-    for (const l of lines) {
+    for (const [i, l] of lines.entries()) {
+      const above = i ? lines[i - 1] : [""];
+      const inPolicy = underPolicyHeading(l.join(" "), above.join(" "));
       for (const [k, s] of l.entries()) {
-        if (isChargeSentence(s, l[k - 1])) return s.slice(0, 200);
+        if (isChargeSentence(s, k ? l[k - 1] : above[above.length - 1], inPolicy)) return s.slice(0, 200);
         // "Non-refundable booking. $95 per person.": the amount explains the sentence before it.
         const pair = k && /\bnon-? ?refundable(?: \w+)?\.$/i.test(l[k - 1]) && /^\S{0,3}[$€£\d]/.test(s) ? `${l[k - 1]} ${s}` : null;
         if (pair && isChargeSentence(pair)) return pair.slice(0, 200);

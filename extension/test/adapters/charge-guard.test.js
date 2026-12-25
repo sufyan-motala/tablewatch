@@ -253,6 +253,26 @@ const books = (html) => test(`books: ${html}`, async () => {
   "Free cancellation until 5pm for a full refund. After that, the $50 charged is kept.",
   "You will not be charged a deposit until you complete your reservation.",
   "You will not be charged a deposit today, but you will be charged $50 per person.",
+  // "don't", "aren't"
+  "Your $50 is non-refundable if you don't show up.",
+  "You will be charged $50 per person, non-refundable if you don't show up.",
+  "Cancellations aren't allowed and you will be charged $50 per person.",
+  // the block above explains only what follows on from it
+  "<p>Free cancellation until 5pm.</p><p>You will be charged $50 per person.</p>",
+  "<p>Free cancellation until 5pm.</p><p>After that, a $25 fee will be charged.</p><p>You will be charged $50 per person.</p>",
+  "<p>Free cancellation until 5pm for a full refund.</p><p>After that, the $50 charged is kept.</p>",
+  "<p>Bookings cannot be cancelled.</p><p>After that, you will be charged $50.</p>",
+  // a policy heading doesn't cover the price of the booking
+  "<h3>No-show policy</h3><p>You will be charged $50 at booking.</p>",
+  "<h3>No-show policy</h3><p>A $50 deposit is required.</p>",
+  "<h3>No-show policy</h3><p>Total: $190.00</p>",
+  "<h3>No-show policy</h3><p>Your card will be charged $95 per person and a $25 no-show fee applies.</p>",
+  "<h3>Cancellation policy</h3><p>Your card will be charged $95 per person.</p>",
+  "<h3>No-show policy</h3><p>You will be charged $95 per person for this experience.</p>",
+  "<h3>No-show policy</h3><p>You will be charged $95 per person. No cancellations.</p>",
+  "<h3>No-show policy</h3><p>You will be charged $95 per person, non-refundable.</p>",
+  "<h3>No cancellations</h3><p>You will be charged $95 per person.</p>",
+  "<h3>No-show policy</h3><p>We hold tables for 15 minutes.</p><h3>Payment</h3><p>You will be charged $95 per person.</p>",
 ].forEach(blocks);
 
 // A card form next to an amount nobody explains can't be told from a payment form.
@@ -452,12 +472,36 @@ blocks(`${CARD}<p>Minimum 2 guests, $95 per person</p>`);
   "The $95 menu price is not collected at booking.",
   "No upfront costs.",
   "<div><span>$</span><span>0</span><span>.00</span> due today</div>",
+  // "don't", "aren't"
+  "If you don't show up, you will be charged $50.",
+  "If you don’t arrive, your card will be charged $50 per person.",
+  "You will be charged $50 per person if you didn't show up.",
+  "Tables that weren't cancelled will be charged $25 per person.",
+  // a condition in the block above
+  "<p>Free cancellation until 5pm.</p><p>After that, a $25 fee will be charged.</p>",
+  "<ul><li>You may cancel until 5pm</li><li>After that, your card will be charged $25 per person.</li></ul>",
+  "<h3>No-show policy</h3><p>You will be charged $50 per person.</p>",
+  "<h3>No-show &amp; late cancellation policy</h3><div><p>We hold tables for 15 minutes. Your card will be charged $25 per person.</p></div>",
+  "<h3>Cancellation and no-show policy:</h3><p>A $25 per person fee will be charged.</p>",
 ].forEach(books);
 
 // The site's header and footer usually sit in one wrapper around the whole page.
 test("books: site chrome inside the app's root element", async () => {
   const r = await run("", { wrap: (form) => `<div id="root"><div><header>Deposit required</header>${form}` +
     "<footer>Tickets are prepaid</footer></div></div><script></script>" });
+  assert.equal(r.charge, null);
+  assert.equal(r.clicks, 1);
+});
+
+// The bot's own bar (content.js puts it first in <body>) shows the target's name.
+const BAR = "<div id='tablewatch-bar'><span>🤖 tablewatch [book]: booking page Ticketed Diner 2026-12-20T19:30...</span></div>";
+test("books: the tablewatch bar names a target called Ticketed Diner", async () => {
+  const r = await run("", { wrap: (form) => BAR + form });
+  assert.equal(r.charge, null);
+  assert.equal(r.clicks, 1);
+});
+test("books: the tablewatch bar next to the app's root element doesn't make the site's header count", async () => {
+  const r = await run("", { wrap: (form) => `${BAR}<div id="root"><header>Deposit required</header>${form}</div><script></script>` });
   assert.equal(r.charge, null);
   assert.equal(r.clicks, 1);
 });
