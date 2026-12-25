@@ -115,7 +115,7 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 - **Weekdays:** `weekdays` takes `mon`..`sun` or full day names (any case; a start of the name from three letters, like `tues`, also works). List several days as `[mon, fri]`, not `mon-fri`. Left blank it means any
   day; an empty list `[]` is refused (it would check no day at all).
 - **Times:** `earliest` (default `17:00`), `latest` (default `21:30`), `preferred` (within the window;
-  default: its middle, rounded down to the quarter hour), restaurant-local (`settings.timezone`). Quote
+  default: its middle, rounded down to the quarter hour but never before `earliest`), restaurant-local (`settings.timezone`). Quote
   them (`"19:00"`).
 - **Seating:** if a restaurant asks to pick one (Standard / Bar / Patio ...), the first entry in
   `seating` that matches an offered label (case-insensitive substring) is used; default `[standard]`
@@ -123,9 +123,8 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
   `[standard, any]` prefers Standard but takes anything. No match means the slot is reported as failed.
 - **Release-time booking:** a `release` block, see [below](#release-time-booking).
 
-Quote times (`"19:30"`): YAML reads an unquoted `19:30` as the number 1170. Numbers that fit in a day are
-tolerated, but an unquoted `25:00` (1500) is rejected with a "quote it" message, and so is a window that
-comes out reversed because of it. A bare hour (`17`) is rejected too: write `"17:00"`. `party_size`, `poll_interval_seconds` and the other counts must be whole
+Write times with a colon, best quoted (`"19:30"`; unquoted `19:30` works too). A number without one (`17`,
+`900`) is rejected: write `"17:00"`, `"09:00"`. `party_size`, `poll_interval_seconds` and the other counts must be whole
 numbers (`2.5` and `true` are rejected), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,
 dates in `dates` / `date_range` are plain `YYYY-MM-DD` (an unquoted date-time such as `2026-12-24T19:00:00` is rejected: put the time in `earliest`/`latest`), `earliest` must not be after `latest` (equal means a single time), and `preferred` must fall between them.
 
