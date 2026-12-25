@@ -51,13 +51,16 @@ function setup(ctx) {
     return { window, navigations };
   }
   // The next round's look at the restaurant page: resolves to the slot it goes for (null: none).
+  // times null: a fully booked day, without a slots box.
   async function look(times, date = "2026-12-20") {
     const round = { ...structuredClone(plan), checks: [checkOf(date)] };
     await world.send({ op: "save", st: { ...structuredClone(st()), plan: round, idx: 0, expect: 0 } }, 1);
     const checks = events.filter((e) => e.type === "check").length;
     const t = open("restaurant-open.html", PAGE, (d) => {
       const signIn = d.querySelector("header a"); if (signIn) signIn.remove();
-      d.querySelector("[data-test='time-slots']").innerHTML = times.map((x) =>
+      const box = d.querySelector("[data-test='time-slots']");
+      if (!times) return box.remove();
+      box.innerHTML = times.map((x) =>
         `<a href="${ORIGIN}/booking/seating-options?datetime=${date}T${encodeURIComponent(x)}">${x}</a>`).join("");
     });
     const text = () => (t.window.document.querySelector("#tablewatch-bar span") || {}).textContent;
@@ -184,6 +187,27 @@ test("a slot that never works doesn't keep the others from being tried, on any d
   assert.equal(await s.look(["19:00", "20:30"]), "20:30");
 });
 
+test("a failed slot that comes back after a fully booked day (no slots box) is the best one again", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["18:30", "19:00"]), "19:00");
+  await s.noSeating();
+  s.hourLater();
+  assert.equal(await s.look(null), null);
+  assert.equal(await s.look(["18:30", "19:00"]), "19:00");
+});
+
+test("a broken page says nothing about the slots: the failed one stays last", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await s.look(["18:30", "19:00"]), "19:00");
+  await s.noSeating();
+  s.hourLater();
+  await s.world.send({ op: "save", st: { ...structuredClone(s.st()), plan: s.plan, idx: 0, expect: 0 } }, 1);
+  const t = s.open("restaurant-open.html", PAGE, errorPage("Something went wrong"));
+  await until(() => s.count("reset"), "the reset");
+  t.window.close();
+  assert.equal(await s.look(["18:30", "19:00"]), "18:30");
+});
+
 test("the hold covers the target's other dates: it is booked once", async (ctx) => {
   const s = setup(ctx);
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
@@ -238,4 +262,41 @@ test("a redirect to the sign-in page pauses for the login; the slot is neither t
   assert.equal(s.st().tried, undefined);
   await s.world.send({ op: "save", st: { ...structuredClone(s.st()), login: false } }, 1);  // signed in
   assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+});
+
+test("a sign-in page that comes back by itself pauses once; after that the slot is given up", async (ctx) => {
+  const s = setup(ctx);
+  const signInPage = () => s.open("booking-details.html", `${ORIGIN}/authenticate/start`);
+  // Back on a page that looks signed in: the bot carries on (its 10 s poll is sped up).
+  async function comesBack() {
+    const t = s.open("restaurant-open.html", `${ORIGIN}/`, (d) => {
+      const signIn = d.querySelector("header a"); if (signIn) signIn.remove();
+      const w = d.defaultView, real = w.setTimeout.bind(w);
+      w.setTimeout = (fn, ms) => real(fn, Math.min(ms, 20));
+    });
+    await until(() => t.navigations.length, "the next round");
+    t.window.close();
+  }
+  assert.equal(await s.look(["19:00", "20:00"]), "19:00");
+  const t = signInPage();
+  await until(() => s.count("login_required") && typeof s.st().login === "number", "the sign-in alert");
+  t.window.close();
+  await comesBack();
+  assert.equal(s.count("login_ok"), 1);
+
+  for (const want of ["19:00", "20:00"]) {
+    assert.equal(await s.look(["19:00", "20:00"]), want);
+    await s.failedReport(signInPage());
+    assert.match(s.events.findLast((e) => e.type === "failed").message, /keeps asking to sign in/);
+    s.hourLater();
+  }
+  assert.equal(s.count("login_required"), 1);
+  assert.equal(s.count("login_ok"), 1, "one 'signed in' alert in all");
+
+  // A day later it may be a real sign-in again.
+  await s.look(["19:00"]);
+  await s.world.send({ op: "save", st: { ...structuredClone(s.st()), signInAt: Date.now() - 25 * 60 * 60 * 1000 } }, 1);
+  const again = signInPage();
+  await until(() => s.count("login_required") === 2, "the second sign-in alert");
+  again.window.close();
 });

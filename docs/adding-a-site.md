@@ -101,7 +101,7 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 | `bot.brokenPage(full)` / `bot.handleBroken(reason)` | detect / handle a block or error page |
 | `bot.failed(message)` | give up on this slot: before `bot.confirming()` the user gets a "Book … manually!" alert with the link; after it, "Check your reservations" and the target is held. Before the click, `book` mode then books nothing for that target, on any date, for an hour (the user may be booking by hand), and the slot goes behind the date's other acceptable ones |
 | `bot.skip()` | drop the slot quietly (e.g. the booking page is for a different restaurant); it goes behind the date's other acceptable ones for up to an hour |
-| `bot.signIn()` | the site wants a sign-in before the booking form: pause until the user signed in, then look again |
+| `bot.signIn()` | the site wants a sign-in before the booking form: pause until the user signed in, then look again. Asked again within 24 hours, it's `bot.failed()` |
 | `bot.rehearsed()` | rehearse mode reached the final button |
 | `bot.booked(href)` | the site confirmed it: recorded, the target stops being watched |
 

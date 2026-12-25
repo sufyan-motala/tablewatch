@@ -18,6 +18,7 @@
   // Keeps the server from thinking the tab died. By the clock, not by counting polls: Chrome slows a
   // background tab's timers to one a minute.
   const LOGIN_REMINDER_MS = 5 * 60 * 1000;
+  const SIGN_IN_AGAIN_MS = 24 * 60 * 60 * 1000;  // see bot.signIn()
   const log = TW.log;
   const onBusyPage = () => !!(site && site.isBusyPage && site.isBusyPage(location));
 
@@ -257,7 +258,7 @@
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
     const broken = r.found ? null : brokenPage(true);
-    if (r.found) forgetTried(c, r.slots);
+    if (!broken) forgetTried(c, r.slots);  // no slots box at all is how a fully booked day shows
     // In the window, not yet passed, closest to preferred first; slots already tried last.
     const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
     const held = slots.length > 0 && st.plan.mode === "book" && await heldForUser(c);
@@ -356,9 +357,14 @@
       st.pending = null; save(); nextCheck(false);
     },
     // The site wants a sign-in before going on (not clicked yet): pause until signed in, then look again.
-    // Nothing wrong with the slot, so no "book manually" alert.
+    // Nothing wrong with the slot, so no "book manually" alert. Only once a day: if the site asks again although
+    // you look signed in, pausing doesn't help, and every round would send "signed in" and try the same slot again.
     signIn() {
       if (!st.pending) return;
+      if (Date.now() - (st.signInAt || 0) < SIGN_IN_AGAIN_MS) {
+        return bookingFailed(`${site.label} keeps asking to sign in before the booking form`);
+      }
+      st.signInAt = Date.now();
       const c = bot.check;
       st.pending = null;
       return loginRequired(c);

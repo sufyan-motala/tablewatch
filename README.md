@@ -189,7 +189,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
 | ✅ Rehearsal OK (`rehearse`)                | reached the booking form without booking                                     | low        |
 | ⏳ tablewatch paused                        | the site showed its busy page (at most hourly)                               | default    |
-| 🔑 **Sign in to …!**                        | the bot tab is signed out, or the site asks to sign in before the booking form (rehearse/book); paused until you sign in, repeats every 30 min | **urgent** |
+| 🔑 **Sign in to …!**                        | the bot tab is signed out, or the site asks to sign in before the booking form (rehearse/book; asked again within 24 h, that slot gets a "Book … manually!" alert instead); paused until you sign in, repeats every 30 min | **urgent** |
 | ✅ tablewatch signed in                     | you signed in; checking again                                                | low        |
 | 🧹 tablewatch blocked: cleared data         | a [broken page](#broken-pages); data cleared, retrying in 2 / 5 min          | high       |
 | 🚨 **tablewatch still blocked!**            | the 3rd broken page in a row, then every 4th (about every 2 h)               | **urgent** |
