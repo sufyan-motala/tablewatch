@@ -268,8 +268,13 @@
   const NUM = String.raw`(?!0+(?:[.,]0+)?(?![.,]?\d))\d[\d.,]*`;
   // "$190", and with the country before it as opentable.ca writes it: "CA$190.00", "US$95", "A$50".
   const PRICE = String.raw`(?:(?:\b(?:(?:cad?|usd?|aud?|nzd?)\s?|[ac]))?(?<!\$)[$€£]\s?${NUM}|\b(?:cad|usd|aud|gbp|eur)\s?${NUM}|(?<![\d.,])${NUM}\s?(?:[$€£]|(?:cad|usd|aud|gbp|eur|dollars|euros)\b))`;
-  const NOW = String.raw`(?:today|now|immediately|right away|up ?front|in advance|in full|(?:at|upon|on|when|once|after) (?:the )?(?:time of )?(?:you )?(?:booking|reservation|reserving|purchase|checkout|confirmation|completion|book|reserve|confirm|complete|submit|(?:completing|confirming|submitting)(?! (?:your|the) (?:meal|visit|dinner)))\b|aujourd'hui|maintenant|immediatement|d'avance|a l'avance|(?:au moment de|lors de|a) (?:la |votre )?(?:reservation|confirmation))`;
+  // "Payment will be processed when your reservation is confirmed": that's the click, not the visit.
+  const WHEN_BOOKED = String.raw`(?:when|once|after|as soon as) (?:your|the) (?:reservation|booking|order|purchase) (?:is|has been|gets) (?:confirmed|made|placed|completed|submitted)\b`;
+  const NOW = String.raw`(?:${WHEN_BOOKED}|today|now|immediately|right away|up ?front|in advance|in full|(?:at|upon|on|when|once|after) (?:the )?(?:time of )?(?:you )?(?:booking|reservation|reserving|purchase|checkout|confirmation|completion|book|reserve|confirm|complete|submit|(?:completing|confirming|submitting)(?! (?:your|the) (?:meal|visit|dinner)))\b|aujourd'hui|maintenant|immediatement|d'avance|a l'avance|(?:au moment de|lors de|a) (?:la |votre )?(?:reservation|confirmation))`;
   const AT_BOOKING = String.raw`(?:at|upon|on) (?:the )?(?:time of )?(?:booking|reservation|purchase|checkout)\b`;
+  // "2", "two": tickets or guests.
+  const COUNT_WORDS = ["one", "two", "three", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven", "twelve"];
+  const COUNT = String.raw`(?:\d+|${COUNT_WORDS.join("|")})`;
   const TO_BOOK = String.raw`(?:to|in order to|pour) (?:reserve|book|secure|confirm|complete|hold|guarantee|reserver|confirmer|garantir)`;
   const MONEY = String.raw`(?:advance |full |partial |up ?front |immediate )?(?:deposits?|pre-?payments?|payments?|charges?)`;
   // "bill" and "debit" only as verbs: "we will debit your card", not "your final bill" or "debit cards".
@@ -364,6 +369,7 @@
     String.raw`\b(?:charged|billed|debited) (?:until|before)\b.{0,30}\b(?:complete|confirm|submit|finali[sz]e|book|reserv)`,
     String.raw`\b(?:pay|paid|payable) (?:${PRICE} )?${NOW}|\bpa(?:y|id) online\b|${PRICE} (?:per (?:person|guest) )?payment\b|\bpay(?:ment)? (?:and|&) (?:book|reserve|confirm|complete\b)|\b(?:complete|confirm|finish|proceed)\b(?: to| and| &| with| your| the)* (?:pay|payment|purchase)\b`,
     String.raw`\b(?:payments?|full amount|total|balance)\b.{0,30}\b(?:required|needed|due|taken|collected|processed|made)\b.{0,20}?(?:${NOW}|${TO_BOOK})`,
+    String.raw`^${WHEN_BOOKED},? .{0,30}\bpayments? (?:is|will be) (?:automatically )?(?:due|taken|collected|processed)\b`,
     // "Full payment at time of booking: $95 per person", "$95 per person at booking", "At booking: $95"
     String.raw`\bpayments? ${NOW}(?! of (?:your|the) (?:meal|visit|dinner))`,
     String.raw`${PRICE}(?: per (?:person|guest))? ${AT_BOOKING}|^${AT_BOOKING} ?[:-]? ?[a-z]{0,3}${PRICE}`,
@@ -378,7 +384,7 @@
     String.raw`\bdeposits?\b|\bpre-?pa(?:y|ys|id|ying|yments?)\b`,
     // it's a sale: "All sales are final. $95 per person.", not "Gift card sales are final"
     String.raw`\ball (?:ticket )?sales (?:are |is )?final\b|\btoutes les ventes sont (?:finales|definitives)\b`,
-    String.raw`\b(?:buy|purchase|select|choose|reserve|book|requires?|required|your) tickets?\b|\btickets? (?:are |is )?(?:required|non-?refundable|sold|purchased|charged)\b|\bticketed\b|\btickets?\b.{0,40}${PRICE}|${PRICE}.{0,40}\btickets?\b`,
+    String.raw`\b(?:buy|purchase|select|choose|reserve|book|requires?|required|your) tickets?\b|(?<!\bnot )\b(?:buy(?:ing)?|purchas(?:e|ing)) (?:${COUNT} )?tickets?\b|\btickets? (?:are |is )?(?:required|non-?refundable|sold|purchased|charged)\b|\bticketed\b|\btickets?\b.{0,40}${PRICE}|${PRICE}.{0,40}\btickets?\b`,
     // French
     String.raw`\b(?:acomptes?|arrhes|pre-?paiements?|prepayee?s?)\b|\b(?:un|votre|ce) depot\b|\bdepots?(?: ?:| (?:de|requis|exige|obligatoire|non)\b)`,
     String.raw`\bdue?s? ${NOW}|\b(?:payer|paye|payable|payez) ${NOW}|\bpaiement (?:de ${PRICE} )?(?:est )?(?:requis|exige|obligatoire|du)\b`,
@@ -488,6 +494,7 @@
   const PER_ITEM = String.raw`(?: each| extra|(?: ?\/ ?| per | an? )(?:plate|dish|entree|car|vehicle|hour|night|evening|child|kid|person|guest|table|dessert|cake|bottle))?`;
   const CARD_FEE = String.raw`\d+(?:[.,]\d+)? ?% (?:(?:credit |debit )?card |processing |transaction )*${FEE}`;
   const CARD_PAYMENTS = String.raw`(?:all |any )?(?:credit |debit )?(?:(?:and|or) (?:credit |debit ))?card (?:payments?|transactions?)`;
+  const PAID_BY = String.raw`(?:(?:an?|one|single) )*(?:(?:credit|debit|bank) (?:or (?:credit|debit) )?)?(?:cards?|cash|cheques?|visa|mastercard|amex|american express)`;
   const RE_ON_SITE = rx([
     String.raw`^${ON_SITE}(?: ${FEE})?(?: ?[:–-]| (?:is|are|will|be|available|costs?|charged|incurs?|at|for|of|an?|additional|extra|flat)\b){0,6} ?${PRICE}${PER_ITEM}(?: ${FEE})?[.!;]?$`,
     String.raw`^${KIDS} (?:is|are|pay|will be|will pay)(?: charged)?(?: at)?(?: an?)?(?: (?:flat|reduced))? ${PRICE}${PER_ITEM}[.!;]?$`,
@@ -496,6 +503,8 @@
     // "3% surcharge will be charged on credit card payments"
     String.raw`^(?:(?:there is|we charge|we add) )?(?:an? )?${CARD_FEE}(?: (?:is|will be|may be) (?:charged|added|applied)| (?:applies|will apply))? (?:on|to|for) ${CARD_PAYMENTS}[.!;]?$`,
     String.raw`^${CARD_PAYMENTS} (?:(?:is|are|will be) (?:charged|subject to)|(?:will )?incur) (?:an? )?${CARD_FEE}[.!;]?$`,
+    // "Bills must be paid by card": how the restaurant's bill is paid. Nothing about when, or an amount, may follow.
+    String.raw`^(?:(?:the|your|all) )?(?:final )?bills? must be paid (?:only )?(?:by|with|in|using) ${PAID_BY}(?:(?:,|,? or|,? and) ${PAID_BY})*(?: only)?[.!;]?$`,
   ]);
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
   // The "+" and "and" of a party size or between two extras add nothing to the bill: "20% gratuity for parties of 6+".
@@ -513,11 +522,13 @@
   // Hold wording that only looks like "now": notice given ("cancelled less than 24 hours in advance"), and "charged in
   // full" for a no-show (unless a refund is mentioned: then it was taken first).
   const RE_NOTICE = new RegExp(String.raw`(\b${NO_SHOW}\b(?:(?!\b(?:charg|bill|pay|paid|tak|collect)).){0,50}?\b(?:hours?|hrs?|days?|weeks?)) in advance\b`, "g");
+  // "$25 for cancellations made after your reservation is confirmed": when it was cancelled, not when it's charged.
+  const RE_CANCELLED_AFTER = new RegExp(String.raw`(\b${NO_SHOW}\b(?:(?!\b(?:charg|bill|pay|paid|tak|collect|process)).){0,50}?) ${WHEN_BOOKED}`, "g");
   const RE_IN_FULL = new RegExp(String.raw`(\b${CHARGED}\b.{0,60}?) in full\b`, "g");
   // Which card, not when: "No-shows will be charged $25 per person to the card used (or on file) at booking". Only in a
   // clause that is a hold itself: not "You will be charged $95 to the card on file at booking and no-shows $25". An "if"
   // at the start is for all of them: "If you no-show, a fee applies and you will be charged $25 to the card ...".
-  const RE_WHICH_CARD = new RegExp(String.raw`(\bcard (?:(?:(?:that )?you |(?:that )?(?:was|is) )?(?:used|use|provided?|given|give|entered|enter|supplied|saved)|on file)) ${AT_BOOKING}`, "g");
+  const RE_WHICH_CARD = new RegExp(String.raw`(\bcard (?:(?:(?:that )?you |(?:that )?(?:was|is) )?(?:used|use|provided?|given|give|entered|enter|supplied|saved)|on file)) (?:${AT_BOOKING}|${WHEN_BOOKED})`, "g");
   // "..., plus $25 if you no-show", "... or $25 for a no-show": an amount of its own for the no-show.
   const HOLD_AMOUNT = String.raw`(?=(?:an? )?(?:(?:additional|extra|further) )?(?:(?:${PRICE}|\d+ ?%).*\b(?:${NO_SHOW}|${LATE})|(?:no[- ]?show|(?:late )?cancell?ation)))`;
   const RE_CLAUSE = new RegExp(String.raw`((?:,? (?:and|but)|,) (?=no[- ]?shows?\b|cancell?ations?\b)|,? (?:and|but) (?=(?:an?|the|you|your|we) )|,? (?:plus|and|\+) ${HOLD_AMOUNT}|,? or (?=(?:an? )?(?:${PRICE}|\d+ ?%))${HOLD_AMOUNT})`);
@@ -525,7 +536,7 @@
   function dropHoldTiming(sentence) {
     const clauses = /^(?:if|when|should|in case|in the event)\b/.test(sentence) ? [sentence] : sentence.split(RE_CLAUSE);
     const s = clauses.map((c) => (isHold(c) ? c.replace(RE_WHICH_CARD, "$1 ~") : c)).join("");
-    const t = s.replace(RE_NOTICE, "$1 ~");
+    const t = s.replace(RE_NOTICE, "$1 ~").replace(RE_CANCELLED_AFTER, "$1 ~");
     return isHold(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
   }
 
@@ -560,7 +571,15 @@
   // "For parties of 8 or more, a deposit may be / is required", "Parties of 8 or more require a deposit": says nothing
   // about a table for 2. The whole sentence must say just that, and it still counts when the target's party is that
   // large. When the party size isn't known, only a "may" is left out.
-  const LARGE_PARTY = String.raw`(?:parties|groups|tables|bookings|reservations) of (\d+)(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater))(?: (?:guests|people|persons|diners))?`;
+  // Also "eight or more", "larger than 8" and "6-10" (which starts at 6).
+  const MORE_THAN = String.raw`(?:(?:larger|bigger|greater|more) than|over|above|exceeding)`;
+  const LARGE_PARTY = String.raw`((?:parties|groups|tables|bookings|reservations) (?:(?:of )?${MORE_THAN} ${COUNT}|of ${COUNT}(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater)| ?[-–] ?${COUNT}| to ${COUNT})|between ${COUNT} and ${COUNT})(?: (?:guests|people|persons|diners))?)`;
+  // The smallest party it is about.
+  const RE_COUNT = new RegExp(String.raw`\b${COUNT}\b`), RE_MORE_THAN = new RegExp(MORE_THAN + " " + COUNT);
+  function smallestParty(text) {
+    const n = RE_COUNT.exec(text)[0];
+    return (Number(n) || COUNT_WORDS.indexOf(n) + 1) + (RE_MORE_THAN.test(text) ? 1 : 0);
+  }
   const EACH = String.raw`(?: per (?:person|guest))?`;
   const DEPOSIT = String.raw`(?:an? )?(?:${PRICE}${EACH} )?(?:deposits?|pre-?payments?)(?: of ${PRICE}${EACH})?`;
   const NEEDS_DEPOSIT = String.raw`${DEPOSIT} (?:may be|is|are|will be) (?:required|requested|needed|taken|collected|charged)`;
@@ -568,7 +587,7 @@
   function isForLargerParty(sentence, partySize) {
     const s = plain(sentence), m = RE_LARGE_PARTY.exec(s);
     if (!m) return false;
-    return partySize ? partySize < Number(m[1] || m[2] || m[3]) : /\bmay\b/.test(s);
+    return partySize ? partySize < smallestParty(m[1] || m[2] || m[3]) : /\bmay\b/.test(s);
   }
 
   // What the sentence still says about a charge once the reassurance is gone.
@@ -645,7 +664,20 @@
   const RE_WHEN_CHARGED = new RegExp(String.raw`\b(?!charge\b)${CHARGED}\b|\bhold\b|\bpre-?authori[sz]`);
   // "Price: $190", "$190 for 2 guests"; not "Menu price", nor a restaurant's price range ("Price: $31 to $50").
   const RE_CHECKOUT_PRICE = new RegExp(String.raw`^(?:(?!menu\b)[a-z]+ ){0,2}(?:price|cost|amount)\b(?! range)[^$€£\d]{0,25}${PRICE}(?![\d.,]*\d| ?(?:to|-|–) ?[a-z]{0,3}[$€£\d])|^[a-z]{0,3}${PRICE}(?: for \d+(?: [a-z]+)?)?$`);
-  const chargeNotice = (partySize) => noticeIn(pageLines(true), partySize) || noticeIn(pageLines(false), partySize);
+  // A restaurant called "The Deposit" or "Ticketed Diner": its name says nothing about a charge. Only a line that is
+  // just the name (and no label for the amount under it), or "... at / from The Deposit" with the same capitals.
+  const RE_LABELLED_PRICE = new RegExp(String.raw`^${PRICE}(?![\d.,]*\d| ?(?:and (?:under|over)|to|-|–)(?: |$))`);
+  function withoutNames(lines, names) {
+    const known = names || [];  // null when the restaurant page had none
+    const inText = known.filter((n) => /\p{Lu}/u.test(n)).map((n) =>
+      new RegExp(String.raw`(?<=\b(?:at|from) )${n.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}(?![\p{L}\p{N}])`, "gu"));
+    return lines.map((line, i) => {
+      const isName = !/:$/.test(line) && known.some((n) => TW.nameMatches(line, n)) && !RE_LABELLED_PRICE.test(plain(lines[i + 1] || ""));
+      return isName ? "" : inText.reduce((l, re) => l.replace(re, "~"), line);
+    });
+  }
+  const chargeNotice = (partySize, names) => noticeIn(withoutNames(pageLines(true), names), partySize) ||
+    noticeIn(withoutNames(pageLines(false), names), partySize);
   function noticeIn(page, partySize) {
     const lines = page.map((line) => sentences(line).map((s) => (isForLargerParty(s, partySize) ? "" : s)));
     let policyFee = false;
@@ -702,7 +734,7 @@
     if (bot.pending !== p) return;
     p.terms = restaurantTerms(); bot.save();
     const partySize = bot.check && bot.check.party_size;
-    const charge = chargeNotice(partySize);
+    const charge = chargeNotice(partySize, p.restaurants);
     await bot.event({
       type: "booking_page", target: p.target, slot: p.slot, href: p.href, title: document.title,
       button: !!button, button_text: button ? button.innerText.trim() : null,
@@ -730,7 +762,7 @@
     // still completes, and the log shows the notice). Read again: a total can render late.
     const refuse = (notice) => bot.failed(`this booking may charge you now (${JSON.stringify(notice)}) - ` +
                                           "not booked automatically, finish by hand if you want it");
-    const notice = chargeNotice(partySize) || charge;
+    const notice = chargeNotice(partySize, p.restaurants) || charge;
     if (notice && bot.mode === "book") return refuse(notice);
     if (bot.mode === "rehearse") return bot.rehearsed();
 
@@ -739,7 +771,7 @@
     p.notes = confirmedLines();
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
-    const late = chargeNotice(partySize);
+    const late = chargeNotice(partySize, p.restaurants);
     if (late) {
       await bot.unconfirm();
       return bot.pending === p ? refuse(late) : undefined;

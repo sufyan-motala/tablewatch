@@ -11,7 +11,7 @@ const FORM = window.document.body.innerHTML;
 const CARD = "<input autocomplete='cc-number'>";
 
 // One run over a fresh copy of the form with `html` added; `onEvent` can change the page mid-booking.
-async function run(html, { mode = "book", check = {}, onEvent, onConfirming, wrap = (form) => form } = {}) {
+async function run(html, { mode = "book", check = {}, onEvent, onConfirming, wrap = (form) => form, restaurants = ["Some Restaurant"] } = {}) {
   const { document } = window;
   document.body.innerHTML = wrap(FORM);
   document.body.insertAdjacentHTML("beforeend", html.startsWith("<") ? html : `<p>${html}</p>`);
@@ -22,7 +22,7 @@ async function run(html, { mode = "book", check = {}, onEvent, onConfirming, wra
   });
   const bot = {
     mode, active: true, check,
-    pending: { target: "t", slot: "2026-12-20T19:30", href: null, restaurants: ["Some Restaurant"] },
+    pending: { target: "t", slot: "2026-12-20T19:30", href: null, restaurants },
     ui() {}, async save() {}, brokenPage: () => null, handleBroken() {},
     async event(e) { if (e.type === "booking_page") r.charge = e.charge; if (onEvent) onEvent(document); },
     async confirming() { bot.pending.clicked = true; if (onConfirming) onConfirming(document); return true; },
@@ -491,6 +491,22 @@ const books = eachCurrency((html) => test(`books: ${html}`, async () => {
   "We cannot take payment by phone when you book.",
   "We cannot take reservations without a deposit.",
   `${CARD}<p>$95 per person</p><p>We cannot take payment by American Express</p>`,
+  // "when your reservation is confirmed" is the click
+  "Payment will be processed when your reservation is confirmed",
+  "Payment is taken once your booking is confirmed.",
+  "Once your reservation is confirmed, payment will be processed.",
+  "$95 per person will be collected as soon as your reservation is confirmed.",
+  "You will be charged $95 per person, no cancellations once your reservation is confirmed.",
+  "Your card will be charged $95 when your reservation is confirmed and no-shows are charged $25.",
+  // tickets, counted
+  "You are purchasing 2 tickets",
+  "You're buying two tickets.",
+  "By continuing you agree to purchase 2 tickets",
+  // how the bill is paid doesn't excuse when, or another charge
+  "Bills must be paid by card at booking.",
+  "Bills must be paid by card when your reservation is confirmed.",
+  "The menu must be paid by card.",
+  "Bills must be paid by card and your card will be charged $95.",
   // a deposit for a party size, when the target's isn't known
   "For parties of 8 or more, a deposit is required.",
 ].forEach(blocks);
@@ -1033,6 +1049,17 @@ for (const other of [
   // a kind of payment that isn't taken
   "We cannot take payment by American Express",
   "We are unable to take payment by cheque.",
+  // how the restaurant's bill is paid
+  "Bills must be paid by card",
+  "The bill must be paid by credit or debit card.",
+  "All bills must be paid in cash or by card at the restaurant.",
+  "Your bill must be paid with one card.",
+  // near "when your reservation is confirmed" and "purchasing 2 tickets"
+  "No payment will be taken when your reservation is confirmed.",
+  "You will be charged $25 for cancellations made after your reservation is confirmed.",
+  "No-shows will be charged $25 per person to the card provided when your reservation is made.",
+  "Payment details are collected once your reservation is confirmed.",
+  "You are not purchasing tickets.",
 ].forEach(books);
 
 for (const html of [
@@ -1044,6 +1071,14 @@ for (const html of [
   "Parties of 8 or more will require a $25 per person deposit.",
   "A deposit is required for parties of 8 or more.",
   `${CARD}<p>Parties of 8 or more require a $25 deposit.</p>`,
+  "For parties of eight or more, a deposit is required.",
+  "Parties of eight or more guests require a $25 per person deposit.",
+  "A deposit is required for groups larger than 7.",
+  "Groups of more than seven people require a deposit.",
+  "For parties over 7, a deposit will be required.",
+  "Parties of 8-12 require a deposit.",
+  "A deposit is required for groups of 8 to 10 guests.",
+  "For groups between 8 and 12, a deposit is required.",
 ]) {
   test(`counts only when the target's party is that large: ${html}`, async () => {
     for (const [party_size, clicks] of [[2, 1], [7, 1], [8, 0], [10, 0]]) {
@@ -1053,12 +1088,25 @@ for (const html of [
   });
 }
 
+test("a deposit for parties of 6-10 or larger than 8 counts from 6 and from 9", async () => {
+  for (const [html, from] of [["Parties of 6-10 require a deposit.", 6], ["Groups larger than 8 require a deposit.", 9]]) {
+    for (const party_size of [2, from - 1, from]) {
+      const r = await run(html, { check: { party_size } });
+      assert.equal(r.clicks, party_size < from ? 1 : 0, `${html} party of ${party_size}`);
+    }
+  }
+});
+
 test("a large party's deposit doesn't excuse another charge for a party of 2", async () => {
   for (const html of [
     "Parties of 8 or more require a deposit. Your card will be charged $95.",
     "Parties of 8 or more require a deposit and your card will be charged $95.",
     "For parties of 8 or more, a deposit is required, smaller parties prepay in full.",
     "For parties of 2 or more, a deposit is required.",
+    "For parties of two or more, a deposit is required.",
+    "Parties of 2-6 require a deposit.",
+    "Groups larger than 1 require a deposit.",
+    "Groups larger than 8 require a deposit and your card will be charged $95.",
     "A deposit is required.",
   ]) {
     const r = await run(html, { check: { party_size: 2 } });
@@ -1092,6 +1140,31 @@ test("books: the tablewatch bar next to the app's root element doesn't make the 
   const r = await run("", { wrap: (form) => `${BAR}<div id="root"><header>Deposit required</header>${form}</div><script></script>` });
   assert.equal(r.charge, null);
   assert.equal(r.clicks, 1);
+});
+
+// A restaurant whose own name reads like a charge.
+for (const name of ["The Deposit", "Ticketed Diner"]) {
+  const restaurants = [name, name.toLowerCase(), `${name.toLowerCase()} toronto`, name.toLowerCase().replace("the ", "")];
+  const named = (html) => run(html, { restaurants, wrap: (form) => form.replace("Some Restaurant", name) });
+  test(`books: a restaurant called ${name}`, async () => {
+    for (const html of ["", CARD, `<p>${name}</p>`, `<h2>${name}</h2><p>$30 and under</p>`, `<h3>A note from ${name}</h3>`,
+      `Your table at ${name} is held for 15 minutes.`, "No deposit required"]) {
+      const r = await named(html);
+      assert.equal(r.charge, null, html);
+      assert.equal(r.clicks, 1, html);
+    }
+  });
+  test(`blocks: a charge at a restaurant called ${name}`, async () => {
+    for (const html of ["The deposit is $50 per person", "Deposit: $50", "<div>Deposit:</div><div>$50 per person</div>", "<div>The Deposit</div><div>$50 per person</div>",
+      "Tickets are prepaid", "This is a ticketed event", `A deposit is required at ${name}.`, `You will be charged $50 by ${name}`]) {
+      const r = await named(html);
+      assert.equal(r.clicks, 0, html);
+      assert.match(r.outcome, /may charge you now/);
+    }
+  });
+}
+test("blocks: a name that isn't the target's still counts", async () => {
+  assert.equal((await run("<h3>Ticketed Diner</h3>")).clicks, 0);
 });
 
 // ---------------------------------------------------------------- when it is checked
