@@ -14,6 +14,8 @@
   const BUTTON_WAIT_MS = 20000;
   const CONFIRM_WAIT_MS = 25000;
   const RESULT_WAIT_MS = 15000;  // for the confirmation text, once the click has led to another page
+  const RESULT_LIMIT_MS = 120000;  // since the click, over all the pages it led to: one that keeps reloading restarts the wait
+  const RESULT_MIN_MS = 3000;  // but a page that loads later than that still gets a moment to render
   const COPY_HOLD_MS = 1000;  // a second copy of a line of the form must stay this long
 
   // ---------------------------------------------------------------- restaurant page
@@ -201,7 +203,8 @@
   async function readResult(bot, p) {
     if (bot.pending !== p) return;
     bot.ui(`waiting for the confirmation of ${p.target} ${p.slot}...`, "#ffd700");
-    const result = await waitConfirmed(bot, p, RESULT_WAIT_MS);
+    const left = (p.clickedAt || Date.now()) + RESULT_LIMIT_MS - Date.now();
+    const result = await waitConfirmed(bot, p, Math.min(RESULT_WAIT_MS, Math.max(RESULT_MIN_MS, left)));
     if (result === "confirmed") return bot.booked(location.href);
     if (!result) return notConfirmed(bot, p);
   }

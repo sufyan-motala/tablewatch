@@ -1,0 +1,71 @@
+// After the Complete click, a page that keeps reloading itself restarts the wait for the confirmation each time.
+// The wait must still end, counted from the click, without cutting a normal or late page short.
+// Synthetic pages and a faked clock only: nothing real is contacted or booked.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { load } = require("./load.js");
+
+const URL_AFTER = "https://www.opentable.com/booking/processing";
+const pump = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
+
+// The pages after a click at t = 0: each loads `every` ms after the previous one, from `first` on, with the pending
+// booking kept, as background.js does. `render(window, at, t)` fills a page. Returns the first report and when it came.
+async function visit({ first = 1000, every = Infinity, clickedAt = 0, until = 10 * 60000, render = () => {} }) {
+  const start = 4070908800000;
+  let now = start, timers = [], report = null;
+  const pending = JSON.stringify({ target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, notes: [],
+                                   ...(clickedAt === null ? {} : { clickedAt: start + clickedAt }) });
+  const done = (r) => { report = report || { ...r, t: now - start }; };
+  const open = () => {
+    timers = [];  // the previous page is gone
+    const { site, window } = load("booking-details.html", URL_AFTER);
+    window.document.body.innerHTML = "<div>Please wait</div>";
+    window.Date.now = () => now;
+    const at = (ms, fn) => timers.push({ at: now + (Number(ms) || 0), fn });
+    window.setTimeout = (fn, ms, ...a) => at(ms, () => fn(...a));
+    render(window, at, now - start);
+    site.routeBooking({ mode: "book", active: true, check: {}, pending: JSON.parse(pending), ui() {}, async save() {}, async event() {},
+                        failed: async (m) => done({ failed: m }), booked: async () => done({ booked: true }) });
+  };
+  let load_ = start + first;
+  while (!report && now - start < until) {
+    await pump();
+    if (report) break;
+    const next = timers.sort((a, b) => a.at - b.at)[0];
+    if (load_ <= (next ? next.at : Infinity)) { now = load_; load_ += every; open(); continue; }
+    if (!next) break;
+    timers.shift();
+    now = Math.max(now, next.at);
+    next.fn();
+  }
+  return report;
+}
+const confirm = (window) => { window.document.body.innerHTML = "<h1>Your booking is confirmed</h1>"; };
+
+for (const every of [4000, 10000, 14000]) {
+  test(`a page that reloads every ${every / 1000} s ends as one unclear result within about 2.5 minutes`, async () => {
+    const r = await visit({ every });
+    assert.match((r && r.failed) || "never reported", /unclear result/);
+    assert.ok(r.t >= 110000 && r.t <= 150000, `after ${r.t} ms`);
+  });
+}
+
+test("a confirmation on a later reload is still booked", async () => {
+  const r = await visit({ every: 10000, render: (w, at, t) => { if (t > 60000) at(2000, () => confirm(w)); } });
+  assert.ok(r.booked, JSON.stringify(r));
+});
+
+test("one page still gets the full 15 s", async () => {
+  const r = await visit({ render: (w, at) => at(14000, () => confirm(w)) });
+  assert.ok(r.booked, JSON.stringify(r));
+});
+
+test("a page that only loads long after the click (a slowed background tab) still gets a moment to render", async () => {
+  const r = await visit({ first: 5 * 60000, render: (w, at) => at(2000, () => confirm(w)) });
+  assert.ok(r.booked, JSON.stringify(r));
+});
+
+test("a pending booking without a click time waits as before", async () => {
+  const r = await visit({ clickedAt: null, render: (w, at) => at(14000, () => confirm(w)) });
+  assert.ok(r.booked, JSON.stringify(r));
+});
