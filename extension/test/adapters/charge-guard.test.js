@@ -237,11 +237,30 @@ const books = (html) => test(`books: ${html}`, async () => {
   "Your card will be charged in full, non-refundable if you cancel.",
   "Cancel before 5 p.m. You will be charged $95 per person.",
   "Cancellations are non-refundable. $95 is charged.",
+  // a booking that can't be cancelled is no hold
+  "You will be charged $50 per person for this experience and cannot cancel",
+  "You will be charged $50 per person for this experience and can't cancel.",
+  "You will be charged $50 per person for this experience and may not cancel.",
+  "You will be charged $50 per person for this experience and can cancel up to 24 hours before.",
+  "You will be charged $50 per person for the tasting menu, no cancellations",
+  "You will be charged $50 per person for two seats, no changes or cancellations.",
+  "You will be charged $50 per person for this non-cancellable booking.",
+  "You will be charged $50 per person for this class, cancellations are final.",
+  "Cancellations are not accepted and you will be charged $50 per person.",
+  "Bookings cannot be cancelled. After that, you will be charged $50.",
+  "You will be charged $50 per person, cancel by 5pm otherwise it is kept.",
+  "Free cancellation until 5pm. You will be charged $50 per person.",
+  "Free cancellation until 5pm for a full refund. After that, the $50 charged is kept.",
+  "You will not be charged a deposit until you complete your reservation.",
+  "You will not be charged a deposit today, but you will be charged $50 per person.",
 ].forEach(blocks);
 
 // A card form next to an amount nobody explains can't be told from a payment form.
 blocks(`${CARD}<p>$50.00</p>`);
 blocks(`${CARD}<div>Card number</div><div>$50 per person</div>`);
+blocks(`${CARD}<p>No cancellations</p><p>$50 per person</p>`);
+blocks(`${CARD}<p>$50 minimum spend</p><p>$95 per person</p>`);
+blocks(`${CARD}<p>Minimum 2 guests, $95 per person</p>`);
 
 // ---------------------------------------------------------------- ordinary reservations and card holds
 [
@@ -414,6 +433,20 @@ blocks(`${CARD}<div>Card number</div><div>$50 per person</div>`);
   "No-shows will be charged the menu price in full.",
   "If you cancel after 7:00 p.m. on Dec 19 you will be charged $50 per person",
   "If you cancel after 7:00 P.M. EST you will be charged $50 per person",
+  // free cancellation up to a time, then a fee
+  "Free cancellation until 5pm. After that, a $25 fee will be charged.",
+  "Free cancellation until 5pm. After 5pm, a $25 fee will be charged.",
+  "Free cancellation until 5 p.m. After that, a $25 fee will be charged.",
+  "Free cancellation until 5pm, after that a $25 fee will be charged.",
+  "You may cancel until 5pm. After that, a $25 fee will be charged.",
+  "You can cancel free of charge until 5pm. After that, your card will be charged $25 per person.",
+  "You can cancel up to 24 hours before, after which you will be charged $25 per person.",
+  "If you cannot cancel 24 hours before, you will be charged $25 per person.",
+  "You will be charged $25 per person for late arrivals, no-shows and cancellations.",
+  "You will not be charged a deposit today",
+  "You won't be charged any deposit or prepayment.",
+  `${CARD}<p>$50 minimum spend</p>`,
+  `${CARD}<p>Minimum spend: $50 per person</p>`,
   // near the wordings that block
   "If you no-show, $25 per person will be collected.",
   "The $95 menu price is not collected at booking.",

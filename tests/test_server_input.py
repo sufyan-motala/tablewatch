@@ -123,7 +123,7 @@ def test_clean_event_coerces_types():
     {"type": "check", "target": "a", "slot": 5, "container_found": True, "boxes": 3, "shown": "many",
      "acceptable": "no", "shown_times": 7},
     {"type": "reset", "target": "a", "attempt": "x", "backoff_minutes": None},
-    {"type": "booking_page", "target": "a", "agreed": ["x", 1, None]},
+    {"type": "booking_page", "target": "a", "agreed": ["x", 1, None], "charge": {"x": 1}},
     {"type": "warn", "target": {"a": 1}, "date": 20261211},
     {"type": "found", "target": ["a"], "slot": ["x"]},
     {"source": "extension", "type": "recovered", "quiet_minutes": {"x": 1}},
@@ -131,6 +131,18 @@ def test_clean_event_coerces_types():
 def test_wrong_field_types_never_raise(cfg, sent, ev):
     h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
     assert "ok" in h.handle(ev)
+
+
+def test_booking_page_charge_notice_is_logged_and_clipped(cfg, sent, caplog):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    with caplog.at_level("WARNING", "tablewatch.browser"):
+        h.handle({"type": "booking_page", "target": "a", "charge": None})
+        assert "mentions a charge" not in caplog.text
+        h.handle({"type": "booking_page", "target": "a", "charge": "Total due today: $85.00 " + "x" * 100_000})
+    [msg] = [r.getMessage() for r in caplog.records if "mentions a charge" in r.getMessage()]
+    assert "Total due today: $85.00" in msg
+    assert len(msg) < server_mod.MAX_STR + 300
+    assert sent == []  # logged only; the extension's "failed" event sends the alert
 
 
 def test_booked_with_bad_slot_still_records_the_booking(cfg, sent):

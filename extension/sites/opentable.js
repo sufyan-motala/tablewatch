@@ -283,7 +283,7 @@
     // "a deposit is not required"
     String.raw`\b(?:an? |any )?${MONEY} (?:is|are|will)(?: not|n't| never)(?: be)? (?:required|needed|necessary|taken|collected|due)(?: ${NOW})?`,
     // "will not be charged today" (but not "not be charged more than", nor "until you complete ...")
-    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited|collected|taken)\b(?! (?:more than|until|before))(?: (?:a |any |your )?(?:card|anything|booking fee|fee))?(?: ${NOW})?`,
+    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited|collected|taken)\b(?! (?:more than|until|before))(?: (?:a |any |your )?(?:card|anything|booking fee|fee|${MONEY}(?: or (?:an? )?${MONEY})*(?! (?:until|before))\b))?(?: ${NOW})?`,
     String.raw`(?:\bnot|n't|\bnever) (?:charge|bill|debit|require|need|take|collect|ask for)\b(?! more than)(?: (?:an?|any|your))?(?: (?:card|${MONEY}(?: or (?:an? )?${MONEY})*))?(?: ${NOW})?`,
     String.raw`\bnot required to (?:pay|leave|make) (?:an? |any )?${MONEY}`,
     String.raw`\bnot an? (?:prepaid|pre-paid|ticketed|deposit|pre-?payment|payment|charge)\b`,
@@ -334,7 +334,9 @@
   // A hold's wording: charged only for a no-show or a late cancellation, or only held on the card.
   const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:not|n't) (?:show|arrive|honou?r|attend|turn up)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
   const RE_HOLD = rx([
-    String.raw`\b(?:if|when|unless|should|event|case|cas|si|who|for|upon)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${NO_SHOW}\b`,
+    String.raw`\b(?:if|when|unless|should|event|case|cas|si|who)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${NO_SHOW}\b`,
+    // "for late arrivals and no-shows", not "for this experience and can cancel ..."
+    String.raw`\b(?:for|upon)\b(?! (?:this|the|your|our|\d+) (?!late|last|no[- ]|cancel|miss|fail))(?:(?!\b(?:charg|bill|book|pay|with|can\b|may\b|experience|menu|dinner|meal)).){0,50}?\b${NO_SHOW}\b`,
     String.raw`^(?:an? )?(?:late |later |last[- ]minute )?${NO_SHOW}\b|\b(?:to|on) (?:all |any |late )?no[- ]?shows?\b`,
     String.raw`\bcancel\b.{0,60}\b(?:to avoid|or you)\b|^to avoid\b`,
     String.raw`\b(?:reservations?|bookings?|tables?) (?:(?:that are|which are|not) )?(?:cancel\w*|missed)\b`,
@@ -342,12 +344,24 @@
     String.raw`\b(?:not|n't|without) cancel`,
     String.raw`\b(?:temporary|card|authori[sz]ation) hold\b|\bhold (?:of|on your)\b|\bpre-?authori[sz]`,
   ]);
+  // "cannot cancel", "no cancellations": the booking is final, which is no hold (but "if you cannot cancel in time" is).
+  const RE_FINAL = rx([
+    String.raw`(?<!\b(?:if|unless|when|who|case) (?:[a-z]+ ){0,2})\b(?:(?:can ?not|can't|may not|must not|unable to|not able to|not allowed to) (?:be )?cancel\w*|no (?:(?!shows?\b)[a-z]+ (?:or|and) )?cancell?ations?\b(?! (?:fee|charge|penalty|notice)))`,
+    String.raw`\b(?:non-? ?|not (?:be )?)cancell?able\b|\bcancell?ations? (?:(?:is|are|will be) )?(?:not |n't )(?:be )?(?:allowed|permitted|possible|accepted|available)\b`,
+    String.raw`\bnon annulables?\b|\baucune annulation\b|\bannulations? (?:impossible|non )`,
+  ], "g");
+  const isHold = (s) => RE_HOLD.test(s.replace(RE_FINAL, " ~ "));
   const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)/;  // so it was taken first
   const RE_LATER = /\b(?:at|in) the (?:restaurant|venue|end)\b|\bon arrival\b|\bon the day\b|\bau restaurant\b/;
   const RE_PART_PAID = /\b(?:balance|remain\w*|rest of|solde)\b/;
   const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
+  const RE_MIN_SPEND = new RegExp(String.raw`${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|table))? minimum spend\b|\bminimum spend(?: (?:of|is))?:? ${PRICE}`, "g");
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
-  const RE_AFTER_THAT = /^(?:after (?:that|this|then)|otherwise|thereafter)\b/;  // "Cancel by noon. After that, ..."
+  // "Free cancellation until 5pm. After that, a $25 fee will be charged.", in one sentence or two.
+  const RE_AFTER_THAT = /^(?:after (?:that|this|then|\d{1,2}(?::\d\d)? ?[ap]m)|otherwise|thereafter)\b/;
+  const RE_CANCEL_UNTIL = /\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b/;
+  const RE_CANCEL_THEN = new RegExp(`^(?:(?!${PRICE}|\\b${CHARGED}\\b).)*?${RE_CANCEL_UNTIL.source}.{0,40}\\b(?:after (?:that|this|then|which)|otherwise|thereafter)\\b`);
+  const allowsCancelUntil = (s) => RE_CANCEL_UNTIL.test(s.replace(RE_FINAL, " ~ ")) && !RE_MONEY_BACK.test(s);
 
   // Hold wording that only looks like "now": notice given ("cancelled less than 24 hours in advance"), and "charged in
   // full" for a no-show (unless a refund is mentioned: then it was taken first).
@@ -355,17 +369,18 @@
   const RE_IN_FULL = new RegExp(String.raw`(\b${CHARGED}\b.{0,60}?) in full\b`, "g");
   function dropHoldTiming(s) {
     const t = s.replace(RE_NOTICE, "$1 ~");
-    return RE_HOLD.test(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
+    return isHold(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
   }
 
   // What the sentence still says about a charge once the reassurance is gone.
   function isChargeSentence(sentence, previous) {
     const s = dropHoldTiming(plain(sentence).replace(REASSURANCE, " ~ "));
     if (RE_CHARGE_NOW.test(s)) return true;
+    const before = plain(previous || "").replace(/^cancel/, "if cancel");
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
     const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|you|we) )/)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
-      !((RE_HOLD.test(c) || (RE_AFTER_THAT.test(c) && RE_HOLD.test(plain(previous || "").replace(/^cancel/, "if cancel")))) &&
+      !((isHold(c) || RE_CANCEL_THEN.test(c.replace(RE_FINAL, " ~ ")) || (RE_AFTER_THAT.test(c) && (isHold(before) || allowsCancelUntil(before)))) &&
         !RE_MONEY_BACK.test(c)) &&
       !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !RE_PLUS.test(c)));
   }
@@ -431,8 +446,8 @@
     }
     if (!document.querySelector(SEL_CARD)) return null;
     const all = lines.flat();
-    const explained = all.some((s) => RE_HOLD.test(plain(s)) || plain(s).search(REASSURANCE) >= 0);
-    const amount = all.find((s) => new RegExp(PRICE).test(plain(s)) && !/\band (?:under|over)\b/.test(plain(s)));
+    const explained = all.some((s) => isHold(plain(s)) || plain(s).search(REASSURANCE) >= 0);
+    const amount = all.find((s) => new RegExp(PRICE).test(plain(s).replace(RE_MIN_SPEND, " ~ ")) && !/\band (?:under|over)\b/.test(plain(s)));
     return amount && !explained ? `card form with an unexplained amount: ${amount}`.slice(0, 200) : null;
   }
 
