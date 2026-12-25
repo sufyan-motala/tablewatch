@@ -351,6 +351,8 @@
     String.raw`\btickets?(?: (?:is|are))?(?: not|n't) (?:required|needed|necessary)\b(?! ${UNTIL})`,
     String.raw`(?:\bnot|n't|\bnever) (?:need|have|required?)(?: to (?:buy|purchase|select|choose|reserve|book|have))? (?:an?y? )?tickets?\b(?! ${UNTIL})`,
     String.raw`n't an? ticketed\b`,
+    // sold on site, not with the booking: "Music tickets sold separately at the door", not "No tickets sold at the door"
+    String.raw`(?<!\b(?:no|zero) (?:[a-z]+ ){0,2})\btickets?(?: (?:is|are))? sold (?:separately )?at the door(?= ?[.,;!)]| ?$)`,
   ], "g");
 
   const RE_CHARGE_NOW = rx([
@@ -437,6 +439,13 @@
     String.raw`\bnon annulables?\b|\baucune annulation\b|\bannulations? (?:impossible|non )`,
   ], "g");
   const isHold = (s) => RE_HOLD.test(s.replace(RE_FINAL, " ~ "));
+  // A hold that explains an amount elsewhere on the page has to name a fee, a card hold or being late. "Cancellation
+  // policy", "Cancel free of charge until 5pm" and "If you need to cancel, call us" don't.
+  const RE_NO_FEE = /\bfree of charge\b|\b(?:no|zero|without|sans) (?:an? |any |aucuns? )?(?:cancell?ation )?(?:fees?|charges?|penalty|penalties|frais)\b/g;
+  const RE_FEE_TERMS = rx([PRICE, String.raw`\d ?%`,
+    String.raw`\b(?:${CHARGED}|charges?|fees?|penalt\w*|frais|hold|pre-?authori\w*|no[- ]?shows?|non[- ]presentation|absence|late|tardives?|miss\w*|fail\w*)\b`,
+    String.raw`^(?!.*\b(?:free|gratuit\w*)\b).*\b(?:within|less than)\b`]);
+  const isFeeHold = (s) => isHold(s) && RE_FEE_TERMS.test(s.replace(RE_NO_FEE, " ~ "));
   const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)|\bnon-? ?refundable (?:if|when|unless)\b/;  // so it was taken first
   // The day of the visit, not of the booking: "on the day you book", "on the day of booking", "on the day your booking is
   // made". "On the day of your reservation" is the visit.
@@ -642,7 +651,7 @@
     if (!document.querySelector(SEL_CARD)) return null;
     const all = lines.flat().map((s) => plain(s).replace(RE_FREE_CANCEL, " ~ "));
     if (all.some((s) => NOT_CHARGED.test(s) || RE_PAY_LATER.test(s))) return null;
-    const holds = all.filter(isHold);
+    const holds = all.filter(isFeeHold);
     const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));
     const amount = lines.flatMap((l, i) => l.filter((s, k) => {
       const t = plain(s);
@@ -651,7 +660,7 @@
       if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ").replace(RE_NOT_THE_PRICE, " ~ ").replace(RE_EXTRA_PRICE, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
       if (!holds.length && !policyFee) return !isLateCancel(t, before);
       // "Price: $190" isn't explained by "Cancellation fee may apply" elsewhere; a menu's price is.
-      return !saysWhenCharged && RE_CHECKOUT_PRICE.test(t) && !isHold(t) && !(k && isHold(plain(l[k - 1])));
+      return !saysWhenCharged && RE_CHECKOUT_PRICE.test(t) && !isHold(t) && !(k && isFeeHold(plain(l[k - 1])));
     }))[0];
     return amount ? `card form with an unexplained amount: ${amount}`.slice(0, 200) : null;
   }

@@ -367,6 +367,9 @@ const books = eachCurrency((html) => test(`books: ${html}`, async () => {
   "You don't need to buy tickets, a $50 deposit is due now.",
   "You don't need to buy tickets until you confirm.",
   "No tickets, no reservation: tickets required.",
+  "No tickets sold at the door",
+  "Tickets sold at the door or online at checkout",
+  "Music tickets sold separately at the door, dinner tickets are prepaid.",
   // a party-size fee doesn't cover the price of the booking
   "You will be charged $95 per person and changes to party size within 24 hours will be charged $25.",
   "Changes to party size will be charged $25 and your card will be charged $95 per person.",
@@ -538,6 +541,20 @@ blocks(`${CARD}<h3>24-hour cancellation policy</h3><p>$95 per person at booking<
 blocks(`${CARD}<h3>24-hour cancellation policy</h3><p>$190.00</p>`);
 blocks(`${CARD}<p>24 hours notice is required, otherwise a $25 per person fee applies</p><p>$95 per person</p>`);
 blocks(`${CARD}<p>24 hours notice is required to book, otherwise $95 per person</p>`);
+
+// Nor do cancellation words that name no fee: a policy's heading or link, free cancellation, a Cancel button.
+for (const s of ["<h3>Cancellation policy</h3>", "<a href='#'>Cancellation policy</a>", "<button type='button'>Cancel</button>",
+  "<p>Cancellation policy applies.</p>", "<p>Free cancellation until 5pm.</p>", "<p>Cancellation is free until 5pm.</p>",
+  "<p>Cancel free of charge until 5pm.</p>", "<p>Cancel without penalty up to 24 hours before.</p>", "<p>Cancel for free within 24 hours of booking.</p>",
+  "<p>If you need to cancel, please call us.</p>", "<p>Annulation gratuite jusqu'à 17 h</p>", "<p>Annulation sans frais</p>"]) {
+  blocks(`${CARD}<p>Experience, $125 per person</p>${s}`);
+  blocks(`${CARD}${s}<p>Experience, $125 per person</p>`);
+}
+// Terms that name the fee still do.
+for (const s of ["<h3>Cancellation policy</h3><p>A $25 fee applies if you cancel within 24 hours.</p>",
+  "<h3>Cancellation policy</h3><p>No-shows will be charged.</p>", "<p>Cancellation fee may apply</p>", "<p>Late cancellation policy</p>"]) books(`${CARD}<p>Experience, $125 per person</p>${s}`);
+books(`${CARD}<p>If you cancel within 24 hours:</p><p>$25 per person</p>`);
+books(`${CARD}<p>Cancellations within 24 hours</p><p>$25 per person</p>`);
 
 // Free to cancel says nothing about the price.
 for (const s of ["You won't be charged if you need to cancel.", "Your card won't be charged if you cancel.",
@@ -860,6 +877,8 @@ for (const other of [
   "You do not need a ticket.",
   "You do not need to purchase tickets in advance.",
   "This isn't a ticketed event.",
+  "Music tickets sold separately at the door",
+  "Live music tonight, tickets are sold at the door.",
   // a fee for changing the party size
   "Changes to party size within 24 hours will be charged $25",
   "Changes to your party size within 24 hours will be charged $25 per person.",
