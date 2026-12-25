@@ -307,8 +307,31 @@
     String.raw`\b(?:ne |n')\w+ (?:pas|jamais) (?:etre )?${CHARGED}(?! (?:avant|plus de))(?: ${NOW})?`,
   ], "g");
 
-  // "No tickets required", "You don't need to buy tickets". Kept apart from REASSURANCE: it says nothing about
-  // the card, so it doesn't explain an amount next to a card form.
+  // The page says no money is taken now, which explains an amount next to a card form. Narrower than REASSURANCE, which
+  // also cuts wording that says nothing about the booking's price: "Payment method", "Booking fee: $0.00",
+  // "you won't be charged a booking fee", "cancel free of charge".
+  const NOT_NOUN = String.raw`\b(?! (?:methods?|details|information|cards?|options?)\b)`;
+  const NOT_FEE = String.raw`\b(?! more than| twice| again| ${UNTIL})(?!(?: [a-z-]+){0,3} (?:fees?|tax(?:es)?|gratuity|corkage|extra)\b)`;
+  const PREPAY = String.raw`(?:acomptes?|arrhes|depots?|pre-?paiements?|paiements?|montants?)`;
+  const NOT_CHARGED = rx([
+    String.raw`\b(?:no|zero) ${MONEY}${NOT_NOUN}(?!,? no )(?! (?:for|to) )`,
+    String.raw`\bneither (?:an? )?${MONEY} nor (?:an? )?${MONEY} (?:is|are) (?:required|needed|due)`,
+    String.raw`\bnothing (?:is |will be )?(?:due|charged|taken)\b(?! ${UNTIL})`,
+    String.raw`\b${MONEY}(?: ${NOW})? (?:is|are|will)(?: not|n't| never)(?: be)? (?:required|needed|necessary|taken|collected|due)\b(?! ${UNTIL})`,
+    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:(?:charged|billed|debited)${NOT_FEE}|(?:collected|taken) ${NOW})`,
+    String.raw`(?:\bnot|n't|\bnever) (?:charge|bill|debit) (?:you|it|anything|(?:your |the |any )?(?:credit |debit )?card)${NOT_FEE}`,
+    String.raw`(?:\bnot|n't|\bnever) (?:charge|require|need|take|collect|ask for|required to (?:pay|leave|make)) (?:an? |any |your )?${MONEY}${NOT_NOUN}(?! ${UNTIL})`,
+    String.raw`\bnot an? (?:prepaid|pre-paid|deposit|pre-?payment|payment|charge)${NOT_NOUN}`,
+    // "Due today: $0.00", "Deposit: none", "$0 due now"
+    String.raw`(?<![a-z\d])(?:(?:deposit|pre-?payment|payment|total|amount|balance)(?: (?:due|payable))?|due|payable)(?: ${NOW})? ?:? ?(?:none\b|${ZERO})`,
+    String.raw`${ZERO} (?:is |will be )?(?:due|payable|charged)\b`,
+    // French; "sans frais" is mostly about cancelling
+    String.raw`\b(?:aucuns?|aucune|pas de|pas d'|sans) ${PREPAY}\b|\b${PREPAY} non (?:requis|exige|necessaire)|\baucuns? frais ne ser(?:a|ont) ${CHARGED}`,
+    String.raw`\b(?:ne |n')\w+ (?:pas|jamais) (?:etre )?${CHARGED}(?! (?:avant|plus de|(?:de |des |d')?frais))`,
+  ]);
+
+  // "No tickets required", "You don't need to buy tickets". It says nothing about the card, so it
+  // doesn't explain an amount next to a card form (NOT_CHARGED).
   const NO_TICKETS = rx([
     String.raw`\b(?:no|zero) tickets?(?: (?:is|are))? (?:required|needed|necessary)\b(?! ${UNTIL})`,
     String.raw`\btickets?(?: (?:is|are))?(?: not|n't) (?:required|needed|necessary)\b(?! ${UNTIL})`,
@@ -418,7 +441,8 @@
   const hasPlus = (s) => RE_PLUS.test(new RegExp(PRICE).test(s) ? s : s.replace(RE_NOT_PLUS, " ~ "));
   // "Free cancellation until 5pm. After that, a $25 fee will be charged.", in one sentence or two.
   const RE_AFTER_THAT = /^(?:after (?:that|this|then|\d{1,2}(?::\d\d)? ?[ap]m)|otherwise|thereafter)\b/;
-  const RE_CANCEL_UNTIL = /\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b/;
+  // Also "24 hours notice of cancellation, otherwise ...".
+  const RE_CANCEL_UNTIL = /(?:\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b|\b\d+[- ](?:hours?|hrs?|days?)'?s? (?:of |advance |prior )?(?:notice\b.{0,20}? (?:of|for|to) (?:an?y? )?cancel\w*|cancell?ation notice)\b)/;
   const RE_CANCEL_THEN = new RegExp(`^(?:(?!${PRICE}|\\b${CHARGED}\\b).)*?${RE_CANCEL_UNTIL.source}.{0,40}\\b(?:after (?:that|this|then|which)|otherwise|thereafter)\\b`);
   const allowsCancelUntil = (s) => RE_CANCEL_UNTIL.test(s.replace(RE_FINAL, " ~ ")) && !RE_MONEY_BACK.test(s);
 
@@ -444,6 +468,10 @@
       block.search(RE_FINAL) < 0;
   }
 
+  // Charged only for cancelling late, in this sentence or as the end of the one before it.
+  const isLateCancel = (s, before) => isHold(s) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
+    (RE_AFTER_THAT.test(s) && (isHold(before) || allowsCancelUntil(before)));
+
   // What the sentence still says about a charge once the reassurance is gone.
   function isChargeSentence(sentence, previous, inPolicy) {
     const s = dropHoldTiming(plain(sentence).replace(NO_TICKETS, " ~ ").replace(REASSURANCE, " ~ "));
@@ -453,8 +481,7 @@
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
     const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )/)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
-      !((isHold(c) || RE_CANCEL_THEN.test(c.replace(RE_FINAL, " ~ ")) || (RE_AFTER_THAT.test(c) && (isHold(before) || allowsCancelUntil(before)))) &&
-        !RE_MONEY_BACK.test(c)) &&
+      !(isLateCancel(c, before) && !RE_MONEY_BACK.test(c)) &&
       !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)));
   }
 
@@ -535,13 +562,14 @@
     }
     if (!document.querySelector(SEL_CARD)) return null;
     const all = lines.flat().map(plain);
-    if (all.some((s) => s.search(REASSURANCE) >= 0)) return null;
+    if (all.some((s) => NOT_CHARGED.test(s))) return null;
     const holds = all.filter(isHold);
     const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));
-    const amount = lines.flatMap((l) => l.filter((s, k) => {
+    const amount = lines.flatMap((l, i) => l.filter((s, k) => {
       const t = plain(s);
+      const before = plain((k ? l[k - 1] : i && lines[i - 1][lines[i - 1].length - 1]) || "");
       if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ").replace(RE_NOT_THE_PRICE, " ~ ").replace(RE_EXTRA_PRICE, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
-      if (!holds.length && !policyFee) return true;
+      if (!holds.length && !policyFee) return !isLateCancel(t, before);
       // "Price: $190" isn't explained by "Cancellation fee may apply" elsewhere; a menu's price is.
       return !saysWhenCharged && RE_CHECKOUT_PRICE.test(t) && !isHold(t) && !(k && isHold(plain(l[k - 1])));
     }))[0];

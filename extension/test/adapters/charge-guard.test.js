@@ -319,6 +319,10 @@ const books = (html) => test(`books: ${html}`, async () => {
   "Bookings made with less than 24 hours notice will be charged $50 per person.",
   "Less than 24 hours notice will be charged $25 per person at booking.",
   "You will be charged $95 per person and less than 24 hours notice will be charged $25.",
+  "Your card will be charged $95 per person. 24 hours notice of cancellation, otherwise no refund.",
+  "You will be charged $95, 24 hours notice of cancellation, otherwise it is forfeited.",
+  "24 hours notice of cancellation, otherwise your card will be charged $50 at booking.",
+  "24 hours notice of cancellation. Your card will be charged $95 per person.",
   // shown, whatever is around it
   "<div style='visibility:hidden'><p style='visibility:visible'>Deposit required</p></div>",
   "<select><option>Standard</option><option selected>Chef's counter, deposit required</option></select>",
@@ -408,6 +412,18 @@ blocks(`${CARD}<p>$95 per person corkage included</p>`);
 blocks(`${CARD}<p>$95 per person plus $5 cake fee</p>`);
 blocks(`${CARD}<p>Cake decorating class $95 per person</p>`);
 blocks(`${CARD}<p>No tickets required</p><p>$95 per person</p>`);
+
+// A late-cancellation amount explains only itself.
+blocks(`${CARD}<p>24 hours notice of cancellation, otherwise your card will be charged $50</p><p>$95 per person</p>`);
+
+// Only text saying no money is taken now explains the amount, not a heading or a fee that isn't charged.
+for (const other of [
+  "Payment method", "Payment details", "Payment information", "Payment options", "No payment method on file",
+  "We don't require payment details by phone.", "Deposit policy", "Prepaid cards are not accepted.",
+  "Booking fee: $0.00", "You won't be charged a booking fee.", "We don't charge you a booking fee.",
+  "You will not be charged more than the price shown.", "We won't charge your card until you confirm.",
+  "You can cancel free of charge until 5pm.", "You do not need to print anything.", "Modification sans frais",
+]) blocks(`${CARD}<h3>${other}</h3><p>$95 per person</p>`);
 
 // ---------------------------------------------------------------- ordinary reservations and card holds
 [
@@ -648,6 +664,12 @@ blocks(`${CARD}<p>No tickets required</p><p>$95 per person</p>`);
   "Less than 24 hours' notice will be charged $25 per person.",
   "Your card will be charged $25 per person with less than 48 hours notice.",
   "Without 24 hours notice, your card will be charged $25 per person.",
+  "24 hours notice of cancellation, otherwise your card will be charged $50",
+  "We require 24 hours' notice of cancellation, otherwise your card will be charged $50 per person.",
+  "Please give at least 48 hours notice to cancel, otherwise you will be charged $50.",
+  "24 hours cancellation notice is required. Otherwise, your card will be charged $50.",
+  `${CARD}<h3>Payment details</h3><p>24 hours notice of cancellation, otherwise your card will be charged $50</p>`,
+  `${CARD}<p>24 hours notice of cancellation. Otherwise, your card will be charged $50.</p>`,
   // near the payment lines that block
   "No payment at time of booking.",
   "Payment at booking is not required.",
@@ -679,6 +701,14 @@ blocks(`${CARD}<p>No tickets required</p><p>$95 per person</p>`);
   `${CARD}<p>Prix fixe menu: $65.00 per person</p>`,
   `${CARD}<p>$65 per person prix fixe</p>`,
   `${CARD}<p>$65 3-course menu</p>`,
+  // a card form, an amount and text saying no money is taken now
+  ...["You will not be charged today.", "You won't be charged now.", "We will not charge your card today.", "No deposit required",
+    "No payment is required today.", "A deposit is not required.", "We do not require a deposit.", "Nothing is due today.",
+    "Due today: $0.00", "$0 due now", "Deposit: none", "This is a hold, not a charge.", "Your card won't be charged until you dine.",
+    "Aucun acompte n’est exigé.", "Aucuns frais ne seront prélevés aujourd'hui.", "Votre carte ne sera pas débitée aujourd’hui.",
+  ].map((s) => `${CARD}<h3>Payment method</h3><p>$95 per person</p><p>${s}</p>`),
+  `${CARD}<h3>Payment method</h3>`,
+  `${CARD}<h3>Payment method</h3><p>A $25 per person no-show fee applies.</p>`,
   // a card form, a price that isn't the checkout's and a hold
   `${CARD}<p>Tasting menu $95 per person</p><p>Cancellation fee may apply</p>`,
   `${CARD}<p>Menu price: $95</p><p>A $25 no-show fee applies.</p>`,
