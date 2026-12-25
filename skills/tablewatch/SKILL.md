@@ -34,11 +34,11 @@ If you don't know where it is, ask the user once, or look: `find ~ -maxdepth 3 -
    `page_gap_seconds`. Faster checking gets the user's account blocked.
 4. Don't print `.env` values, ntfy tokens or webhook URLs back into chat.
 5. Only watch restaurants for the user's own reservations.
-6. Don't weaken the OpenTable prepay guard (`chargeNotice()` in `extension/sites/opentable.js`): in `book` mode it
-   refuses to press Complete when the form text mentions prepaid/deposit/ticket/"due today" charges and
-   sends the link instead. It ignores negated text ("not charged today", "no deposit required") and
-   header/nav/footer. It is a keyword match and can miss unusual wording, so don't promise the user that
-   `book` can never charge them.
+6. Don't weaken the OpenTable charge guard (`chargeNotice()` in `extension/sites/opentable.js`): in `book` mode it
+   refuses to press Complete when the form mentions a deposit, prepayment, tickets, a charge or a total (English
+   or French), or shows a card form next to an unexplained amount, and sends the link instead. Card holds,
+   no-show / late-cancellation fees and "not charged today" / "no deposit required" don't stop it. It matches
+   text and can miss unusual wording, so don't promise the user that `book` can never charge them.
 
 ## Check status
 

@@ -249,43 +249,146 @@
     return h.parentElement.innerText.replace(h.innerText, "").trim().replace(/\s+/g, " ").slice(0, 300) || null;
   }
 
-  // Experience / prepaid / ticketed / deposit bookings charge you at booking, unlike the usual
-  // card-on-file cancellation hold. Never auto-press Complete on one: return the matching sentence so the
-  // alert says what it would charge. Text-based on purpose (no selectors to drift). It is a keyword
-  // match, not real charge detection, so it errs towards the signals that mean "money moves now":
-  //  - sentences with a negation ("will not be charged today", "no deposit required") are skipped;
-  //  - bare "deposit", "tickets" and "non-refundable" don't count: they need a price / "required" /
-  //    "prepaid" / a buy-style verb alongside;
-  //  - header, nav, footer and script/style text is ignored (restaurant blurbs, site chrome);
-  //  - the text is split into sentences, so a long policy paragraph is checked piece by piece.
-  const RE_NEGATED = /\b(not|never|n't|no|without|nothing)\b[^.]{0,40}\b(charged?|charges?|deposits?|payments?|prepa(id|yment)|pay|due)\b|\bwon['\u2019]t be charged\b|\bfree of charge\b/i;
-  const PRICE = String.raw`(?:[$\u20ac\u00a3]\s?\d|\d+\s?(?:usd|cad|dollars))`;
-  const CHARGE_SIGNALS = [
-    /\b(total )?(amount )?due (today|now|at (the )?time of (booking|reservation))\b/i,
-    /\b(you will be |you['\u2019]ll be |will be |is |are )?(charged|billed) (today|now|immediately|at (the )?time of (booking|reservation))\b/i,
-    /\bpay (today|now|in full|up ?front)\b|\bpayment (is |are )?(required|due|taken|collected) (today|now|in full|up ?front)\b/i,
-    /\bprepa(id|yment)\b|\bpre-paid\b|\bprepay\b/i,
-    new RegExp(`\\bdeposits?\\b[^.]{0,60}\\b(required|due|charged|non-?refundable)\\b|${PRICE}[^.]{0,40}\\bdeposit\\b|\\bdeposit\\b[^.]{0,40}${PRICE}`, "i"),
-    new RegExp(`\\bnon-?refundable\\b[^.]{0,60}(${PRICE}|prepa(id|yment)|deposit|tickets?)|(${PRICE}|prepa(id|yment)|deposit|tickets?)[^.]{0,60}\\bnon-?refundable\\b`, "i"),
-    /\b(buy|purchase|select|choose|reserve|book|requires?|required|prepaid|your) tickets?\b|\btickets? (are |is )?(required|prepaid|non-?refundable|sold|purchased|charged)\b/i,
-    new RegExp(`${PRICE}[^.]{0,40}(per (person|guest|seat)|pp)[^.]{0,40}\\b(is |are )?(required|due|charged)\\b`, "i"),
-  ];
-  function isChargeSentence(s) {
-    return s.length < 400 && !RE_NEGATED.test(s) && CHARGE_SIGNALS.some((re) => re.test(s));
+  // Prepaid / ticketed / deposit bookings take money at booking, unlike the usual card hold for no-shows.
+  // Never press Complete on one: return the line that says so, for the alert. This matches text (English
+  // and French), it doesn't detect charges. A missed charge costs more than a skipped booking, so:
+  //  - reassurance ("not charged today", "no deposit required", "$0.00 due") is cut out of the sentence
+  //    and the rest is still checked; it never excuses the whole sentence;
+  //  - RE_CHARGE_NOW blocks whatever else the sentence says;
+  //  - RE_CHARGE (no word on when) is excused by a no-show / cancellation condition, a card hold, a
+  //    minimum spend or paying at the restaurant;
+  //  - a card form alone is a normal hold. With an amount and nothing on the page explaining either, it blocks.
+  // Patterns run on plain(): lower case, no accents, straight apostrophes.
+  const plain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'")
+    .replace(/\s+/g, " ").trim().toLowerCase();
+  const rx = (parts, flags) => new RegExp(parts.map((p) => p.source || p).join("|"), flags);
+  const ZERO = String.raw`(?:[a-z]{0,3}[$€£]\s?0+(?:[.,]0+)?(?![.,]?\d)|(?<![\d.,])0+(?:[.,]0+)?\s?[$€£])`;
+  const NUM = String.raw`(?!0+(?:[.,]0+)?(?![.,]?\d))\d[\d.,]*`;
+  const PRICE = String.raw`(?:(?<!\$)[$€£]\s?${NUM}|\b(?:cad|usd|aud|gbp|eur)\s?${NUM}|(?<![\d.,])${NUM}\s?(?:[$€£]|(?:cad|usd|aud|gbp|eur|dollars|euros)\b))`;
+  const NOW = String.raw`(?:today|now|immediately|right away|up ?front|in advance|in full|(?:at|upon|on|when|once|after) (?:the )?(?:time of )?(?:you )?(?:booking|reservation|reserving|purchase|checkout|confirmation|completion|book|reserve|confirm|complete|submit)\b|aujourd'hui|maintenant|immediatement|d'avance|a l'avance|(?:au moment de|lors de|a) (?:la |votre )?(?:reservation|confirmation))`;
+  const TO_BOOK = String.raw`(?:to|in order to|pour) (?:reserve|book|secure|confirm|complete|hold|guarantee|reserver|confirmer|garantir)`;
+  const MONEY = String.raw`(?:advance |full |partial |up ?front |immediate )?(?:deposits?|pre-?payments?|payments?|charges?)`;
+  const CHARGED = String.raw`(?:charged?|billed|debited|deducted|debitee?s?|facturee?s?|prelevee?s?)`;
+  const ACOMPTE = String.raw`(?:acomptes?|arrhes|depots?|pre-?paiements?|paiements?|frais|montants?)`;
+
+  const REASSURANCE = rx([
+    // "no deposit or prepayment required today" (but not "no deposit, no reservation")
+    String.raw`\b(?:no|zero) ${MONEY}(?:(?:,| or| and| nor)+ (?:no )?${MONEY})*(?!,? no )(?: (?:is|are|will be))?(?: (?:required|needed|necessary|due|taken|collected|made))?(?: ${NOW})?`,
+    String.raw`\bneither (?:an? )?${MONEY} nor (?:an? )?${MONEY} (?:is|are) (?:required|needed|due)`,
+    String.raw`\bnothing (?:is |will be )?(?:due|charged|taken)\b(?! (?:until|before))(?: ${NOW})?`,
+    // "a deposit is not required"
+    String.raw`\b(?:an? |any )?${MONEY} (?:is|are|will)(?: not|n't| never)(?: be)? (?:required|needed|necessary|taken|collected|due)(?: ${NOW})?`,
+    // "will not be charged today" (but not "not be charged more than", nor "until you complete ...")
+    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited)\b(?! (?:more than|until|before))(?: (?:a |any |your )?(?:card|anything|booking fee|fee))?(?: ${NOW})?`,
+    String.raw`(?:\bnot|n't|\bnever) (?:charge|bill|debit|require|need|take|collect|ask for)\b(?! more than)(?: (?:an?|any|your))?(?: (?:card|${MONEY}(?: or (?:an? )?${MONEY})*))?(?: ${NOW})?`,
+    String.raw`\bnot required to (?:pay|leave|make) (?:an? |any )?${MONEY}`,
+    String.raw`\bnot an? (?:prepaid|pre-paid|ticketed|deposit|pre-?payment|payment|charge)\b`,
+    // "without a deposit", unless it says you can't book without one
+    String.raw`(?<!(?:not|n't|cannot|never|unable)\b.{0,60})\bwithout (?:an? |any |being )?(?:${MONEY}|charged)`,
+    String.raw`\bfree of charge\b`,
+    String.raw`(?<![a-z\d])(?:${MONEY}|total|amount|balance)?(?: ?(?:due|payable))?(?: ${NOW})?\s?:?\s?(?:none\b|${ZERO})(?: (?:is |will be )?(?:due|payable|charged))?(?: ${NOW})?`,
+    // things that aren't a charge at all
+    String.raw`\bdeposit policy\b|\bpre-?paid (?:gift |debit |credit |visa )*cards?\b|\bpayments? (?:methods?|details|information|cards?|options?)\b|\bpayments? now accepted\b`,
+    // French
+    String.raw`\b(?:aucuns?|aucune|pas de|pas d'|sans) ${ACOMPTE}(?: (?:ou|ni) ${ACOMPTE})*(?: (?:n'est|ne ser(?:a|ont)|n'est pas))?(?: (?:requis|exige|necessaire|du|${CHARGED}))?(?: ${NOW})?`,
+    String.raw`\b${ACOMPTE} non (?:requis|exige|necessaire)`,
+    String.raw`\b(?:ne |n')\w+ (?:pas|jamais) (?:etre )?${CHARGED}(?! (?:avant|plus de))(?: ${NOW})?`,
+  ], "g");
+
+  const RE_CHARGE_NOW = rx([
+    String.raw`\bdue ${NOW}`,
+    // charged ... now, with no other clause between ("charged the amount shown at booking" is a hold's wording)
+    String.raw`\b${CHARGED}\b(?:(?!\b(?:if|unless|shown|stated|agreed|specified|listed|when|once|cancel|si)\b).){0,60}?(?<![a-z])${NOW}`,
+    String.raw`\b(?:charged|billed|debited) (?:until|before)\b.{0,30}\b(?:complete|confirm|submit|finali[sz]e|book|reserv)`,
+    String.raw`\b(?:pay|paid|payable) (?:${PRICE} )?${NOW}|\bpa(?:y|id) online\b|${PRICE} (?:per (?:person|guest) )?payment\b|\bpay(?:ment)? (?:and|&) (?:book|reserve|confirm)|\b(?:complete|confirm|finish|proceed)\b(?: to| and| &| with| your| the)* (?:pay|payment|purchase)\b`,
+    String.raw`\b(?:payments?|full amount|total|balance)\b.{0,30}\b(?:required|needed|due|taken|collected|processed|made)\b.{0,20}?(?:${NOW}|${TO_BOOK})`,
+    String.raw`${PRICE}.{0,60}\b(?:required|needed) ${TO_BOOK}`,
+    String.raw`\bdeposits?\b|\bpre-?pa(?:y|ys|id|ying|yments?)\b`,
+    String.raw`\b(?:buy|purchase|select|choose|reserve|book|requires?|required|your) tickets?\b|\btickets? (?:are |is )?(?:required|non-?refundable|sold|purchased|charged)\b|\bticketed\b|\btickets?\b.{0,40}${PRICE}|${PRICE}.{0,40}\btickets?\b`,
+    // French
+    String.raw`\b(?:acomptes?|arrhes|pre-?paiements?|prepayee?s?)\b|\b(?:un|votre|ce) depot\b|\bdepots?(?: ?:| (?:de|requis|exige|obligatoire|non)\b)`,
+    String.raw`\bdue?s? ${NOW}|\b(?:payer|paye|payable|payez) ${NOW}|\bpaiement (?:de ${PRICE} )?(?:est )?(?:requis|exige|obligatoire|du)\b`,
+  ]);
+  const RE_CHARGE = rx([
+    String.raw`\b(?:is|are|be|being|sera|seront|serez|soit) (?:automatically |also )?${CHARGED}\b`,
+    String.raw`\b${CHARGED}\b.{0,40}${PRICE}|${PRICE}.{0,60}\b(?:required|due|payable|${CHARGED})\b`,
+    String.raw`\b(?:pay(?:er|ing)?|paierez) ${PRICE}|\brefund(?:ed)?\b.{0,20}${PRICE}|\brequires? ${PRICE}|\btakes? (?:full )?payment\b|\bmust be paid\b|\bpayment (?:is )?(?:required|due|needed)\b`,
+    String.raw`\b(?:booking|reservation) (?:fee|charge)\b.{0,20}${PRICE}|${PRICE}.{0,20}\b(?:booking|reservation) (?:fee|charge)\b`,
+    String.raw`${PRICE}.{0,40}\b(?:fee|charge) ${TO_BOOK}`,
+    String.raw`\b(?:non-? ?|not )(?:refundable|remboursable)\b.{0,60}${PRICE}|${PRICE}.{0,60}\b(?:non-? ?|not )(?:refundable|remboursable)\b`,
+    String.raw`\b(?:sub)?total\b.{0,25}${PRICE}|^amount\b.{0,25}${PRICE}`,
+    String.raw`\b\d+ ?[x×] ?(?:[a-z]{0,2})${PRICE}|${PRICE} ?[x×] ?\d`,
+  ]);
+
+  // A hold's wording: charged only for a no-show or a late cancellation, or only held on the card.
+  const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:not|n't) (?:show|arrive|honou?r|attend|turn up)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
+  const RE_HOLD = rx([
+    String.raw`\b(?:if|when|unless|should|event|case|cas|si|who|for|upon)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${NO_SHOW}\b`,
+    String.raw`^(?:an? )?(?:late |later |last[- ]minute )?${NO_SHOW}\b|\b(?:to|on) (?:all |any |late )?no[- ]?shows?\b`,
+    String.raw`\bcancel\b.{0,60}\b(?:to avoid|or you)\b|^to avoid\b`,
+    String.raw`\b(?:reservations?|bookings?|tables?) (?:(?:that are|which are|not) )?(?:cancel\w*|missed)\b`,
+    String.raw`\b(?:no[- ]?show|cancell?ation)(?: or (?:no[- ]?show|(?:late )?cancell?ation))? (?:fee|charge|penalty)\b|\bfrais d'annulation\b|\bmissing guests?\b`,
+    String.raw`\b(?:not|n't|without) cancel`,
+    String.raw`\b(?:temporary|card|authori[sz]ation) hold\b|\bhold (?:of|on your)\b|\bpre-?authori[sz]`,
+  ]);
+  const RE_MONEY_BACK = /(?<!non-?\s?)\b(?:refund|reimburs|rembours|returned|forfeit|even if)/;  // so it was taken first
+  const RE_LATER = /\b(?:at|in) the (?:restaurant|venue|end)\b|\bon arrival\b|\bon the day\b|\bau restaurant\b/;
+  const RE_PART_PAID = /\b(?:balance|remain\w*|rest of|solde)\b/;
+  const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
+  const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
+  const RE_AFTER_THAT = /^(?:after (?:that|this|then)|otherwise|thereafter)\b/;  // "Cancel by noon. After that, ..."
+
+  // What the sentence still says about a charge once the reassurance is gone.
+  function isChargeSentence(sentence, previous) {
+    const s = plain(sentence).replace(REASSURANCE, " ~ ");
+    if (RE_CHARGE_NOW.test(s)) return true;
+    // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
+    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|you|we) )/)[0];
+    return [s, first].some((c) => RE_CHARGE.test(c) &&
+      !((RE_HOLD.test(c) || (RE_AFTER_THAT.test(c) && RE_HOLD.test(plain(previous || "").replace(/^cancel/, "if cancel")))) &&
+        !RE_MONEY_BACK.test(c)) &&
+      !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !RE_PLUS.test(c)));
   }
-  function pageSentences() {
-    const skip = "header, nav, footer, script, style, noscript, [role='banner'], [role='navigation'], [role='contentinfo']";
+
+  // The page's text as displayed lines: inline tags are joined ("Total due: <b>$85</b>"), blocks and <br>
+  // split. A line that is only an amount belongs to the label before it. The site's own header, nav
+  // and footer are left out, but not a header or footer inside the form.
+  const INLINE = /^(?:a|abbr|b|bdi|em|font|i|label|mark|s|small|span|strong|sub|sup|time|u)$/i;
+  const CHROME = "header, nav, footer, [role='banner'], [role='navigation'], [role='contentinfo']";
+  const RE_ONLY_PRICE = new RegExp(`^[a-z]{0,3}(?:${PRICE}|${ZERO})(?: ?(?:cad|usd))?$`);
+  function pageLines() {
+    const lines = [""];
+    const walk = (node) => {
+      for (const n of node.childNodes) {
+        if (n.nodeType === 3) lines[lines.length - 1] += `${n.nodeValue} `;
+        if (n.nodeType !== 1 || /^(?:script|style|noscript|template)$/i.test(n.tagName)) continue;
+        if (n.matches(CHROME) && !n.parentElement.closest("main, form, article, section")) continue;
+        const block = !INLINE.test(n.tagName);
+        if (block) lines.push("");
+        walk(n);
+        if (block) lines.push("");
+      }
+    };
+    walk(document.body);
     const out = [];
-    for (const el of document.body.querySelectorAll("*")) {
-      if (el.children.length || el.closest(skip)) continue; // leaf elements only, outside site chrome
-      const text = (el.textContent || "").replace(/\s+/g, " ").trim();
-      if (text) out.push(...text.split(/(?<=[.!?])\s+|\n+/).map((x) => x.trim()).filter(Boolean));
+    for (const l of lines.map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean)) {
+      if (out.length && RE_ONLY_PRICE.test(plain(l))) out[out.length - 1] += ` ${l}`;
+      else out.push(l);
     }
     return out;
   }
+
   function chargeNotice() {
-    const line = pageSentences().find(isChargeSentence);
-    return line ? line.slice(0, 200) : null;
+    const lines = pageLines().map((l) => l.split(/(?<=[.!?;])(?<!^non-?refundable\.)\s+/i));
+    for (const l of lines) {
+      const i = l.findIndex((s, k) => isChargeSentence(s, l[k - 1]));
+      if (i >= 0) return l[i].slice(0, 200);
+    }
+    if (!document.querySelector(SEL_CARD)) return null;
+    const all = lines.flat();
+    const explained = all.some((s) => RE_HOLD.test(plain(s)) || plain(s).search(REASSURANCE) >= 0);
+    const amount = all.find((s) => new RegExp(PRICE).test(plain(s)) && !/\band (?:under|over)\b/.test(plain(s)));
+    return amount && !explained ? `card form with an unexplained amount: ${amount}`.slice(0, 200) : null;
   }
 
   // OpenTable often moves between booking steps without a full page load (client-side routing), so
@@ -336,10 +439,11 @@
                                  `don't match ${JSON.stringify(p.restaurants)} - not booking, skipping` });
       return bot.skip();
     }
-    // Prepaid / deposit / ticketed: never press Complete; hand the link back (book mode only, so a
-    // rehearsal still completes and the alert/log shows the notice).
-    if (charge && bot.mode === "book") {
-      return bot.failed(`this booking may charge you now (${JSON.stringify(charge)}) - not booked automatically, ` +
+    // Never press Complete on a form that charges now; hand the link back (book mode only: a rehearsal
+    // still completes, and the log shows the notice). Read again: a total can render late.
+    const notice = chargeNotice() || charge;
+    if (notice && bot.mode === "book") {
+      return bot.failed(`this booking may charge you now (${JSON.stringify(notice)}) - not booked automatically, ` +
                         "finish by hand if you want it");
     }
     if (bot.mode === "rehearse") return bot.rehearsed();
