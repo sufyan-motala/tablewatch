@@ -36,18 +36,24 @@ async function run(html, { mode = "book", onEvent, onConfirming, wrap = (form) =
   return r;
 }
 
-const blocks = (html) => test(`blocks: ${html}`, async () => {
+// opentable.ca writes "CA$190.00": every page with a "$190" is also run that way, with the same result.
+const eachCurrency = (check) => (html) => {
+  check(html);
+  const ca = html.replace(/(?<![a-z$])\$(?=\d)/gi, "CA$$");
+  if (ca !== html) check(ca);
+};
+const blocks = eachCurrency((html) => test(`blocks: ${html}`, async () => {
   const r = await run(html);
   assert.equal(r.clicks, 0);
   assert.match(r.outcome, /may charge you now/);
   assert.ok(r.charge);
-});
-const books = (html) => test(`books: ${html}`, async () => {
+}));
+const books = eachCurrency((html) => test(`books: ${html}`, async () => {
   const r = await run(html);
   assert.equal(r.charge, null);
   assert.equal(r.clicks, 1);
   assert.equal(r.outcome, "booked");
-});
+}));
 
 // ---------------------------------------------------------------- money moves now
 [
@@ -426,6 +432,11 @@ for (const label of ["Pay and complete reservation", "Pay", "Submit payment", "P
   });
 }
 
+["<button type='button'>Pay $190.00</button>", "Pay US$190.00", "Pay A$190.00", "We require A$25 per person to hold your table",
+  // a balance due
+  "Balance due: $190", "Balance due $190.00", "<div>Balance due</div><div>$190.00</div>",
+].forEach(blocks);
+
 // A card form next to an amount nobody explains can't be told from a payment form.
 blocks(`${CARD}<p>$50.00</p>`);
 blocks(`${CARD}<div>Card number</div><div>$50 per person</div>`);
@@ -771,6 +782,9 @@ for (const other of [
   `${CARD}<p>Tasting menu $95 per person</p><p>Cancellation fee may apply</p>`,
   `${CARD}<p>Menu price: $95</p><p>A $25 no-show fee applies.</p>`,
   `${CARD}<p>Price: $31 to $50</p><p>Cancellation fee may apply</p>`,
+  `${CARD}<p>Save A$10 with points</p>`,
+  "Balance due: $0.00",
+  "No-show fee due: $25",
   `${CARD}<p>Price: $95 per person</p><p>You will only be charged if you no-show.</p>`,
   // no tickets
   "No tickets required",

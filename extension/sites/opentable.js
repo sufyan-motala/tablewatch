@@ -266,7 +266,8 @@
   const rx = (parts, flags) => new RegExp(parts.map((p) => p.source || p).join("|"), flags);
   const ZERO = String.raw`(?:[a-z]{0,3}[$€£]\s?0+(?:[.,]0+)?(?![.,]?\d)|(?<![\d.,])0+(?:[.,]0+)?\s?[$€£])`;
   const NUM = String.raw`(?!0+(?:[.,]0+)?(?![.,]?\d))\d[\d.,]*`;
-  const PRICE = String.raw`(?:(?<!\$)[$€£]\s?${NUM}|\b(?:cad|usd|aud|gbp|eur)\s?${NUM}|(?<![\d.,])${NUM}\s?(?:[$€£]|(?:cad|usd|aud|gbp|eur|dollars|euros)\b))`;
+  // "$190", and with the country before it as opentable.ca writes it: "CA$190.00", "US$95", "A$50".
+  const PRICE = String.raw`(?:(?:\b(?:(?:cad?|usd?|aud?|nzd?)\s?|[ac]))?(?<!\$)[$€£]\s?${NUM}|\b(?:cad|usd|aud|gbp|eur)\s?${NUM}|(?<![\d.,])${NUM}\s?(?:[$€£]|(?:cad|usd|aud|gbp|eur|dollars|euros)\b))`;
   const NOW = String.raw`(?:today|now|immediately|right away|up ?front|in advance|in full|(?:at|upon|on|when|once|after) (?:the )?(?:time of )?(?:you )?(?:booking|reservation|reserving|purchase|checkout|confirmation|completion|book|reserve|confirm|complete|submit|(?:completing|confirming|submitting)(?! (?:your|the) (?:meal|visit|dinner)))\b|aujourd'hui|maintenant|immediatement|d'avance|a l'avance|(?:au moment de|lors de|a) (?:la |votre )?(?:reservation|confirmation))`;
   const AT_BOOKING = String.raw`(?:at|upon|on) (?:the )?(?:time of )?(?:booking|reservation|purchase|checkout)\b`;
   const TO_BOOK = String.raw`(?:to|in order to|pour) (?:reserve|book|secure|confirm|complete|hold|guarantee|reserver|confirmer|garantir)`;
@@ -375,6 +376,8 @@
     String.raw`\b(?:non-? ?|not )(?:refundable|remboursable)\b.{0,60}${PRICE}|${PRICE}.{0,60}\b(?:non-? ?|not )(?:refundable|remboursable)\b`,
     String.raw`\b(?:sub)?total\b.{0,25}${PRICE}|^amount\b.{0,25}${PRICE}`,
     String.raw`^(?:[a-z]+ ){0,2}(?:payments?|paiements?)(?: (?:amount|of|de))? ?[:-]? ?[a-z]{0,3}${PRICE}`,
+    // "Balance due: $190"
+    String.raw`\b(?:due|payable)(?: ?[:-]| is)? ?${PRICE}`,
     String.raw`${PRICE}(?: for \d+(?: [a-z]+)?)?,? ?\(?(?:(?:cad|usd|in|au|grand) )*total\b`,
     String.raw`${PRICE}.{0,60}\b${TAKE}\b|\b${TAKE} (?:an? )?${PRICE}(?! off\b)|(?<!\b(?:no|any) )\b${COST}\b.{0,40}\b${TAKE} from\b`,
     // "$50 will be applied to your card", not "a $50 hold will be applied ..."
@@ -566,7 +569,7 @@
   // A hold that says when the card is charged or held, not just that some fee exists.
   const RE_WHEN_CHARGED = new RegExp(String.raw`\b(?!charge\b)${CHARGED}\b|\bhold\b|\bpre-?authori[sz]`);
   // "Price: $190", "$190 for 2 guests"; not "Menu price", nor a restaurant's price range ("Price: $31 to $50").
-  const RE_CHECKOUT_PRICE = new RegExp(String.raw`^(?:(?!menu\b)[a-z]+ ){0,2}(?:price|cost|amount)\b(?! range)[^$€£\d]{0,25}${PRICE}(?![\d.,]*\d| ?(?:to|-|–) ?[$€£\d])|^[a-z]{0,3}${PRICE}(?: for \d+(?: [a-z]+)?)?$`);
+  const RE_CHECKOUT_PRICE = new RegExp(String.raw`^(?:(?!menu\b)[a-z]+ ){0,2}(?:price|cost|amount)\b(?! range)[^$€£\d]{0,25}${PRICE}(?![\d.,]*\d| ?(?:to|-|–) ?[a-z]{0,3}[$€£\d])|^[a-z]{0,3}${PRICE}(?: for \d+(?: [a-z]+)?)?$`);
   const chargeNotice = () => noticeIn(pageLines(true)) || noticeIn(pageLines(false));
   function noticeIn(page) {
     const lines = page.map(sentences);
