@@ -11,9 +11,9 @@ const FORM = window.document.body.innerHTML;
 const CARD = "<input autocomplete='cc-number'>";
 
 // One run over a fresh copy of the form with `html` added; `onEvent` can change the page mid-booking.
-async function run(html, { mode = "book", onEvent } = {}) {
+async function run(html, { mode = "book", onEvent, wrap = (form) => form } = {}) {
   const { document } = window;
-  document.body.innerHTML = FORM;
+  document.body.innerHTML = wrap(FORM);
   document.body.insertAdjacentHTML("beforeend", html.startsWith("<") ? html : `<p>${html}</p>`);
   const r = { clicks: 0, outcome: null, charge: undefined };
   document.querySelector(COMPLETE).addEventListener("click", () => {
@@ -210,6 +210,33 @@ const books = (html) => test(`books: ${html}`, async () => {
   "$25 per person will be deducted from your card.",
   "Your card will be charged $50 per person, and will be credited to your bill.",
   "Not free: $50 is charged now.",
+  // collected / taken
+  "$95 per person will be collected at booking.",
+  "The restaurant collects $50 per person at booking.",
+  "The full cost of the menu is taken from your card at the time of booking.",
+  "$95 per person will be collected.",
+  "A $25 no-show fee applies and $95 per person is collected at booking.",
+  // only the site's own header and footer are skipped
+  "<div role='dialog'><footer>Total due today $190</footer></div>",
+  "<div><div><header>Total due today $190</header></div></div>",
+  // a total apart from its amount
+  "<div>Total</div><div>(2 guests)</div><div>$190.00</div>",
+  "<div>Total</div><div>CA$190.00 incl. tax</div>",
+  "<div>Total</div><div><span>$</span><span>190</span><span>.00</span></div>",
+  // other wordings
+  "Non-refundable booking. $95 per person.",
+  "Booking requires payment.",
+  "Advance payment of $50",
+  "Upfront cost: $50 per person",
+  "Order summary: 2 x Chef's Counter $190.00",
+  "<button type='button'>Purchase</button>",
+  // "in advance", "in full" and "p.m." must not excuse a real charge
+  "Your card will be charged $50 in advance.",
+  "Full payment is taken 3 days in advance.",
+  "You will be charged in full even if you cancel.",
+  "Your card will be charged in full, non-refundable if you cancel.",
+  "Cancel before 5 p.m. You will be charged $95 per person.",
+  "Cancellations are non-refundable. $95 is charged.",
 ].forEach(blocks);
 
 // A card form next to an amount nobody explains can't be told from a payment form.
@@ -380,7 +407,27 @@ blocks(`${CARD}<div>Card number</div><div>$50 per person</div>`);
   "Points will be added after your visit.",
   "Get a $20 reward after 2 bookings",
   "Your card is not charged at booking",
+  // notice given "N hours in advance", "in full" for a no-show, "p.m." mid-sentence
+  "Your card will be charged $25 per person for cancellations made less than 24 hours in advance.",
+  "A $25 per person fee is charged for no-shows and cancellations made less than 48 hours in advance.",
+  "$25 per person will be charged for reservations not cancelled 24 hours in advance.",
+  "No-shows will be charged the menu price in full.",
+  "If you cancel after 7:00 p.m. on Dec 19 you will be charged $50 per person",
+  "If you cancel after 7:00 P.M. EST you will be charged $50 per person",
+  // near the wordings that block
+  "If you no-show, $25 per person will be collected.",
+  "The $95 menu price is not collected at booking.",
+  "No upfront costs.",
+  "<div><span>$</span><span>0</span><span>.00</span> due today</div>",
 ].forEach(books);
+
+// The site's header and footer usually sit in one wrapper around the whole page.
+test("books: site chrome inside the app's root element", async () => {
+  const r = await run("", { wrap: (form) => `<div id="root"><div><header>Deposit required</header>${form}` +
+    "<footer>Tickets are prepaid</footer></div></div><script></script>" });
+  assert.equal(r.charge, null);
+  assert.equal(r.clicks, 1);
+});
 
 // ---------------------------------------------------------------- when it is checked
 test("a charge line that appears while the booking step is being reported still stops the click", async () => {

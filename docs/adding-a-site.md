@@ -118,6 +118,7 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 - **Don't auto-book a form that charges now.** In `book` mode, read the form right before the final click and
   `bot.failed(...)` if it mentions a deposit, prepayment, tickets or a charge (see `chargeNotice()` in
   `opentable.js`). Reassurance ("no deposit required") only cancels itself, never the rest of its sentence.
+  Skip only the site's own top-level header and footer; one inside a dialog or the form can hold the total.
   A card form alone, or a fee only for no-shows / late cancellations, is a normal hold and must still book.
 - **Don't add speed.** Pace is set centrally (`poll_interval_seconds` ≥ 30); don't add extra page loads
   or retries.

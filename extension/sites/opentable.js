@@ -271,6 +271,10 @@
   const CHARGED = String.raw`(?:charged?|billed|debited|deducted|debitee?s?|facturee?s?|prelevee?s?)`;
   const ACOMPTE = String.raw`(?:acomptes?|arrhes|depots?|pre-?paiements?|paiements?|frais|montants?)`;
 
+  const COST = String.raw`(?:costs?|prices?|fees?|amounts?|sum|value)`;
+  const TAKE = String.raw`(?:collect(?:s|ed|ing)?|tak(?:es?|en|ing))`;
+  const NO_CLAUSE = String.raw`(?:(?!\b(?:if|unless|when|once|cancel)\b).)`;
+
   const REASSURANCE = rx([
     // "no deposit or prepayment required today" (but not "no deposit, no reservation")
     String.raw`\b(?:no|zero) ${MONEY}(?:(?:,| or| and| nor)+ (?:no )?${MONEY})*(?!,? no )(?: (?:is|are|will be))?(?: (?:required|needed|necessary|due|taken|collected|made))?(?: ${NOW})?`,
@@ -279,7 +283,7 @@
     // "a deposit is not required"
     String.raw`\b(?:an? |any )?${MONEY} (?:is|are|will)(?: not|n't| never)(?: be)? (?:required|needed|necessary|taken|collected|due)(?: ${NOW})?`,
     // "will not be charged today" (but not "not be charged more than", nor "until you complete ...")
-    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited)\b(?! (?:more than|until|before))(?: (?:a |any |your )?(?:card|anything|booking fee|fee))?(?: ${NOW})?`,
+    String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited|collected|taken)\b(?! (?:more than|until|before))(?: (?:a |any |your )?(?:card|anything|booking fee|fee))?(?: ${NOW})?`,
     String.raw`(?:\bnot|n't|\bnever) (?:charge|bill|debit|require|need|take|collect|ask for)\b(?! more than)(?: (?:an?|any|your))?(?: (?:card|${MONEY}(?: or (?:an? )?${MONEY})*))?(?: ${NOW})?`,
     String.raw`\bnot required to (?:pay|leave|make) (?:an? |any )?${MONEY}`,
     String.raw`\bnot an? (?:prepaid|pre-paid|ticketed|deposit|pre-?payment|payment|charge)\b`,
@@ -303,6 +307,11 @@
     String.raw`\b(?:pay|paid|payable) (?:${PRICE} )?${NOW}|\bpa(?:y|id) online\b|${PRICE} (?:per (?:person|guest) )?payment\b|\bpay(?:ment)? (?:and|&) (?:book|reserve|confirm)|\b(?:complete|confirm|finish|proceed)\b(?: to| and| &| with| your| the)* (?:pay|payment|purchase)\b`,
     String.raw`\b(?:payments?|full amount|total|balance)\b.{0,30}\b(?:required|needed|due|taken|collected|processed|made)\b.{0,20}?(?:${NOW}|${TO_BOOK})`,
     String.raw`${PRICE}.{0,60}\b(?:required|needed) ${TO_BOOK}`,
+    // "$95 / the full cost is collected at booking", "we take $50 at booking"
+    String.raw`(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}\b${TAKE}\b${NO_CLAUSE}{0,40}?(?<![a-z])${NOW}`,
+    String.raw`\b${TAKE}\b${NO_CLAUSE}{0,40}?(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}?(?<![a-z])${NOW}`,
+    String.raw`(?<!\b(?:no|any|zero|without|or) )\b(?:advance|up[- ]?front) (?:payments?|${COST}|charges?)\b`,
+    String.raw`^(?:purchase|buy)(?: now)?$`,
     String.raw`\bdeposits?\b|\bpre-?pa(?:y|ys|id|ying|yments?)\b`,
     String.raw`\b(?:buy|purchase|select|choose|reserve|book|requires?|required|your) tickets?\b|\btickets? (?:are |is )?(?:required|non-?refundable|sold|purchased|charged)\b|\bticketed\b|\btickets?\b.{0,40}${PRICE}|${PRICE}.{0,40}\btickets?\b`,
     // French
@@ -317,6 +326,8 @@
     String.raw`${PRICE}.{0,40}\b(?:fee|charge) ${TO_BOOK}`,
     String.raw`\b(?:non-? ?|not )(?:refundable|remboursable)\b.{0,60}${PRICE}|${PRICE}.{0,60}\b(?:non-? ?|not )(?:refundable|remboursable)\b`,
     String.raw`\b(?:sub)?total\b.{0,25}${PRICE}|^amount\b.{0,25}${PRICE}`,
+    String.raw`${PRICE}.{0,60}\b${TAKE}\b|\b${TAKE} (?:an? )?${PRICE}(?! off\b)|(?<!\b(?:no|any) )\b${COST}\b.{0,40}\b${TAKE} from\b`,
+    String.raw`\brequires? (?:an? |full |immediate )*payment\b|\border summary\b.{0,80}${PRICE}|\b\d+ ?[x×] .{1,60}${PRICE}`,
     String.raw`\b\d+ ?[x×] ?(?:[a-z]{0,2})${PRICE}|${PRICE} ?[x×] ?\d`,
   ]);
 
@@ -338,9 +349,18 @@
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
   const RE_AFTER_THAT = /^(?:after (?:that|this|then)|otherwise|thereafter)\b/;  // "Cancel by noon. After that, ..."
 
+  // Hold wording that only looks like "now": notice given ("cancelled less than 24 hours in advance"), and "charged in
+  // full" for a no-show (unless a refund is mentioned: then it was taken first).
+  const RE_NOTICE = new RegExp(String.raw`(\b${NO_SHOW}\b(?:(?!\b(?:charg|bill|pay|paid|tak|collect)).){0,50}?\b(?:hours?|hrs?|days?|weeks?)) in advance\b`, "g");
+  const RE_IN_FULL = new RegExp(String.raw`(\b${CHARGED}\b.{0,60}?) in full\b`, "g");
+  function dropHoldTiming(s) {
+    const t = s.replace(RE_NOTICE, "$1 ~");
+    return RE_HOLD.test(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
+  }
+
   // What the sentence still says about a charge once the reassurance is gone.
   function isChargeSentence(sentence, previous) {
-    const s = plain(sentence).replace(REASSURANCE, " ~ ");
+    const s = dropHoldTiming(plain(sentence).replace(REASSURANCE, " ~ "));
     if (RE_CHARGE_NOW.test(s)) return true;
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
     const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|you|we) )/)[0];
@@ -351,18 +371,31 @@
   }
 
   // The page's text as displayed lines: inline tags are joined ("Total due: <b>$85</b>"), blocks and <br>
-  // split. A line that is only an amount belongs to the label before it. The site's own header, nav
-  // and footer are left out, but not a header or footer inside the form.
+  // split. A line that is only an amount belongs to the label before it, and so does what follows a bare
+  // "Total". The site's own header, nav and footer are left out: only those at the top of the page, not in
+  // a dialog, the form or some other block, where they may hold the total.
   const INLINE = /^(?:a|abbr|b|bdi|em|font|i|label|mark|s|small|span|strong|sub|sup|time|u)$/i;
   const CHROME = "header, nav, footer, [role='banner'], [role='navigation'], [role='contentinfo']";
   const RE_ONLY_PRICE = new RegExp(`^[a-z]{0,3}(?:${PRICE}|${ZERO})(?: ?(?:cad|usd))?$`);
+  const RE_TOTAL_LABEL = /^(?:[a-z]+ )?(?:sub)?total\b[^$€£]{0,25}$/;
+  const RE_AFTER_TOTAL = new RegExp(`^(?:\\(|\\d+ [a-z]+$|[a-z]{0,3} ?${PRICE})`);
+  const IN_CONTENT = "main, form, article, section, dialog, [role='main'], [role='dialog'], [role='alertdialog'], [aria-modal='true']";
+  function isSiteChrome(el) {
+    if (!el.matches(CHROME) || el.parentElement.closest(IN_CONTENT)) return false;
+    // Up to <body>, only wrappers around the whole page (<div id="root">).
+    for (let up = el.parentElement; up !== document.body; up = up.parentElement) {
+      if ([...up.parentElement.children].some((c) => c !== up && !/^(?:script|style|noscript|template|link)$/i.test(c.tagName) &&
+        c.textContent.trim())) return false;
+    }
+    return true;
+  }
   function pageLines() {
     const lines = [""];
     const walk = (node) => {
       for (const n of node.childNodes) {
         if (n.nodeType === 3) lines[lines.length - 1] += `${n.nodeValue} `;
         if (n.nodeType !== 1 || /^(?:script|style|noscript|template)$/i.test(n.tagName)) continue;
-        if (n.matches(CHROME) && !n.parentElement.closest("main, form, article, section")) continue;
+        if (isSiteChrome(n)) continue;
         const block = !INLINE.test(n.tagName);
         if (block) lines.push("");
         walk(n);
@@ -370,19 +403,31 @@
       }
     };
     walk(document.body);
+    // An amount built from several elements ("$", "190", ".00") is put back together.
+    const tidy = (x) => x.replace(/\s+/g, " ").replace(/([$€£]) (?=\d)/g, "$1").replace(/(\d) (?=[.,]\d)/g, "$1").trim();
     const out = [];
-    for (const l of lines.map((x) => x.replace(/\s+/g, " ").trim()).filter(Boolean)) {
-      if (out.length && RE_ONLY_PRICE.test(plain(l))) out[out.length - 1] += ` ${l}`;
+    for (const l of lines.map(tidy).filter(Boolean)) {
+      const last = out.length ? plain(out[out.length - 1]) : "";
+      if (out.length && (RE_ONLY_PRICE.test(plain(l)) || (RE_TOTAL_LABEL.test(last) && RE_AFTER_TOTAL.test(plain(l))))) out[out.length - 1] += ` ${l}`;
       else out.push(l);
     }
     return out;
   }
 
+  // "p.m." doesn't end a sentence when the next word is lower case or a time zone.
+  const RE_PM = /\b([ap])\.\s?m\.(?=,|\s+(?:[a-z]|(?:[ECMP][SD]?T|GMT|BST)\b))/g;
+  const RE_PM_UPPER = /\b([AP])\.\s?M\.(?=,|\s+(?:[a-z]|(?:[ECMP][SD]?T|GMT|BST)\b))/g;
+  const sentences = (line) => line.replace(RE_PM, "$1m").replace(RE_PM_UPPER, "$1M").split(/(?<=[.!?;])\s+/);
+
   function chargeNotice() {
-    const lines = pageLines().map((l) => l.split(/(?<=[.!?;])(?<!^non-?refundable\.)\s+/i));
+    const lines = pageLines().map(sentences);
     for (const l of lines) {
-      const i = l.findIndex((s, k) => isChargeSentence(s, l[k - 1]));
-      if (i >= 0) return l[i].slice(0, 200);
+      for (const [k, s] of l.entries()) {
+        if (isChargeSentence(s, l[k - 1])) return s.slice(0, 200);
+        // "Non-refundable booking. $95 per person.": the amount explains the sentence before it.
+        const pair = k && /\bnon-? ?refundable(?: \w+)?\.$/i.test(l[k - 1]) && /^\S{0,3}[$€£\d]/.test(s) ? `${l[k - 1]} ${s}` : null;
+        if (pair && isChargeSentence(pair)) return pair.slice(0, 200);
+      }
     }
     if (!document.querySelector(SEL_CARD)) return null;
     const all = lines.flat();
