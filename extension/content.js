@@ -202,7 +202,7 @@
       // The server doesn't know yet about a booking still in st.unsent: never check that target again.
       // Dates with a failed slot go last: their other slots may fail the same way, and each failure holds the
       // target for an hour, on every date.
-      st.plan.checks = TW.failedLast(TW.withoutBooked(st.plan.checks, st.unsent), st.tried);
+      st.plan.checks = TW.failedLast(TW.withoutBooked(st.plan.checks, st.unsent), st.failedDates);
     } catch (e) {
       if (replaced()) return;
       console.error("[tablewatch] /plan failed:", e);
@@ -306,8 +306,7 @@
 
   // The hold ended during this round, after it kept another date's slot from being booked: a date with a failed
   // slot waits for the next round, which gives that other date the first try.
-  const waitsForOtherDate = (c) => Object.entries((st.tried || {})[c.target] || {})
-    .some(([when, t]) => t.failed && when.slice(0, 10) === c.date) &&
+  const waitsForOtherDate = (c) => !!((st.failedDates || {})[c.target] || {})[c.date] &&
     st.plan.checks.some((o) => o.held && o.target === c.target);
 
   // Slots that couldn't be booked, kept in st.tried as { target: { when: { at, failed } } }.
@@ -315,10 +314,15 @@
   // offered, and other acceptable ones never tried. A skip counts for an hour: the cause may have been temporary.
   // `failed` (the user got an alert) counts for as long as the slot is offered: the target is held for an
   // hour (heldForUser), so an hour's mark would be gone just when it's needed.
+  // st.failedDates, { target: { date: at } }, has each date's last failure. Kept when the slot goes: one that's
+  // missing at a look now and then would put its date first again after each hold, fail, and renew the hold.
   const TRIED_MS = 60 * 60 * 1000;
   function markTried(p, failed = false) {
     st.tried = st.tried || {};
     st.tried[p.target] = { ...st.tried[p.target], [p.slot]: { at: Date.now(), failed } };
+    if (!failed) return;
+    st.failedDates = st.failedDates || {};
+    st.failedDates[p.target] = { ...st.failedDates[p.target], [p.slot.slice(0, 10)]: Date.now() };
   }
   // A slot no longer offered was taken: if it comes back, it's a new chance.
   function forgetTried(c, offered) {

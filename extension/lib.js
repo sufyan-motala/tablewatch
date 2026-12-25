@@ -56,10 +56,9 @@ const TW = {
     const at = (s) => (tried[s.when] || { at: 0 }).at;
     return [...slots].sort((a, b) => at(a) - at(b));  // stable: untried slots keep their order
   },
-  // `checks` with the dates that have a failed slot last, longest ago first. `tried`: { target: { when: { at, failed } } }.
-  failedLast(checks, tried = {}) {
-    const at = (c) => Math.max(0, ...Object.entries(tried[c.target] || {})
-      .filter(([when, t]) => t.failed && when.slice(0, 10) === c.date).map(([, t]) => t.at));
+  // `checks` with the dates where a slot failed last, longest ago first. `failedDates`: { target: { date: epoch ms } }.
+  failedLast(checks, failedDates = {}) {
+    const at = (c) => (failedDates[c.target] || {})[c.date] || 0;
     return [...checks].sort((a, b) => at(a) - at(b));  // stable: the others keep their order
   },
   // For comparing names: lowercase ASCII words (accents dropped, so "Rôtisserie" -> "rotisserie").

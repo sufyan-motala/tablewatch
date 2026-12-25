@@ -29,13 +29,16 @@ function setup(ctx) {
                  checks: [checkOf("2026-12-20")] };
   const s = { down: false, timeout: false, refused: [] };
   const events = [], alerted = new Set();
-  // As server.py: one "Book manually" alert per slot, and the answer says whether this event raised it.
+  // As server.py: one "Book manually" alert per slot while it's offered, and the answer says whether this event raised it.
   const failedAnswer = ({ slot }) => { const first = !alerted.has(slot); alerted.add(slot); return { ok: true, alerted: first }; };
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, plan, idx: 0, expect: 0, origin: ORIGIN, unsent: [] } } },
     tabs: [{ id: 1, url: PAGE }],
     server: (p, body) => { if (s.down) { s.refused.push(body); throw s.timeout ? new DOMException("timed out", "TimeoutError") : new Error("server down"); }
       if (p === "/event") events.push(body);
+      if (body && body.type === "check" && !body.broken) {
+        for (const a of alerted) if (a.startsWith(body.date) && !(body.container_found && body.acceptable.includes(a))) alerted.delete(a);
+      }
       return p === "/plan" ? plan : body && body.type === "failed" ? failedAnswer(body) : { ok: true }; },
   });
   const st = () => world.store.bot.st;
@@ -95,7 +98,8 @@ function setup(ctx) {
   let reported = 0;
   const count = (type) => events.filter((e) => e.type === type).length;
   const hourLater = () => { for (const e of world.store.manual) e.at -= 61 * 60 * 1000;
-                            for (const t of Object.values(st().tried || {})) for (const e of Object.values(t)) e.at -= 61 * 60 * 1000; };
+                            for (const t of Object.values(st().tried || {})) for (const e of Object.values(t)) e.at -= 61 * 60 * 1000;
+                            for (const t of Object.values(st().failedDates || {})) for (const d of Object.keys(t)) t[d] -= 61 * 60 * 1000; };
   return Object.assign(s, { hourLater, look, wrongRestaurant, noSeating, failedReport, open, events, count, st, world, plan });
 }
 
@@ -258,6 +262,46 @@ test("a hold that ends between two dates of a round: the failed date still lets 
   await s.noSeating();
   assert.equal(await round(s, BAR_ONLY, (date) => { if (date === "2026-12-20") s.hourLater(); }), null);
   assert.equal(await round(s, BAR_ONLY), "2026-12-21 19:00");
+});
+
+// A slot missing at one look (taken for a moment, or the page loaded slowly) is a new chance for the slot, and
+// alerts again. That must not put its date first again: each failure would renew the hold, and the good date never get a try.
+const BLINK = { ...BAR_ONLY, "2026-12-20": [] };
+test("the failed date stays last when its slot was gone for a look during the hold", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 19:00");
+  await s.noSeating();
+  assert.equal(await round(s, BLINK), null, "held");
+  assert.equal(await round(s, BAR_ONLY), null, "still held");
+  s.hourLater();
+  assert.equal(await round(s, BAR_ONLY), "2026-12-21 19:00");
+  assert.equal(s.count("failed"), 1, "one alert, one hold");
+});
+
+test("a hold that ends during a round: the failed date also waits if its slot was gone for a look", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 19:00");
+  await s.noSeating();
+  assert.equal(await round(s, BLINK), null, "held");
+  assert.equal(await round(s, BAR_ONLY, (date) => { if (date === "2026-12-20") s.hourLater(); }), null);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-21 19:00");
+});
+
+test("dates that keep failing and blinking take turns", async (ctx) => {
+  const s = setup(ctx);
+  for (const want of ["2026-12-20 19:00", "2026-12-21 19:00", "2026-12-20 19:00", "2026-12-21 19:00"]) {
+    assert.equal(await round(s, BAR_ONLY), want);
+    await s.noSeating();
+    assert.equal(await round(s, { "2026-12-20": [], "2026-12-21": [] }), null);
+    s.hourLater();
+  }
+});
+
+test("a skipped slot (no alert) doesn't put its date last", async (ctx) => {
+  const s = setup(ctx);
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 19:00");
+  await s.wrongRestaurant();
+  assert.equal(await round(s, BAR_ONLY), "2026-12-20 18:30");
 });
 
 test("the failed date's other slots are tried in the same round if the other date has none", async (ctx) => {
