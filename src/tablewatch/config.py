@@ -65,6 +65,8 @@ def _parse_time(value) -> time:
     if not isinstance(value, str):
         raise ValueError(f"bad time {value!r}, expected HH:MM")
     try:
+        if not re.fullmatch(r"\d{1,2}:\d\d", value):  # strptime reads 19:3, probably 19:30 cut short, as 19:03
+            raise ValueError
         return datetime.strptime(value, "%H:%M").time()
     except ValueError:
         raise ValueError(f"bad time {value!r}, expected HH:MM") from None

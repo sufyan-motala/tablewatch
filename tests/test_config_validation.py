@@ -40,6 +40,8 @@ CASES = [
     (_t("latest: 1930"), ["latest", "got 1930", 'like "19:30"']),
     (_t("latest: 1170"), ["latest", "got 1170", 'as "HH:MM"']),
     (_t("earliest: 0730"), ["earliest", "'0730'", "expected HH:MM"]),
+    (_t("earliest: 19:3"), ["earliest", "'19:3'", "expected HH:MM"]),
+    (_t("earliest: '19:3'"), ["earliest", "'19:3'", "expected HH:MM"]),
     (_t("earliest: 0"), ["earliest", "got 0", 'like "00:00"']),
     (_t("earliest: -5"), ["earliest", "got -5", 'as "HH:MM"']),
     (_t("latest: 59"), ["latest", "got 59", 'as "HH:MM"']),
