@@ -267,7 +267,7 @@
   const ZERO = String.raw`(?:[a-z]{0,3}[$€£]\s?0+(?:[.,]0+)?(?![.,]?\d)|(?<![\d.,])0+(?:[.,]0+)?\s?[$€£])`;
   const NUM = String.raw`(?!0+(?:[.,]0+)?(?![.,]?\d))\d[\d.,]*`;
   const PRICE = String.raw`(?:(?<!\$)[$€£]\s?${NUM}|\b(?:cad|usd|aud|gbp|eur)\s?${NUM}|(?<![\d.,])${NUM}\s?(?:[$€£]|(?:cad|usd|aud|gbp|eur|dollars|euros)\b))`;
-  const NOW = String.raw`(?:today|now|immediately|right away|up ?front|in advance|in full|(?:at|upon|on|when|once|after) (?:the )?(?:time of )?(?:you )?(?:booking|reservation|reserving|purchase|checkout|confirmation|completion|book|reserve|confirm|complete|submit)\b|aujourd'hui|maintenant|immediatement|d'avance|a l'avance|(?:au moment de|lors de|a) (?:la |votre )?(?:reservation|confirmation))`;
+  const NOW = String.raw`(?:today|now|immediately|right away|up ?front|in advance|in full|(?:at|upon|on|when|once|after) (?:the )?(?:time of )?(?:you )?(?:booking|reservation|reserving|purchase|checkout|confirmation|completion|book|reserve|confirm|complete|submit|(?:completing|confirming|submitting)(?! (?:your|the) (?:meal|visit|dinner)))\b|aujourd'hui|maintenant|immediatement|d'avance|a l'avance|(?:au moment de|lors de|a) (?:la |votre )?(?:reservation|confirmation))`;
   const AT_BOOKING = String.raw`(?:at|upon|on) (?:the )?(?:time of )?(?:booking|reservation|purchase|checkout)\b`;
   const TO_BOOK = String.raw`(?:to|in order to|pour) (?:reserve|book|secure|confirm|complete|hold|guarantee|reserver|confirmer|garantir)`;
   const MONEY = String.raw`(?:advance |full |partial |up ?front |immediate )?(?:deposits?|pre-?payments?|payments?|charges?)`;
@@ -311,6 +311,9 @@
   // also cuts wording that says nothing about the booking's price: "Payment method", "Booking fee: $0.00",
   // "you won't be charged a booking fee", "cancel free of charge".
   const NOT_NOUN = String.raw`\b(?! (?:methods?|details|information|cards?|options?)\b)`;
+  // "You won't be charged if you need to cancel" is about cancelling: it explains no amount, and is no hold either.
+  const RE_FREE_CANCEL = new RegExp(String.raw`(?:(?:\bnot|n't|\bnever) (?:be )?(?:charged?|billed?|debit(?:ed)?)|\b(?:no|zero) (?:${MONEY}|fees?|penalty)|\bnothing (?:is |will be )?(?:due|charged|taken))\b` +
+    String.raw`(?: (?!(?:only|but|unless|until|if|when)\b)[a-z]+){0,3} (?:if|when|should|for)(?: (?!(?:only|but|and|unless|until|not)\b)[a-z]+){0,5}? cancel\w*`, "g");
   const NOT_FEE = String.raw`\b(?! more than| twice| again| ${UNTIL})(?!(?: [a-z-]+){0,3} (?:fees?|tax(?:es)?|gratuity|corkage|extra)\b)`;
   const PREPAY = String.raw`(?:acomptes?|arrhes|depots?|pre-?paiements?|paiements?|montants?)`;
   const NOT_CHARGED = rx([
@@ -350,6 +353,7 @@
     String.raw`\bpayments? ${NOW}(?! of (?:your|the) (?:meal|visit|dinner))`,
     String.raw`${PRICE}(?: per (?:person|guest))? ${AT_BOOKING}|^${AT_BOOKING} ?[:-]? ?[a-z]{0,3}${PRICE}`,
     String.raw`${PRICE}.{0,60}\b(?:required|needed) ${TO_BOOK}`,
+    String.raw`\bcard (?:is|will be|gets) processed ${NOW}`,
     // "$95 / the full cost is collected at booking", "we take $50 at booking"
     String.raw`(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}\b${TAKE}\b${NO_CLAUSE}{0,40}?(?<![a-z])${NOW}`,
     String.raw`\b${TAKE}\b${NO_CLAUSE}{0,40}?(?:${PRICE}|(?<!\b(?:no|any) )\b${COST}\b)${NO_CLAUSE}{0,60}?(?<![a-z])${NOW}`,
@@ -441,8 +445,8 @@
   const hasPlus = (s) => RE_PLUS.test(new RegExp(PRICE).test(s) ? s : s.replace(RE_NOT_PLUS, " ~ "));
   // "Free cancellation until 5pm. After that, a $25 fee will be charged.", in one sentence or two.
   const RE_AFTER_THAT = /^(?:after (?:that|this|then|\d{1,2}(?::\d\d)? ?[ap]m)|otherwise|thereafter)\b/;
-  // Also "24 hours notice of cancellation, otherwise ...".
-  const RE_CANCEL_UNTIL = /(?:\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b|\b\d+[- ](?:hours?|hrs?|days?)'?s? (?:of |advance |prior )?(?:notice\b.{0,20}? (?:of|for|to) (?:an?y? )?cancel\w*|cancell?ation notice)\b)/;
+  // Also "24 hours notice of cancellation, otherwise ..." and "24 hours notice is required, otherwise ...".
+  const RE_CANCEL_UNTIL = /(?:\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b|\b\d+[- ](?:hours?|hrs?|days?)'?s? (?:of |advance |prior )?(?:notice\b.{0,20}? (?:of|for|to) (?:an?y? )?cancel\w*|cancell?ation notice|notice (?:is )?(?:required|needed)(?! (?:to|for|when|before) (?!(?:an?y? )?cancel)))\b)/;
   const RE_CANCEL_THEN = new RegExp(`^(?:(?!${PRICE}|\\b${CHARGED}\\b).)*?${RE_CANCEL_UNTIL.source}.{0,40}\\b(?:after (?:that|this|then|which)|otherwise|thereafter)\\b`);
   const allowsCancelUntil = (s) => RE_CANCEL_UNTIL.test(s.replace(RE_FINAL, " ~ ")) && !RE_MONEY_BACK.test(s);
 
@@ -450,7 +454,10 @@
   // full" for a no-show (unless a refund is mentioned: then it was taken first).
   const RE_NOTICE = new RegExp(String.raw`(\b${NO_SHOW}\b(?:(?!\b(?:charg|bill|pay|paid|tak|collect)).){0,50}?\b(?:hours?|hrs?|days?|weeks?)) in advance\b`, "g");
   const RE_IN_FULL = new RegExp(String.raw`(\b${CHARGED}\b.{0,60}?) in full\b`, "g");
-  function dropHoldTiming(s) {
+  // Which card, not when: "No-shows will be charged $25 per person to the card used at booking".
+  const RE_WHICH_CARD = new RegExp(String.raw`(\bcard (?:(?:that )?you |(?:that )?(?:was|is) )?(?:used|use|provided?|given|give|entered|enter|supplied|saved)) ${AT_BOOKING}`, "g");
+  function dropHoldTiming(sentence) {
+    const s = isHold(sentence) ? sentence.replace(RE_WHICH_CARD, "$1 ~") : sentence;
     const t = s.replace(RE_NOTICE, "$1 ~");
     return isHold(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
   }
@@ -468,8 +475,12 @@
       block.search(RE_FINAL) < 0;
   }
 
+  // "24-hour cancellation policy: $25 per person"
+  const RE_POLICY_AMOUNT = new RegExp(String.raw`^\d+[- ](?:hours?|hrs?|days?) cancell?ation policy ?[:–-] ?[a-z]{0,3}${PRICE}(?: ?(?:per |\/ ?)(?:person|guest))?(?: fee)?\.?$`);
   // Charged only for cancelling late, in this sentence or as the end of the one before it.
-  const isLateCancel = (s, before) => isHold(s) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
+  // ("$95 per person, not charged if you need to cancel" isn't, but "not charged if you cancel in time, otherwise $25" is.)
+  const isLateCancel = (s, before) => isHold(/\b(?:otherwise|thereafter|after (?:that|this|then|which))\b/.test(s) ? s : s.replace(RE_FREE_CANCEL, " ~ ")) ||
+    RE_POLICY_AMOUNT.test(s) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
     (RE_AFTER_THAT.test(s) && (isHold(before) || allowsCancelUntil(before)));
 
   // What the sentence still says about a charge once the reassurance is gone.
@@ -479,7 +490,8 @@
     if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
-    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )/)[0];
+    // Nor does "... and no-shows are charged $25"; not split: "charged $25 for late arrivals and no-shows".
+    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )|(?:,? (?:and|but)|,) (?=(?:no[- ]?shows?|cancell?ations?)\b[^,;]{0,40}? (?:is|are|will|may|can|incurs?|pay) )/)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
       !(isLateCancel(c, before) && !RE_MONEY_BACK.test(c)) &&
       !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)));
@@ -561,7 +573,7 @@
       }
     }
     if (!document.querySelector(SEL_CARD)) return null;
-    const all = lines.flat().map(plain);
+    const all = lines.flat().map((s) => plain(s).replace(RE_FREE_CANCEL, " ~ "));
     if (all.some((s) => NOT_CHARGED.test(s))) return null;
     const holds = all.filter(isHold);
     const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));

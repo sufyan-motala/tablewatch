@@ -368,6 +368,20 @@ const books = (html) => test(`books: ${html}`, async () => {
   "You will be charged $95 per person, changes to party size are not allowed.",
   "Your card will be charged $95 per person, based on your party size.",
   "If you change your party size, we will adjust the $95 per person you are charged and your card will be charged $95.",
+  // a no-show fee after the price of the booking
+  "Your card will be charged $95 per person and no-shows are charged $25",
+  "Your card will be charged $95 per person, and no-shows will be charged $25.",
+  "Your card will be charged $95 per person, no-shows are charged $25.",
+  "Your card will be charged $95 per person and cancellations within 24 hours are charged $25.",
+  // "upon completing"
+  "$95 per person will be processed upon completing your reservation.",
+  "Your payment will be processed upon completing the booking.",
+  "Your card will be charged upon confirming.",
+  "Payment processed upon completing",
+  "Your card will be processed upon completing your reservation.",
+  // "the card used at booking" says which card, not that the booking is free
+  "You will be charged $95 per person to the card used at booking.",
+  "Your card is charged $95 at booking, no-shows are charged to the card used at booking.",
 ].forEach(blocks);
 
 // The final button itself, relabelled.
@@ -415,6 +429,18 @@ blocks(`${CARD}<p>No tickets required</p><p>$95 per person</p>`);
 
 // A late-cancellation amount explains only itself.
 blocks(`${CARD}<p>24 hours notice of cancellation, otherwise your card will be charged $50</p><p>$95 per person</p>`);
+
+// Nor does a cancellation policy's amount or a notice period explain another amount.
+blocks(`${CARD}<p>24-hour cancellation policy: $25 per person</p><p>$95 per person</p>`);
+blocks(`${CARD}<p>24 hours notice is required, otherwise a $25 per person fee applies</p><p>$95 per person</p>`);
+blocks(`${CARD}<p>24 hours notice is required to book, otherwise $95 per person</p>`);
+
+// Free to cancel says nothing about the price.
+for (const s of ["You won't be charged if you need to cancel.", "Your card won't be charged if you cancel.",
+  "We won't charge your card if you need to cancel.", "No charge if you need to cancel.",
+  "You won't be charged a fee should you need to cancel."]) blocks(`${CARD}<p>$95 per person</p><p>${s}</p>`);
+
+blocks(`${CARD}<p>$95 per person, won't be charged if you need to cancel</p>`);
 
 // Only text saying no money is taken now explains the amount, not a heading or a fee that isn't charged.
 for (const other of [
@@ -748,6 +774,23 @@ for (const other of [
   "We will not debit your card today.",
   "Your $10 reward is applied to your final bill.",
   "Credit and debit cards accepted now",
+  // the card used at booking
+  "No-shows will be charged $25 per person to the card used at booking",
+  "If you no-show, the card you provided at the time of booking will be charged $25 per person.",
+  // a card form and a late-cancellation amount
+  `${CARD}<p>24-hour cancellation policy: $25 per person</p>`,
+  `${CARD}<p>24 hours notice is required, otherwise a $25 per person fee applies</p>`,
+  `${CARD}<p>24 hours' notice is required. Otherwise, a $25 per person fee applies.</p>`,
+  // near the wordings that block
+  "Your card will be charged $25 per person for late arrivals and no-shows.",
+  "Payment upon completing your meal.",
+  "You will not be charged upon completing your reservation.",
+  `${CARD}<p>$95 per person</p><p>You won't be charged unless you cancel late.</p>`,
+  `${CARD}<p>$95 per person</p><p>You won't be charged now, only if you cancel late.</p>`,
+  `${CARD}<p>You won't be charged if you cancel 24 hours in advance, otherwise $25 per person.</p>`,
+  `${CARD}<p>You won't be charged if you cancel 24 hours in advance. Otherwise, a $25 per person fee applies.</p>`,
+  "Your card details will be processed at booking.",
+  `${CARD}<p>You won't be charged if you cancel up to 24 hours before. After that, a $25 per person fee applies.</p>`,
 ].forEach(books);
 
 test("books: a hidden block next to the app's root element doesn't make the site's header count", async () => {
