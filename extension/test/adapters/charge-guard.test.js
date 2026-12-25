@@ -287,6 +287,21 @@ const books = (html) => test(`books: ${html}`, async () => {
   "You will be charged $50 per person even if you arrive late.",
   "If you arrive late, the $50 you were charged is kept.",
   "You will be charged $50 per person for the late seating.",
+  // <span>s displayed as separate lines: the first doesn't explain the second
+  "<div><span style='display:block'>No-show fee may apply</span><span style='display:block'>Your card will be charged $95 per person</span></div>",
+  "<div><span style='display:flex'>No-show fee may apply</span><span style='display:flex'>Your card will be charged $95 per person</span></div>",
+  "<style>.line { display: block }</style><div><span class='line'>No-show fee may apply</span><span class='line'>Your card will be charged $95 per person</span></div>",
+  "<div style='display:flex; flex-direction:column'><span>No-show fee may apply</span><span>Your card will be charged $95 per person</span></div>",
+  "<div style='display:grid'><span>No-show fee may apply</span><span>Your card will be charged $95 per person</span></div>",
+  // one row laid out by flex
+  "<div style='display:flex'><span>$190</span><span>total</span></div>",
+  "<div>Total</div><div style='display:flex'><span>$</span><span>190</span><span>.00</span></div>",
+  "<div style='display:flex'><span>$5</span><span>booking fee</span></div>",
+  // a cancellation in the sentence that isn't what's charged
+  "Menus with free cancellations are charged $95 per person.",
+  "Same-day cancellations are charged $25 and you will be charged $95 per person at booking.",
+  "This menu allows cancellations and will be charged $95 per person.",
+  "Within 24 hours of your reservation, no cancellations and you will be charged $50.",
   // shown, whatever is around it
   "<div style='visibility:hidden'><p style='visibility:visible'>Deposit required</p></div>",
   "<select><option>Standard</option><option selected>Chef's counter, deposit required</option></select>",
@@ -497,6 +512,19 @@ blocks(`${CARD}<p>$190 for 2 guests</p><p>Cancellation fee may apply</p>`);
   "If you don’t arrive, your card will be charged $50 per person.",
   "You will be charged $50 per person if you didn't show up.",
   "Tables that weren't cancelled will be charged $25 per person.",
+  // the cancellation is what's charged
+  "Same-day cancellations are charged $25",
+  "Same-day cancellations will be charged $25 per person.",
+  "Same-day cancellations incur a $25 charge.",
+  "Within 24 hours of your reservation, cancellations will be charged $50",
+  "Within 24 hours of your reservation, cancellations and no-shows will be charged $50 per person.",
+  "On weekends, cancellations made within 48 hours are charged $50 per person.",
+  // <span>s displayed as separate lines
+  "<div><span style='display:block'>No-show policy</span><span style='display:block'>You will be charged $50 per person.</span></div>",
+  "<div><span style='display:block'>Free cancellation until 5pm.</span><span style='display:block'>After that, a $25 fee will be charged.</span></div>",
+  "<div><span style='display:block'>Tickets available</span><span style='display:block'>$20 reward</span></div>",
+  "<div style='display:flex'><span>No-show fee</span><span>$25.00</span></div>",
+  "<p>You will <span style='display:inline-block'>not</span> be charged today</p>",
   // a condition in the block above
   "<p>Free cancellation until 5pm.</p><p>After that, a $25 fee will be charged.</p>",
   "<ul><li>You may cancel until 5pm</li><li>After that, your card will be charged $25 per person.</li></ul>",

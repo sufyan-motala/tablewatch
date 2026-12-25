@@ -347,6 +347,8 @@
     String.raw`^(?:an? )?(?:late |later |last[- ]minute )?${NO_SHOW}\b|\b(?:to|on) (?:all |any |late )?no[- ]?shows?\b`,
     String.raw`\bcancel\b.{0,60}\b(?:to avoid|or you)\b|^to avoid\b`,
     String.raw`\b(?:reservations?|bookings?|tables?) (?:(?:that are|which are|not) )?(?:cancel\w*|missed)\b`,
+    // the cancellation is what's charged: "Same-day cancellations are charged $25", "Within 24 hours, cancellations will be charged $50"
+    String.raw`(?<!\b(?:free|no|with|without|including|allows?|of) )\b(?:cancell?ations?|no[- ]?shows?)\b(?:(?!\b(?:charg|bill|and|but|you|your|card|experience|menu)|[,;:]).){0,50}? (?:(?:is|are|(?:will|may|can) be) (?:automatically |also )?${CHARGED}|(?:(?:will|may) )?(?:incurs?|results? in)|(?:is|are|(?:will|may) be) subject to)\b`,
     String.raw`\b(?:no[- ]?show|cancell?ation)(?: or (?:no[- ]?show|(?:late )?cancell?ation))? (?:fee|charge|penalty)\b|\bfrais d'annulation\b|\bmissing guests?\b`,
     String.raw`\b(?:not|[a-z]+n't|without) cancel`,
     String.raw`\b(?:temporary|card|authori[sz]ation) hold\b|\bhold (?:of|on your)\b|\bpre-?authori[sz]`,
@@ -410,10 +412,12 @@
       !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)));
   }
 
-  // The page's text as displayed lines, without hidden elements and unselected <option>s: inline tags are
-  // joined ("Total due: <b>$85</b>"), blocks and <br> split. A line that is only an amount belongs to the label before it, and so does what follows a bare
-  // "Total". The site's own header, nav and footer are left out: only those at the top of the page, not in
-  // a dialog, the form or some other block, where they may hold the total.
+  // The page's text as displayed lines, without hidden elements and unselected <option>s: inline text is
+  // joined ("Total due: <b>$85</b>"), blocks (also a <span> displayed as one) and <br> split. Inline tags laid
+  // out by a flex or grid parent can be one row ("$190" "total") or separate lines: `splitItems` picks.
+  // A line that is only an amount belongs to the label before it, and so does what follows a bare "Total".
+  // The site's own header, nav and footer are left out: only those at the top of the page, not in a dialog,
+  // the form or some other block, where they may hold the total.
   const INLINE = /^(?:a|abbr|b|bdi|em|font|i|label|mark|s|small|span|strong|sub|sup|time|u)$/i;
   const CHROME = "header, nav, footer, [role='banner'], [role='navigation'], [role='contentinfo']";
   const RE_ONLY_PRICE = new RegExp(`^[a-z]{0,3}(?:${PRICE}|${ZERO})(?: ?(?:cad|usd))?$`);
@@ -430,15 +434,18 @@
     }
     return true;
   }
-  function pageLines() {
+  function pageLines(splitItems) {
     const lines = [""];
     const walk = (node) => {
-      const visible = getComputedStyle(node).visibility === "visible";  // a child of a hidden element can be visible
+      const { visibility, display } = getComputedStyle(node);
+      const visible = visibility === "visible";  // a child of a hidden element can be visible
+      const laidOut = /flex|grid/.test(display);
       for (const n of node.childNodes) {
         if (n.nodeType === 3 && visible) lines[lines.length - 1] += `${n.nodeValue} `;
         if (n.nodeType !== 1 || /^(?:script|style|noscript|template)$/i.test(n.tagName)) continue;
         if (TW.inBar(n) || notShown(n) || isSiteChrome(n)) continue;  // the bot's bar shows the target's name
-        const block = !INLINE.test(n.tagName);
+        const block = !INLINE.test(n.tagName) ||
+          (laidOut ? splitItems : !/^(?:inline|contents)/.test(getComputedStyle(n).display));
         if (block) lines.push("");
         walk(n);
         if (block) lines.push("");
@@ -465,8 +472,9 @@
   const RE_WHEN_CHARGED = new RegExp(String.raw`\b(?!charge\b)${CHARGED}\b|\bhold\b|\bpre-?authori[sz]`);
   // "Price: $190", "$190 for 2 guests"; not "Menu price", nor a restaurant's price range ("Price: $31 to $50").
   const RE_CHECKOUT_PRICE = new RegExp(String.raw`^(?:(?!menu\b)[a-z]+ ){0,2}(?:price|cost|amount)\b(?! range)[^$€£\d]{0,25}${PRICE}(?![\d.,]*\d| ?(?:to|-|–) ?[$€£\d])|^[a-z]{0,3}${PRICE}(?: for \d+(?: [a-z]+)?)?$`);
-  function chargeNotice() {
-    const lines = pageLines().map(sentences);
+  const chargeNotice = () => noticeIn(pageLines(true)) || noticeIn(pageLines(false));
+  function noticeIn(page) {
+    const lines = page.map(sentences);
     for (const [i, l] of lines.entries()) {
       const above = i ? lines[i - 1] : [""];
       const inPolicy = underPolicyHeading(l.join(" "), above.join(" "));
