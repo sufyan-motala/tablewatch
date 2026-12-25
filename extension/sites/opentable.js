@@ -372,6 +372,8 @@
     // buttons: "Pay", "Submit payment", "Book and pay" (not "Book and pay at the restaurant"), "Payer et réserver"
     String.raw`^(?:purchase|buy|pay|payer)(?: now)?$|\bsubmit (?:your |the )?payment\b|^(?:book|reserve|reserver|confirmer) (?:and|&|et) pay(?:er)?$|\bpayer (?:et|&) (?:reserver|confirmer|completer|finaliser)\b`,
     String.raw`\bdeposits?\b|\bpre-?pa(?:y|ys|id|ying|yments?)\b`,
+    // it's a sale: "All sales are final. $95 per person.", not "Gift card sales are final"
+    String.raw`\ball (?:ticket )?sales (?:are |is )?final\b|\btoutes les ventes sont (?:finales|definitives)\b`,
     String.raw`\b(?:buy|purchase|select|choose|reserve|book|requires?|required|your) tickets?\b|\btickets? (?:are |is )?(?:required|non-?refundable|sold|purchased|charged)\b|\bticketed\b|\btickets?\b.{0,40}${PRICE}|${PRICE}.{0,40}\btickets?\b`,
     // French
     String.raw`\b(?:acomptes?|arrhes|pre-?paiements?|prepayee?s?)\b|\b(?:un|votre|ce) depot\b|\bdepots?(?: ?:| (?:de|requis|exige|obligatoire|non)\b)`,
@@ -441,6 +443,10 @@
   // not "You'll pay the balance / for drinks at the restaurant", nor a bare "Pay at the restaurant" option.
   const RE_PAY_LATER = new RegExp(String.raw`^(?:(?:you|you'll|you will|guests|guests will) (?:only |simply |just )?pay|payment (?:is|will be) (?:made|taken|due|collected|processed)|(?:vous paierez|vous payez|le paiement (?:se fait|se fera|est effectue|sera effectue)))` +
     String.raw` (?:directly |directement )?(?:(?:at|in) the (?:restaurant|venue)|au restaurant)(?: after (?:your|the) (?:meal|visit|dinner)| on (?:arrival|the day))?[.!;]?$`);
+  // "The bill must be paid in full at the restaurant": there "in full" is how much, not when. Only words about paying may
+  // stand between the two: not "paid in full before you dine at the restaurant" or "... at the restaurant when you book".
+  const AT_VENUE = String.raw`(?:(?:at|in) the (?:restaurant|venue)|at the end of (?:the|your) (?:meal|visit|dinner|evening|night)|on arrival|on the day)\b`;
+  const RE_FULL_LATER = new RegExp(String.raw` in full(?=(?: (?:is|are|will|must|be|due|payable|paid|made|taken|collected|required|directly|by|in|with|cash|or|credit|debit|card)){0,7} ${AT_VENUE}(?!.*(?<![a-z])${NOW}))`, "g");
   const RE_PART_PAID = /\b(?:balance|remain\w*|rest of|solde)\b/;
   const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
   const RE_MIN_SPEND = new RegExp(String.raw`${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|table))? minimum spend\b|\bminimum spend(?: (?:of|is))?:? ${PRICE}`, "g");
@@ -456,6 +462,19 @@
     String.raw`|${PRICE} ?(?:per |\/ ?|a )(?:bottle|magnum)\b` +
     String.raw`|${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|cake|slice|table))? (?:${EXTRA_FEE}\b(?! (?:is )?(?:includ|free|waived|class))` +
     String.raw`|(?:(?:fee|charge) )?(?:(?:applies|will apply|is charged|will be charged) )?(?:for|to|on) (?:(?:bringing|cutting|plating|outside|your|own|an?|any|the|birthday|in) ){0,4}cakes?\b(?! (?:class|decorat|workshop|experience|menu|tasting)))`, "g");
+  // Other extras on the restaurant's bill: "Split plates are charged $10", "Valet parking: $20", "Kids under 10 are charged $25".
+  // The extra and its amount must be the whole sentence: not "$95 per person with valet parking", "Kids are charged $25 and
+  // adults $95" or "... to your card". For kids it must be a sentence: "Kids $25.00" can be a line of the order.
+  const ON_SITE = String.raw`(?:(?:the|our|all|any|on-?site|self|secure|underground|garage|hotel|valet) )*(?:split(?:ting)?[- ](?:an? )?(?:plates?|entrees?|dish(?:es)?)|(?:plate|entree)[- ](?:split(?:ting|s)?|sharing)|parking|valet)`;
+  const KIDS = String.raw`(?:kids|children|a child)(?: \(?(?:under|below|aged?|ages|up|to|between|and|or|younger|years?|yrs?|old|of|the|\d{1,2}(?:[-–]\d{1,2})?)\)?){0,8}`;
+  const FEE = String.raw`(?:fee|charge|surcharge)`;
+  const PER_ITEM = String.raw`(?: each| extra|(?: ?\/ ?| per | an? )(?:plate|dish|entree|car|vehicle|hour|night|evening|child|kid|person|guest))?`;
+  const RE_ON_SITE = rx([
+    String.raw`^${ON_SITE}(?: ${FEE})?(?: ?[:–-]| (?:is|are|will|be|available|costs?|charged|incurs?|at|for|of|an?|additional|extra|flat)\b){0,6} ?${PRICE}${PER_ITEM}(?: ${FEE})?[.!;]?$`,
+    String.raw`^${KIDS} (?:is|are|pay|will be|will pay)(?: charged)?(?: at)?(?: an?)?(?: (?:flat|reduced))? ${PRICE}${PER_ITEM}[.!;]?$`,
+    String.raw`^(?:(?:we|you will be|you'll be) charged? )?(?:an? )?(?:(?:additional|extra) )?${PRICE}(?: (?:extra|additional|per (?:plate|dish|entree|car|vehicle)))?(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged|is added|will be added))?(?: (?:for|to|on))? ${ON_SITE}(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged))?[.!;]?$`,
+    String.raw`^we charge ${PRICE} for ${KIDS}[.!;]?$`,
+  ]);
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
   // The "+" and "and" of a party size or between two extras add nothing to the bill: "20% gratuity for parties of 6+".
   const RE_NOT_PLUS = new RegExp(String.raw`\b(?:part(?:y|ies)|groups?|tables?|bookings?|reservations?) (?:sizes? )?(?:of |with |over )?[a-z\d]+ ?(?:\+|and (?:more|up|over|above|larger|greater)\b)` +
@@ -511,7 +530,7 @@
 
   // What the sentence still says about a charge once the reassurance is gone.
   function isChargeSentence(sentence, previous, inPolicy) {
-    const s = dropHoldTiming(plain(sentence).replace(NO_TICKETS, " ~ ").replace(REASSURANCE, " ~ "));
+    const s = dropHoldTiming(plain(sentence).replace(NO_TICKETS, " ~ ").replace(REASSURANCE, " ~ ").replace(RE_FULL_LATER, ""));
     if (RE_CHARGE_NOW.test(s)) return true;
     if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
@@ -520,7 +539,7 @@
     const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )|(?:,? (?:and|but)|,) (?=(?:(?!(?:if|when|where|should|unless|only|for|with)\b)[a-z\d-]+ ){0,3}(?:no[- ]?shows?|cancell?ations?)\b[^,;]{0,40}? (?:is|are|will|may|can|incurs?|pay) )/)[0].split(RE_PLUS_HOLD)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
       !(isLateCancel(c, before) && !RE_MONEY_BACK.test(c)) &&
-      !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)));
+      !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)) && !RE_ON_SITE.test(c));
   }
 
   // The page's text as displayed lines, without hidden elements and unselected <option>s: inline text is
@@ -605,6 +624,7 @@
     const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));
     const amount = lines.flatMap((l, i) => l.filter((s, k) => {
       const t = plain(s);
+      if (RE_ON_SITE.test(t)) return false;
       const before = plain((k ? l[k - 1] : i && lines[i - 1][lines[i - 1].length - 1]) || "");
       if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ").replace(RE_NOT_THE_PRICE, " ~ ").replace(RE_EXTRA_PRICE, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
       if (!holds.length && !policyFee) return !isLateCancel(t, before);
