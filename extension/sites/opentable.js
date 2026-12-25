@@ -300,6 +300,8 @@
     // "will not be charged today" (but not "not be charged more than", nor "until you complete ...")
     String.raw`(?:\bnot|n't|\bnever) (?:be |been |yet )*(?:charged|billed|debited|collected|taken)\b(?! (?:more than|${UNTIL}))(?: (?:a |any |your )?(?:card|anything|booking fee|fee|${MONEY}(?: or (?:an? )?${MONEY})*(?! (?:until|before))\b))?(?: ${NOW})?`,
     String.raw`(?:\bnot|n't|\bnever) (?:charge|bill|debit|require|need|take|collect|ask for)\b(?! more than)(?: (?:an?|any|your))?(?: (?:card|${MONEY}(?: or (?:an? )?${MONEY})*))?(?: ${NOW})?`,
+    // "We cannot take payment by American Express", not "... by phone when you book"
+    String.raw`\b(?:cannot|unable to) (?:take|accept|process) (?:any )?payments? (?:by|with|via|from|over|in)\b(?!.*(?<![a-z])${NOW})`,
     String.raw`\bnot required to (?:pay|leave|make) (?:an? |any )?${MONEY}`,
     String.raw`\bnot an? (?:prepaid|pre-paid|ticketed|deposit|pre-?payment|payment|charge)\b`,
     // "without a deposit", unless it says you can't book without one
@@ -476,18 +478,24 @@
     String.raw`|${PRICE} ?(?:per |\/ ?|a )(?:bottle|magnum)\b` +
     String.raw`|${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|cake|slice|table))? (?:${EXTRA_FEE}\b(?! (?:is )?(?:includ|free|waived|class))` +
     String.raw`|(?:(?:fee|charge) )?(?:(?:applies|will apply|is charged|will be charged) )?(?:for|to|on) (?:(?:bringing|cutting|plating|outside|your|own|an?|any|the|birthday|in) ){0,4}cakes?\b(?! (?:class|decorat|workshop|experience|menu|tasting)))`, "g");
-  // Other extras on the restaurant's bill: "Split plates are charged $10", "Valet parking: $20", "Kids under 10 are charged $25".
+  // Other extras on the restaurant's bill: "Split plates are charged $10", "Valet parking: $20", "Kids under 10 are charged $25",
+  // "Outside desserts are charged $5".
   // The extra and its amount must be the whole sentence: not "$95 per person with valet parking", "Kids are charged $25 and
   // adults $95" or "... to your card". For kids it must be a sentence: "Kids $25.00" can be a line of the order.
-  const ON_SITE = String.raw`(?:(?:the|our|all|any|on-?site|self|secure|underground|garage|hotel|valet) )*(?:split(?:ting)?[- ](?:an? )?(?:plates?|entrees?|dish(?:es)?)|(?:plate|entree)[- ](?:split(?:ting|s)?|sharing)|parking|valet)`;
+  const ON_SITE = String.raw`(?:(?:the|our|all|any|on-?site|self|secure|underground|garage|hotel|valet) )*(?:split(?:ting)?[- ](?:an? )?(?:plates?|entrees?|dish(?:es)?)|(?:plate|entree)[- ](?:split(?:ting|s)?|sharing)|parking|valet|outside (?:desserts?|cakes?|food|wines?|bottles?))`;
   const KIDS = String.raw`(?:kids|children|a child)(?: \(?(?:under|below|aged?|ages|up|to|between|and|or|younger|years?|yrs?|old|of|the|\d{1,2}(?:[-–]\d{1,2})?)\)?){0,8}`;
   const FEE = String.raw`(?:fee|charge|surcharge)`;
-  const PER_ITEM = String.raw`(?: each| extra|(?: ?\/ ?| per | an? )(?:plate|dish|entree|car|vehicle|hour|night|evening|child|kid|person|guest))?`;
+  const PER_ITEM = String.raw`(?: each| extra|(?: ?\/ ?| per | an? )(?:plate|dish|entree|car|vehicle|hour|night|evening|child|kid|person|guest|table|dessert|cake|bottle))?`;
+  const CARD_FEE = String.raw`\d+(?:[.,]\d+)? ?% (?:(?:credit |debit )?card |processing |transaction )*${FEE}`;
+  const CARD_PAYMENTS = String.raw`(?:all |any )?(?:credit |debit )?(?:(?:and|or) (?:credit |debit ))?card (?:payments?|transactions?)`;
   const RE_ON_SITE = rx([
     String.raw`^${ON_SITE}(?: ${FEE})?(?: ?[:–-]| (?:is|are|will|be|available|costs?|charged|incurs?|at|for|of|an?|additional|extra|flat)\b){0,6} ?${PRICE}${PER_ITEM}(?: ${FEE})?[.!;]?$`,
     String.raw`^${KIDS} (?:is|are|pay|will be|will pay)(?: charged)?(?: at)?(?: an?)?(?: (?:flat|reduced))? ${PRICE}${PER_ITEM}[.!;]?$`,
-    String.raw`^(?:(?:we|you will be|you'll be) charged? )?(?:an? )?(?:(?:additional|extra) )?${PRICE}(?: (?:extra|additional|per (?:plate|dish|entree|car|vehicle)))?(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged|is added|will be added))?(?: (?:for|to|on))? ${ON_SITE}(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged))?[.!;]?$`,
+    String.raw`^(?:(?:we|you will be|you'll be) charged? )?(?:an? )?(?:(?:additional|extra) )?${PRICE}(?: (?:extra|additional|per (?:plate|dish|entree|car|vehicle|(?:person|guest)(?= ${FEE}\b))))?(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged|is added|will be added))?(?: (?:for|to|on))? ${ON_SITE}(?: ${FEE})?(?: (?:applies|will apply|is charged|will be charged))?[.!;]?$`,
     String.raw`^we charge ${PRICE} for ${KIDS}[.!;]?$`,
+    // "3% surcharge will be charged on credit card payments"
+    String.raw`^(?:(?:there is|we charge|we add) )?(?:an? )?${CARD_FEE}(?: (?:is|will be|may be) (?:charged|added|applied)| (?:applies|will apply))? (?:on|to|for) ${CARD_PAYMENTS}[.!;]?$`,
+    String.raw`^${CARD_PAYMENTS} (?:(?:is|are|will be) (?:charged|subject to)|(?:will )?incur) (?:an? )?${CARD_FEE}[.!;]?$`,
   ]);
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
   // The "+" and "and" of a party size or between two extras add nothing to the bill: "20% gratuity for parties of 6+".
@@ -549,14 +557,18 @@
     (/\d+[- ]min/.test(`${before} ${s}`) && (RE_TABLE_HELD.test(s) || RE_TABLE_HELD.test(`${before} ${s}`))) ||
     (RE_AFTER_THAT.test(s) && (isHold(before) || allowsCancelUntil(before)));
 
-  // "For parties of 8 or more, a deposit may be required": says nothing about a table for 2. The whole sentence must say
-  // just that, and it still counts when the target's party is that large.
-  const LARGE_PARTY = String.raw`for (?:parties|groups|tables|bookings|reservations) of (\d+)(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater))(?: (?:guests|people|persons|diners))?`;
-  const MAY_DEPOSIT = String.raw`(?:an? )?(?:${PRICE} (?:per (?:person|guest) )?)?(?:deposits?|pre-?payments?) may be (?:required|requested|needed|taken)`;
-  const RE_LARGE_PARTY = new RegExp(String.raw`^(?:${LARGE_PARTY},? ${MAY_DEPOSIT}|${MAY_DEPOSIT} ${LARGE_PARTY})[.!;]?$`);
+  // "For parties of 8 or more, a deposit may be / is required", "Parties of 8 or more require a deposit": says nothing
+  // about a table for 2. The whole sentence must say just that, and it still counts when the target's party is that
+  // large. When the party size isn't known, only a "may" is left out.
+  const LARGE_PARTY = String.raw`(?:parties|groups|tables|bookings|reservations) of (\d+)(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater))(?: (?:guests|people|persons|diners))?`;
+  const EACH = String.raw`(?: per (?:person|guest))?`;
+  const DEPOSIT = String.raw`(?:an? )?(?:${PRICE}${EACH} )?(?:deposits?|pre-?payments?)(?: of ${PRICE}${EACH})?`;
+  const NEEDS_DEPOSIT = String.raw`${DEPOSIT} (?:may be|is|are|will be) (?:required|requested|needed|taken|collected|charged)`;
+  const RE_LARGE_PARTY = new RegExp(String.raw`^(?:for ${LARGE_PARTY},? ${NEEDS_DEPOSIT}|${NEEDS_DEPOSIT} for ${LARGE_PARTY}|${LARGE_PARTY} (?:(?:will|may) )?(?:require|need) ${DEPOSIT})[.!;]?$`);
   function isForLargerParty(sentence, partySize) {
-    const m = RE_LARGE_PARTY.exec(plain(sentence));
-    return !!m && !(partySize >= Number(m[1] || m[2]));
+    const s = plain(sentence), m = RE_LARGE_PARTY.exec(s);
+    if (!m) return false;
+    return partySize ? partySize < Number(m[1] || m[2] || m[3]) : /\bmay\b/.test(s);
   }
 
   // What the sentence still says about a charge once the reassurance is gone.

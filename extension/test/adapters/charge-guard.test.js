@@ -479,6 +479,20 @@ const books = eachCurrency((html) => test(`books: ${html}`, async () => {
   "<p>$95 per person</p><p>All ticket sales are final</p>",
   "Toutes les ventes sont finales. 95 $ par personne.",
   `${CARD}<p>Total: $125</p><p>You'll pay at the restaurant.</p>`,
+  // a card surcharge or an outside dessert doesn't explain the price of the booking
+  "Your card will be charged $95 plus a 3% surcharge.",
+  "Your card will be charged $95 with a 3% surcharge on credit card payments.",
+  "A 3% surcharge will be charged on credit card payments. Your card will be charged $95.",
+  "Outside desserts are charged $5 and your card will be charged $95.",
+  `${CARD}<p>$95 per person</p><p>Outside desserts are charged $5</p>`,
+  `${CARD}<p>$95 per person</p><p>A 3% surcharge will be charged on credit card payments</p>`,
+  // nor does a kind of payment that isn't taken
+  "We cannot take payment by American Express, your card will be charged $95.",
+  "We cannot take payment by phone when you book.",
+  "We cannot take reservations without a deposit.",
+  `${CARD}<p>$95 per person</p><p>We cannot take payment by American Express</p>`,
+  // a deposit for a party size, when the target's isn't known
+  "For parties of 8 or more, a deposit is required.",
 ].forEach(blocks);
 
 // The final button itself, relabelled.
@@ -1008,13 +1022,48 @@ for (const other of [
   `${CARD}<p>$10 split plate fee</p>`,
   `${CARD}<p>Kids under 10 are charged $25</p>`,
   "Gift card sales are final.",
+  "Outside desserts are charged $5",
+  "Outside cakes will be charged $5 per person.",
+  "A $5 per person fee will be charged for outside desserts.",
+  `${CARD}<p>Outside dessert fee: $5</p>`,
+  // a surcharge on the restaurant's bill
+  "3% surcharge will be charged on credit card payments",
+  "A 2.5% surcharge is charged on all credit card transactions.",
+  "Credit card payments will be charged a 3% processing fee.",
+  // a kind of payment that isn't taken
+  "We cannot take payment by American Express",
+  "We are unable to take payment by cheque.",
 ].forEach(books);
 
-test("a deposit for parties of 8 or more counts when the target's party is that large", async () => {
-  const html = "For parties of 8 or more, a deposit may be required.";
-  for (const [party_size, clicks] of [[2, 1], [7, 1], [8, 0], [10, 0]]) {
-    const r = await run(html, { check: { party_size } });
-    assert.equal(r.clicks, clicks, `party of ${party_size}`);
+for (const html of [
+  "For parties of 8 or more, a deposit may be required.",
+  "For parties of 8 or more, a deposit is required",
+  "For parties of 8 or more, a deposit will be required.",
+  "For groups of 8+ guests, a deposit of $25 per person will be charged.",
+  "Parties of 8 or more require a deposit",
+  "Parties of 8 or more will require a $25 per person deposit.",
+  "A deposit is required for parties of 8 or more.",
+  `${CARD}<p>Parties of 8 or more require a $25 deposit.</p>`,
+]) {
+  test(`counts only when the target's party is that large: ${html}`, async () => {
+    for (const [party_size, clicks] of [[2, 1], [7, 1], [8, 0], [10, 0]]) {
+      const r = await run(html, { check: { party_size } });
+      assert.equal(r.clicks, clicks, `party of ${party_size}`);
+    }
+  });
+}
+
+test("a large party's deposit doesn't excuse another charge for a party of 2", async () => {
+  for (const html of [
+    "Parties of 8 or more require a deposit. Your card will be charged $95.",
+    "Parties of 8 or more require a deposit and your card will be charged $95.",
+    "For parties of 8 or more, a deposit is required, smaller parties prepay in full.",
+    "For parties of 2 or more, a deposit is required.",
+    "A deposit is required.",
+  ]) {
+    const r = await run(html, { check: { party_size: 2 } });
+    assert.equal(r.clicks, 0, html);
+    assert.match(r.outcome, /may charge you now/);
   }
 });
 
