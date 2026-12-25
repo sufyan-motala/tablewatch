@@ -273,6 +273,23 @@ const books = (html) => test(`books: ${html}`, async () => {
   "<h3>No-show policy</h3><p>You will be charged $95 per person, non-refundable.</p>",
   "<h3>No cancellations</h3><p>You will be charged $95 per person.</p>",
   "<h3>No-show policy</h3><p>We hold tables for 15 minutes.</p><h3>Payment</h3><p>You will be charged $95 per person.</p>",
+  // the total after its amount
+  "$190 total",
+  "$95 per person, $190.00 CAD in total",
+  "$190 for 2 guests (total)",
+  // "+" and "and" that do add to a charge
+  "Your card will be charged $95 + gratuity.",
+  "Your card will be charged $95 for parties of 6+, gratuity extra.",
+  "You will be charged for the menu and gratuity.",
+  // arriving late doesn't explain the price of the booking
+  "You will be charged $50 per person, if you arrive late your table may be released.",
+  "You will be charged $50 per person and if you arrive late a $25 fee will be charged.",
+  "You will be charged $50 per person even if you arrive late.",
+  "If you arrive late, the $50 you were charged is kept.",
+  "You will be charged $50 per person for the late seating.",
+  // shown, whatever is around it
+  "<div style='visibility:hidden'><p style='visibility:visible'>Deposit required</p></div>",
+  "<select><option>Standard</option><option selected>Chef's counter, deposit required</option></select>",
 ].forEach(blocks);
 
 // A card form next to an amount nobody explains can't be told from a payment form.
@@ -281,6 +298,9 @@ blocks(`${CARD}<div>Card number</div><div>$50 per person</div>`);
 blocks(`${CARD}<p>No cancellations</p><p>$50 per person</p>`);
 blocks(`${CARD}<p>$50 minimum spend</p><p>$95 per person</p>`);
 blocks(`${CARD}<p>Minimum 2 guests, $95 per person</p>`);
+blocks(`${CARD}<p>Price: $190</p><p>Cancellation fee may apply</p>`);
+blocks(`${CARD}<div>Price</div><div>$190.00</div><p>A $25 no-show fee applies.</p>`);
+blocks(`${CARD}<p>$190 for 2 guests</p><p>Cancellation fee may apply</p>`);
 
 // ---------------------------------------------------------------- ordinary reservations and card holds
 [
@@ -483,7 +503,38 @@ blocks(`${CARD}<p>Minimum 2 guests, $95 per person</p>`);
   "<h3>No-show policy</h3><p>You will be charged $50 per person.</p>",
   "<h3>No-show &amp; late cancellation policy</h3><div><p>We hold tables for 15 minutes. Your card will be charged $25 per person.</p></div>",
   "<h3>Cancellation and no-show policy:</h3><p>A $25 per person fee will be charged.</p>",
+  // not shown
+  "<div hidden>Deposit required</div>",
+  "<div style='display:none'><p>Deposit required</p></div>",
+  "<style>.off { display: none }</style><p class='off'>Total due today: $85.00</p>",
+  "<p style='visibility:hidden'>Deposit required</p>",
+  "<select><option>Standard</option><option>Chef's counter, deposit required</option></select>",
+  // gratuity for a party size
+  "20% gratuity will be charged for parties of 6+",
+  "A 20% gratuity will be charged for parties of 6 and up.",
+  "Parties of 6+ will be charged a 20% gratuity.",
+  "A 20% gratuity will be charged for 6+ guests.",
+  "An 18% gratuity and service charge will be charged for parties of 8+.",
+  // arriving late
+  "If you arrive late, a $25 fee will be charged",
+  "If you arrive more than 15 minutes late, you will be charged $25 per person.",
+  "A $25 fee will be charged if you arrive late.",
+  "Late arrivals will be charged $25 per person.",
+  "Guests arriving more than 15 minutes late will be charged $25 per person.",
+  "If you arrive 15+ minutes late, a $25 fee will be charged.",
+  "Guests who are 15 minutes late will be charged $25.",
+  // a card form, a price that isn't the checkout's and a hold
+  `${CARD}<p>Tasting menu $95 per person</p><p>Cancellation fee may apply</p>`,
+  `${CARD}<p>Menu price: $95</p><p>A $25 no-show fee applies.</p>`,
+  `${CARD}<p>Price: $31 to $50</p><p>Cancellation fee may apply</p>`,
+  `${CARD}<p>Price: $95 per person</p><p>You will only be charged if you no-show.</p>`,
 ].forEach(books);
+
+test("books: a hidden block next to the app's root element doesn't make the site's header count", async () => {
+  const r = await run("", { wrap: (form) => `<div id="root"><header>Deposit required</header>${form}</div><div hidden>Menu</div>` });
+  assert.equal(r.charge, null);
+  assert.equal(r.clicks, 1);
+});
 
 // The site's header and footer usually sit in one wrapper around the whole page.
 test("books: site chrome inside the app's root element", async () => {

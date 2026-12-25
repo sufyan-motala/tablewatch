@@ -257,7 +257,8 @@
   //  - RE_CHARGE_NOW blocks whatever else the sentence says;
   //  - RE_CHARGE (no word on when) is excused by a no-show / cancellation condition, a card hold, a
   //    minimum spend or paying at the restaurant;
-  //  - a card form alone is a normal hold. With an amount and nothing on the page explaining either, it blocks.
+  //  - a card form alone is a normal hold. With an amount and nothing on the page explaining either, it blocks;
+  //    "Price: $190" is only explained by saying when the card is charged, not by "Cancellation fee may apply".
   // Patterns run on plain(): lower case, no accents, straight apostrophes.
   const plain = (s) => s.normalize("NFD").replace(/[\u0300-\u036f]/g, "").replace(/[\u2018\u2019]/g, "'")
     .replace(/\s+/g, " ").trim().toLowerCase();
@@ -326,6 +327,7 @@
     String.raw`${PRICE}.{0,40}\b(?:fee|charge) ${TO_BOOK}`,
     String.raw`\b(?:non-? ?|not )(?:refundable|remboursable)\b.{0,60}${PRICE}|${PRICE}.{0,60}\b(?:non-? ?|not )(?:refundable|remboursable)\b`,
     String.raw`\b(?:sub)?total\b.{0,25}${PRICE}|^amount\b.{0,25}${PRICE}`,
+    String.raw`${PRICE}(?: for \d+(?: [a-z]+)?)?,? ?\(?(?:(?:cad|usd|in|au|grand) )*total\b`,
     String.raw`${PRICE}.{0,60}\b${TAKE}\b|\b${TAKE} (?:an? )?${PRICE}(?! off\b)|(?<!\b(?:no|any) )\b${COST}\b.{0,40}\b${TAKE} from\b`,
     String.raw`\brequires? (?:an? |full |immediate )*payment\b|\border summary\b.{0,80}${PRICE}|\b\d+ ?[x×] .{1,60}${PRICE}`,
     String.raw`\b\d+ ?[x×] ?(?:[a-z]{0,2})${PRICE}|${PRICE} ?[x×] ?\d`,
@@ -333,7 +335,12 @@
 
   // A hold's wording: charged only for a no-show or a late cancellation, or only held on the card.
   const NO_SHOW = String.raw`(?:no[- ]?shows?|cancel\w*|fail\w*|miss|missed|(?:not|[a-z]+n't) (?:show|arrive|honou?r|attend|turn up)|annul\w*|non[- ]presentation|ne vous presentez|absence)`;
+  // "If you arrive late, a $25 fee will be charged", not "..., if you arrive late your table may be released".
+  const LATE = String.raw`(?:(?:arriv\w*|show(?:ing)? up|turn(?:ing)? up|is|are|be|runs?|running)(?: (?!(?:and|or|but)\b)[a-z\d+-]+){0,5} (?:late|en retard)|late arrivals?)\b`;
+  const LATE_FEE = String.raw`(?!.*\b(?:kept|keep|lost|already|was|were)\b)(?=.{0,80}\b(?:fee|penalty|${CHARGED})\b|[.!]?$| (?:and|or) )`;
   const RE_HOLD = rx([
+    String.raw`\b(?:if|when|should|event|case|cas|si|who|for)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${LATE}${LATE_FEE}`,
+    String.raw`^(?:an? )?late arrivals?\b${LATE_FEE}|^(?:guests|parties|diners) ${LATE}${LATE_FEE}|\blate[- ]arrival (?:fee|charge|penalty)\b`,
     String.raw`\b(?:if|when|unless|should|event|case|cas|si|who)\b(?:(?!\b(?:charg|bill|book|pay|with)).){0,50}?\b${NO_SHOW}\b`,
     // "for late arrivals and no-shows", not "for this experience and can cancel ..."
     String.raw`\b(?:for|upon)\b(?! (?:this|the|your|our|\d+) (?!late|last|no[- ]|cancel|miss|fail))(?:(?!\b(?:charg|bill|book|pay|with|can\b|may\b|experience|menu|dinner|meal)).){0,50}?\b${NO_SHOW}\b`,
@@ -357,6 +364,11 @@
   const RE_EXTRA = /\b(?:minimum|gratuity|service charge|corkage|cake|cutting)\b/;
   const RE_MIN_SPEND = new RegExp(String.raw`${PRICE}(?: ?(?:per |\/ ?)(?:person|guest|table))? minimum spend\b|\bminimum spend(?: (?:of|is))?:? ${PRICE}`, "g");
   const RE_PLUS = /\b(?:plus|includ\w*|and|tax(?:es)?)\b|\+/;
+  // The "+" and "and" of a party size or between two extras add nothing to the bill: "20% gratuity for parties of 6+".
+  const RE_NOT_PLUS = new RegExp(String.raw`\b(?:part(?:y|ies)|groups?|tables?|bookings?|reservations?) (?:sizes? )?(?:of |with |over )?[a-z\d]+ ?(?:\+|and (?:more|up|over|above|larger|greater)\b)` +
+    String.raw`|(?<![$€£\d.,])\d+ ?(?:\+|and (?:more|up|over)) ?(?=guests?|people|persons?|diners?)|(?<=\b(?:gratuity|service charge)) and (?=(?:an? )?(?:\d+ ?% )?(?:gratuity|service charge))`, "g");
+  // With an amount in the sentence, any "plus" may still be adding to it.
+  const hasPlus = (s) => RE_PLUS.test(new RegExp(PRICE).test(s) ? s : s.replace(RE_NOT_PLUS, " ~ "));
   // "Free cancellation until 5pm. After that, a $25 fee will be charged.", in one sentence or two.
   const RE_AFTER_THAT = /^(?:after (?:that|this|then|\d{1,2}(?::\d\d)? ?[ap]m)|otherwise|thereafter)\b/;
   const RE_CANCEL_UNTIL = /\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b/;
@@ -391,15 +403,15 @@
     if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
-    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|you|we) )/)[0];
+    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|you|we|if) )/)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
       !((isHold(c) || RE_CANCEL_THEN.test(c.replace(RE_FINAL, " ~ ")) || (RE_AFTER_THAT.test(c) && (isHold(before) || allowsCancelUntil(before)))) &&
         !RE_MONEY_BACK.test(c)) &&
-      !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !RE_PLUS.test(c)));
+      !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)));
   }
 
-  // The page's text as displayed lines: inline tags are joined ("Total due: <b>$85</b>"), blocks and <br>
-  // split. A line that is only an amount belongs to the label before it, and so does what follows a bare
+  // The page's text as displayed lines, without hidden elements and unselected <option>s: inline tags are
+  // joined ("Total due: <b>$85</b>"), blocks and <br> split. A line that is only an amount belongs to the label before it, and so does what follows a bare
   // "Total". The site's own header, nav and footer are left out: only those at the top of the page, not in
   // a dialog, the form or some other block, where they may hold the total.
   const INLINE = /^(?:a|abbr|b|bdi|em|font|i|label|mark|s|small|span|strong|sub|sup|time|u)$/i;
@@ -408,11 +420,12 @@
   const RE_TOTAL_LABEL = /^(?:[a-z]+ )?(?:sub)?total\b[^$€£]{0,25}$/;
   const RE_AFTER_TOTAL = new RegExp(`^(?:\\(|\\d+ [a-z]+$|[a-z]{0,3} ?${PRICE})`);
   const IN_CONTENT = "main, form, article, section, dialog, [role='main'], [role='dialog'], [role='alertdialog'], [aria-modal='true']";
+  const notShown = (el) => getComputedStyle(el).display === "none" || (el.tagName === "OPTION" && !el.selected);
   function isSiteChrome(el) {
     if (!el.matches(CHROME) || el.parentElement.closest(IN_CONTENT)) return false;
     // Up to <body>, only wrappers around the whole page (<div id="root">).
     for (let up = el.parentElement; up !== document.body; up = up.parentElement) {
-      if ([...up.parentElement.children].some((c) => c !== up && !TW.inBar(c) && !/^(?:script|style|noscript|template|link)$/i.test(c.tagName) &&
+      if ([...up.parentElement.children].some((c) => c !== up && !TW.inBar(c) && !notShown(c) && !/^(?:script|style|noscript|template|link)$/i.test(c.tagName) &&
         c.textContent.trim())) return false;
     }
     return true;
@@ -420,10 +433,11 @@
   function pageLines() {
     const lines = [""];
     const walk = (node) => {
+      const visible = getComputedStyle(node).visibility === "visible";  // a child of a hidden element can be visible
       for (const n of node.childNodes) {
-        if (n.nodeType === 3) lines[lines.length - 1] += `${n.nodeValue} `;
+        if (n.nodeType === 3 && visible) lines[lines.length - 1] += `${n.nodeValue} `;
         if (n.nodeType !== 1 || /^(?:script|style|noscript|template)$/i.test(n.tagName)) continue;
-        if (TW.inBar(n) || isSiteChrome(n)) continue;  // the bot's bar shows the target's name
+        if (TW.inBar(n) || notShown(n) || isSiteChrome(n)) continue;  // the bot's bar shows the target's name
         const block = !INLINE.test(n.tagName);
         if (block) lines.push("");
         walk(n);
@@ -447,6 +461,10 @@
   const RE_PM_UPPER = /\b([AP])\.\s?M\.(?=,|\s+(?:[a-z]|(?:[ECMP][SD]?T|GMT|BST)\b))/g;
   const sentences = (line) => line.replace(RE_PM, "$1m").replace(RE_PM_UPPER, "$1M").split(/(?<=[.!?;])\s+/);
 
+  // A hold that says when the card is charged or held, not just that some fee exists.
+  const RE_WHEN_CHARGED = new RegExp(String.raw`\b(?!charge\b)${CHARGED}\b|\bhold\b|\bpre-?authori[sz]`);
+  // "Price: $190", "$190 for 2 guests"; not "Menu price", nor a restaurant's price range ("Price: $31 to $50").
+  const RE_CHECKOUT_PRICE = new RegExp(String.raw`^(?:(?!menu\b)[a-z]+ ){0,2}(?:price|cost|amount)\b(?! range)[^$€£\d]{0,25}${PRICE}(?![\d.,]*\d| ?(?:to|-|–) ?[$€£\d])|^[a-z]{0,3}${PRICE}(?: for \d+(?: [a-z]+)?)?$`);
   function chargeNotice() {
     const lines = pageLines().map(sentences);
     for (const [i, l] of lines.entries()) {
@@ -460,10 +478,18 @@
       }
     }
     if (!document.querySelector(SEL_CARD)) return null;
-    const all = lines.flat();
-    const explained = all.some((s) => isHold(plain(s)) || plain(s).search(REASSURANCE) >= 0);
-    const amount = all.find((s) => new RegExp(PRICE).test(plain(s).replace(RE_MIN_SPEND, " ~ ")) && !/\band (?:under|over)\b/.test(plain(s)));
-    return amount && !explained ? `card form with an unexplained amount: ${amount}`.slice(0, 200) : null;
+    const all = lines.flat().map(plain);
+    if (all.some((s) => s.search(REASSURANCE) >= 0)) return null;
+    const holds = all.filter(isHold);
+    const saysWhenCharged = holds.some((s) => RE_WHEN_CHARGED.test(s));
+    const amount = lines.flatMap((l) => l.filter((s, k) => {
+      const t = plain(s);
+      if (!new RegExp(PRICE).test(t.replace(RE_MIN_SPEND, " ~ ")) || /\band (?:under|over)\b/.test(t)) return false;
+      if (!holds.length) return true;
+      // "Price: $190" isn't explained by "Cancellation fee may apply" elsewhere; a menu's price is.
+      return !saysWhenCharged && RE_CHECKOUT_PRICE.test(t) && !isHold(t) && !(k && isHold(plain(l[k - 1])));
+    }))[0];
+    return amount ? `card form with an unexplained amount: ${amount}`.slice(0, 200) : null;
   }
 
   // OpenTable often moves between booking steps without a full page load (client-side routing), so
