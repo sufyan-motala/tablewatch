@@ -514,8 +514,12 @@
   const hasPlus = (s) => RE_PLUS.test(new RegExp(PRICE).test(s) ? s : s.replace(RE_NOT_PLUS, " ~ "));
   // "Free cancellation until 5pm. After that, a $25 fee will be charged.", in one sentence or two.
   const RE_AFTER_THAT = /^(?:after (?:that|this|then|\d{1,2}(?::\d\d)? ?[ap]m)|otherwise|thereafter)\b/;
+  // The same with the "otherwise" last: "A charge of $25 per guest will be applied otherwise." Not "unless stated otherwise"
+  // or "The $95 charge is non-refundable otherwise".
+  const RE_OTHERWISE_LAST = /^(?!.*\b(?:unless|until|except|lost|kept|keep)\b|.*refund).*\botherwise[.!;]?$/;
+  const RE_ANY_CHARGE = new RegExp(String.raw`${PRICE}|\b${CHARGED}\b`);
   // Also "24 hours notice of cancellation, otherwise ..." and "24 hours notice is required, otherwise ...".
-  const RE_CANCEL_UNTIL = /(?:\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant)\b|\b\d+[- ](?:hours?|hrs?|days?)'?s? (?:of |advance |prior )?(?:notice\b.{0,20}? (?:of|for|to) (?:an?y? )?cancel\w*|cancell?ation notice|notice (?:is )?(?:required|needed)(?! (?:to|for|when|before) (?!(?:an?y? )?cancel)))\b)/;
+  const RE_CANCEL_UNTIL = /(?:\b(?:cancel|annul)\w*\b.{0,60}?\b(?:until|till|before|by|up to|prior to|jusqu'a|avant|(?:hours?|hrs?|days?) in advance)\b|\b\d+[- ](?:hours?|hrs?|days?)'?s? (?:of |advance |prior )?(?:notice\b.{0,20}? (?:of|for|to) (?:an?y? )?cancel\w*|cancell?ation notice|notice (?:is )?(?:required|needed)(?! (?:to|for|when|before) (?!(?:an?y? )?cancel)))\b)/;
   const RE_CANCEL_THEN = new RegExp(`^(?:(?!${PRICE}|\\b${CHARGED}\\b).)*?${RE_CANCEL_UNTIL.source}.{0,40}\\b(?:after (?:that|this|then|which)|otherwise|thereafter)\\b`);
   const allowsCancelUntil = (s) => RE_CANCEL_UNTIL.test(s.replace(RE_FINAL, " ~ ")) && !RE_MONEY_BACK.test(s);
 
@@ -533,8 +537,12 @@
   const HOLD_AMOUNT = String.raw`(?=(?:an? )?(?:(?:additional|extra|further) )?(?:(?:${PRICE}|\d+ ?%).*\b(?:${NO_SHOW}|${LATE})|(?:no[- ]?show|(?:late )?cancell?ation)))`;
   const RE_CLAUSE = new RegExp(String.raw`((?:,? (?:and|but)|,) (?=no[- ]?shows?\b|cancell?ations?\b)|,? (?:and|but) (?=(?:an?|the|you|your|we) )|,? (?:plus|and|\+) ${HOLD_AMOUNT}|,? or (?=(?:an? )?(?:${PRICE}|\d+ ?%))${HOLD_AMOUNT})`);
   const RE_PLUS_HOLD = new RegExp(String.raw`,? (?:plus|\+) ${HOLD_AMOUNT}`);
+  // Only an "if" that is itself about a no-show, cancelling or being late: not "If you book this menu, no-shows are charged
+  // $25 and you will be charged $95 to the card on file at booking".
+  const RE_IF_CLAUSE = /^(?:if|when|should|in case|in the event)\b[^,]*/, RE_NO_SHOW = new RegExp(String.raw`\b${NO_SHOW}\b`);
   function dropHoldTiming(sentence) {
-    const clauses = /^(?:if|when|should|in case|in the event)\b/.test(sentence) ? [sentence] : sentence.split(RE_CLAUSE);
+    const [opening] = RE_IF_CLAUSE.exec(sentence) || [""];
+    const clauses = isHold(opening) || RE_NO_SHOW.test(opening) ? [sentence] : sentence.split(RE_CLAUSE);
     const s = clauses.map((c) => (isHold(c) ? c.replace(RE_WHICH_CARD, "$1 ~") : c)).join("");
     const t = s.replace(RE_NOTICE, "$1 ~").replace(RE_CANCELLED_AFTER, "$1 ~");
     return isHold(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
@@ -566,18 +574,22 @@
   const isLateCancel = (s, before) => isHold(/\b(?:otherwise|thereafter|after (?:that|this|then|which))\b/.test(s) ? s : s.replace(RE_FREE_CANCEL, " ~ ")) ||
     RE_POLICY_AMOUNT.test(s) || RE_POLICY_AMOUNT.test(`${before.replace(/ ?[:.]$/, "")}: ${s}`) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
     (/\d+[- ]min/.test(`${before} ${s}`) && (RE_TABLE_HELD.test(s) || RE_TABLE_HELD.test(`${before} ${s}`))) ||
-    (RE_AFTER_THAT.test(s) && (isHold(before) || allowsCancelUntil(before)));
+    ((RE_AFTER_THAT.test(s) || (RE_OTHERWISE_LAST.test(s) && !RE_ANY_CHARGE.test(before))) && (isHold(before) || allowsCancelUntil(before)));
 
   // "For parties of 8 or more, a deposit may be / is required", "Parties of 8 or more require a deposit": says nothing
   // about a table for 2. The whole sentence must say just that, and it still counts when the target's party is that
   // large. When the party size isn't known, only a "may" is left out.
-  // Also "eight or more", "larger than 8" and "6-10" (which starts at 6).
+  // Also "eight or more", "larger than 8" and "6-10" (which starts at 6). "Larger parties" gives no number: a table for up
+  // to 4 isn't one, from 5 it may be.
+  const LARGE_FROM = 5;
+  const PARTIES = "(?:parties|groups|tables|bookings|reservations)", LARGER = "(?:larger?|big(?:ger)?)";
   const MORE_THAN = String.raw`(?:(?:larger|bigger|greater|more) than|over|above|exceeding)`;
-  const LARGE_PARTY = String.raw`((?:parties|groups|tables|bookings|reservations) (?:(?:of )?${MORE_THAN} ${COUNT}|of ${COUNT}(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater)| ?[-–] ?${COUNT}| to ${COUNT})|between ${COUNT} and ${COUNT})(?: (?:guests|people|persons|diners))?)`;
+  const LARGE_PARTY = String.raw`((?:${LARGER} )?${PARTIES} (?:(?:of )?${MORE_THAN} ${COUNT}|of ${COUNT}(?: ?\+| (?:or|and) (?:more|up|over|above|larger|greater)| ?[-–] ?${COUNT}| to ${COUNT})|between ${COUNT} and ${COUNT})(?: (?:guests|people|persons|diners))?|${LARGER} ${PARTIES})`;
   // The smallest party it is about.
   const RE_COUNT = new RegExp(String.raw`\b${COUNT}\b`), RE_MORE_THAN = new RegExp(MORE_THAN + " " + COUNT);
   function smallestParty(text) {
-    const n = RE_COUNT.exec(text)[0];
+    const [n] = RE_COUNT.exec(text) || [];
+    if (!n) return LARGE_FROM;
     return (Number(n) || COUNT_WORDS.indexOf(n) + 1) + (RE_MORE_THAN.test(text) ? 1 : 0);
   }
   const EACH = String.raw`(?: per (?:person|guest))?`;

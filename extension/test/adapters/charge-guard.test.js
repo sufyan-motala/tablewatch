@@ -529,6 +529,18 @@ for (const label of ["Pay and complete reservation", "Pay", "Submit payment", "P
 ["<button type='button'>Pay $190.00</button>", "Pay US$190.00", "Pay A$190.00", "We require A$25 per person to hold your table",
   // a balance due
   "Balance due: $190", "Balance due $190.00", "<div>Balance due</div><div>$190.00</div>",
+  // the "if" is about booking, not about a no-show: the $95 is charged at booking
+  "If you book this menu, no-shows are charged $25 and you will be charged $95 to the card on file at booking.",
+  "If you select this menu, a no-show fee applies and you will be charged $95 to the card on file at booking.",
+  "When you book, late cancellations are charged $25, and you will be charged $95 to the card used at booking.",
+  // near "... will be applied otherwise"
+  "Should you need to cancel, please let us know 24 hours in advance. A charge of $95 per guest will be applied.",
+  "Should you need to cancel, please let us know 24 hours in advance. A charge of $95 per guest will be applied at booking.",
+  "Please cancel 24 hours in advance. You will be charged $95 unless stated otherwise.",
+  "Please cancel 24 hours in advance. The $95 charge is non-refundable otherwise.",
+  "Please cancel 24 hours in advance. You will be charged $95 today, no refunds otherwise.",
+  "If you no-show, you will be charged $25. You will be charged $95 otherwise.",
+  "Please arrive on time. You will be charged $95 per guest otherwise.",
 ].forEach(blocks);
 
 // A card form next to an amount nobody explains can't be told from a payment form.
@@ -1060,6 +1072,16 @@ for (const other of [
   "No-shows will be charged $25 per person to the card provided when your reservation is made.",
   "Payment details are collected once your reservation is confirmed.",
   "You are not purchasing tickets.",
+  // "otherwise" at the end of the sentence
+  ...["Should you need to cancel, please let us know 24 hours in advance. A charge of $25 per guest will be applied otherwise.",
+    "Please cancel 24 hours in advance. You will be charged $25 per person otherwise.",
+    "We ask for 24 hours' notice to cancel. A $25 per person fee applies otherwise.",
+    "Please let us know 24 hours in advance if you need to cancel; your card will be charged $25 per guest otherwise.",
+  ].flatMap((h) => [h, `${CARD}<p>${h}</p>`]),
+  // an "if" about booking with only a no-show fee, and an "if" about being late
+  "If you book this menu, no-shows are charged $25 to the card on file at booking.",
+  "If you need to cancel within 24 hours, a fee applies and you will be charged $25 to the card on file at booking.",
+  "If you are more than 15 minutes late, a fee applies and you will be charged $25 to the card on file at booking.",
 ].forEach(books);
 
 for (const html of [
@@ -1088,6 +1110,30 @@ for (const html of [
   });
 }
 
+// "Larger parties" without a number: from 5 it may be about this table.
+for (const html of [
+  "For larger parties, a deposit may be required.",
+  "A deposit may be required for larger parties.",
+  "Larger parties may require a deposit.",
+  "For large groups, a deposit is required.",
+  "Large parties require a $25 per person deposit.",
+  `${CARD}<p>For larger parties, a $25 per person deposit may be required.</p>`,
+]) {
+  test(`counts only for a party of 5 or more: ${html}`, async () => {
+    for (const [party_size, clicks] of [[1, 1], [2, 1], [4, 1], [5, 0], [8, 0]]) {
+      const r = await run(html, { check: { party_size } });
+      assert.equal(r.clicks, clicks, `party of ${party_size}`);
+    }
+  });
+}
+
+test("a deposit for larger parties of 8 or more counts from 8", async () => {
+  for (const [party_size, clicks] of [[2, 1], [7, 1], [8, 0]]) {
+    const r = await run("For larger parties of 8 or more, a deposit is required.", { check: { party_size } });
+    assert.equal(r.clicks, clicks, `party of ${party_size}`);
+  }
+});
+
 test("a deposit for parties of 6-10 or larger than 8 counts from 6 and from 9", async () => {
   for (const [html, from] of [["Parties of 6-10 require a deposit.", 6], ["Groups larger than 8 require a deposit.", 9]]) {
     for (const party_size of [2, from - 1, from]) {
@@ -1106,6 +1152,8 @@ test("a large party's deposit doesn't excuse another charge for a party of 2", a
     "For parties of two or more, a deposit is required.",
     "Parties of 2-6 require a deposit.",
     "Groups larger than 1 require a deposit.",
+    "For larger parties, a deposit may be required. A deposit is required.",
+    "For larger parties, a deposit is required and your card will be charged $95.",
     "Groups larger than 8 require a deposit and your card will be charged $95.",
     "A deposit is required.",
   ]) {
