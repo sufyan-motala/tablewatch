@@ -531,6 +531,8 @@ const NOT_CONFIRMED = [
   "Vos réservations confirmées",
   "Pré-réservation confirmée par téléphone",
   "Vous recevrez un courriel : « Réservation confirmée »",
+  "You will get an email: « Your booking is confirmed »",
+  "Chez Sam, si l'acompte est payé : réservation confirmée",
 ];
 const STILL_CONFIRMED = [
   "Your booking is confirmed. Once your booking is confirmed, you can add guests.",
@@ -567,6 +569,10 @@ const STILL_CONFIRMED = [
   "Your reservation has been confirmed When you arrive, ask for the host.",
   "Merci, Sam ! Votre réservation est confirmée.",
   "Chez Sam : réservation confirmée",
+  "Chez Si Bon : réservation confirmée",
+  "Great news-your booking is confirmed",
+  "Great news\u2011your reservation has been confirmed",
+  "Bonne nouvelle-votre réservation est confirmée",
   "Réservation confirmée pour cet après-midi, 2 personnes",
   "Cet après-midi, votre réservation est confirmée",
   "Votre réservation est confirmée dès maintenant",

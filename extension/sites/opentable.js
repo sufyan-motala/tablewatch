@@ -114,10 +114,11 @@
   // - a condition before the phrase ("Once your reservation is confirmed, ...") or right after it ("... is confirmed
   //   once you pay"), or a question mark right after it. "You're all set when you arrive" is real, though;
   // - "booking is confirmed", "... has been/is now confirmed" and the French wordings in the middle of a sentence ("No
-  //   booking is confirmed until ...", "make sure your booking is confirmed", "Une fois votre réservation confirmée");
+  //   booking is confirmed until ...", "make sure your booking is confirmed", "Une fois votre réservation confirmée"),
+  //   quoted (“...”, « ... ») or after "pre-"/"pré-". Any other hyphen may be a dash: "Great news-your booking is confirmed";
   // - lines the form already had before the click (completeBooking keeps those in `p.notes`), unless there are more
   //   of them now.
-  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed|(?<=^|[^\p{L}\p{N}\s"'“‘«(]\s*)(?<!\p{L}[-‑])(?:(?:your )?(?:booking is|(?:reservation|booking) (?:is now|has (?:now )?been)) confirmed|(?:votre )?réservation (?:(?:est|a)(?: bien| maintenant| désormais)?(?: été)? )?confirmée(?!\p{L}))/giu;
+  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed|(?<=^|[^\p{L}\p{N}\s"'“‘«(]\s*)(?<!(?<!\p{L})pr[eé][-‑])(?:(?:your )?(?:booking is|(?:reservation|booking) (?:is now|has (?:now )?been)) confirmed|(?:votre )?réservation (?:(?:est|a)(?: bien| maintenant| désormais)?(?: été)? )?confirmée(?!\p{L}))/giu;
   const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
   const RE_CONDITION_NEXT = /^(?: ?\?| (?:only )?(?:once|when|if|unless|as soon as)\b| only after\b)/i;
   // Stricter for the other wordings, which notes use more loosely. Not for these: "Newcastle upon Tyne: reservation
@@ -125,9 +126,9 @@
   const RE_LOOSE = /^(?:reservation (?:is )?confirmed|booking confirmed)$/i;
   const RE_BOOKING_CONDITIONAL = /\b(upon|subject to|provided)\b[^.!?]*$/i;
   const RE_BOOKING_CONDITION_NEXT = /^(?: (?:after|until)\b|[\s,(–—-]+(?:only (?:once|when|after|if|upon)|once|as soon as|upon|subject to|provided|pending)\b)/i;
-  // The same for the French wordings (\b doesn't know accented letters).
+  // The same for the French wordings (\b doesn't know accented letters). "Chez Si Bon" is a name, not a condition.
   const FR_CONDITION = "une fois|aussitôt|sous (?:réserve|condition)|à (?:condition|(?:la )?réception)|pourvu qu|moyennant|sauf";
-  const RE_FR_CONDITIONAL = new RegExp("(?<!\\p{L})(?:(?:lorsque|quand|après|avant|si|en cas de|tant que|dès)(?![\\p{L}-])|(?:lorsqu|jusqu)['’]|s['’]il|" +
+  const RE_FR_CONDITIONAL = new RegExp("(?<!\\p{L}|chez )(?:(?:lorsque|quand|après|avant|si|en cas de|tant que|dès)(?![\\p{L}-])|(?:lorsqu|jusqu)['’]|s['’]il|" +
     FR_CONDITION + ")[^.!?]*$", "iu");
   // "confirmée dès maintenant" and "dès 19 h" are real.
   const RE_FR_CONDITION_NEXT = new RegExp("^(?: (?:lorsqu|quand|après|avant|si |en cas de|s['’]il)|[\\s,(–—-]+(?:" + FR_CONDITION +
