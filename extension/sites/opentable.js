@@ -113,17 +113,25 @@
   // Lines of the page that read like a confirmation. The restaurant's own notes can too, so these don't count:
   // - a condition before the phrase ("Once your reservation is confirmed, ...") or right after it ("... is confirmed
   //   once you pay"), or a question mark right after it. "You're all set when you arrive" is real, though;
-  // - "booking is confirmed" in the middle of a sentence ("No booking is confirmed until ...", "make sure your booking
-  //   is confirmed");
+  // - "booking is confirmed", "... has been/is now confirmed" and the French wordings in the middle of a sentence ("No
+  //   booking is confirmed until ...", "make sure your booking is confirmed", "Une fois votre réservation confirmée");
   // - lines the form already had before the click (completeBooking keeps those in `p.notes`), unless there are more
   //   of them now.
-  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed|(?<=^|[^\p{L}\p{N}\s"'“‘(]\s*)(?:your )?booking is confirmed/giu;
+  const RE_CONFIRMED = /you['’]re all set|reservation (?:is )?confirmed|booking confirmed|(?<=^|[^\p{L}\p{N}\s"'“‘«(]\s*)(?<!\p{L}[-‑])(?:(?:your )?(?:booking is|(?:reservation|booking) (?:is now|has (?:now )?been)) confirmed|(?:votre )?réservation (?:(?:est|a)(?: bien| maintenant| désormais)?(?: été)? )?confirmée(?!\p{L}))/giu;
   const RE_CONDITIONAL = /\b(once|when|after|before|if|until|unless|as soon as)\b[^.!?]*$/i;
-  const RE_CONDITION_NEXT = /^(?:\?| (?:only )?(?:once|when|if|unless|as soon as)\b| only after\b)/i;
-  // Stricter for "booking is confirmed", which notes use more loosely. Not for the others: "Newcastle upon Tyne:
-  // reservation confirmed" and "Reservation confirmed until 7:45 PM" are real, and missing one risks a second booking.
+  const RE_CONDITION_NEXT = /^(?: ?\?| (?:only )?(?:once|when|if|unless|as soon as)\b| only after\b)/i;
+  // Stricter for the other wordings, which notes use more loosely. Not for these: "Newcastle upon Tyne: reservation
+  // confirmed" and "Reservation confirmed until 7:45 PM" are real, and missing one risks a second booking.
+  const RE_LOOSE = /^(?:reservation (?:is )?confirmed|booking confirmed)$/i;
   const RE_BOOKING_CONDITIONAL = /\b(upon|subject to|provided)\b[^.!?]*$/i;
   const RE_BOOKING_CONDITION_NEXT = /^(?: (?:after|until)\b|[\s,(–—-]+(?:only (?:once|when|after|if|upon)|once|as soon as|upon|subject to|provided|pending)\b)/i;
+  // The same for the French wordings (\b doesn't know accented letters).
+  const FR_CONDITION = "une fois|aussitôt|sous (?:réserve|condition)|à (?:condition|(?:la )?réception)|pourvu qu|moyennant|sauf";
+  const RE_FR_CONDITIONAL = new RegExp("(?<!\\p{L})(?:(?:lorsque|quand|après|avant|si|en cas de|tant que|dès)(?![\\p{L}-])|(?:lorsqu|jusqu)['’]|s['’]il|" +
+    FR_CONDITION + ")[^.!?]*$", "iu");
+  // "confirmée dès maintenant" and "dès 19 h" are real.
+  const RE_FR_CONDITION_NEXT = new RegExp("^(?: (?:lorsqu|quand|après|avant|si |en cas de|s['’]il)|[\\s,(–—-]+(?:" + FR_CONDITION +
+    "|dès (?:que|qu['’]|lors|l['’]|(?:la )?réception|(?:le )?(?:paiement|versement|règlement))|en attente|seulement|uniquement))", "iu");
   // "Reservation confirmed When you arrive, ...": a capital starts a new sentence, except in a title ("Reservation
   // Confirmed Once You Pay").
   const newSentence = (phrase, next) => /^ \p{Lu}\p{Ll}/u.test(next) &&
@@ -134,7 +142,10 @@
     if (RE_CONDITIONAL.test(before)) return false;
     if (/all set/i.test(m[0])) return true;
     if (RE_CONDITION_NEXT.test(next)) return false;
-    return !/booking is/i.test(m[0]) || !(RE_BOOKING_CONDITIONAL.test(before) || RE_BOOKING_CONDITION_NEXT.test(next));
+    if (RE_LOOSE.test(m[0])) return true;
+    const fr = /confirmée$/i.test(m[0]);
+    return !(fr ? RE_FR_CONDITIONAL : RE_BOOKING_CONDITIONAL).test(before) &&
+      !(fr ? RE_FR_CONDITION_NEXT : RE_BOOKING_CONDITION_NEXT).test(next);
   }
   // After a sign-in, "You're all set, Sam!" is about the account: only wording that names the booking counts.
   const confirmedLines = (signedIn = false) => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
