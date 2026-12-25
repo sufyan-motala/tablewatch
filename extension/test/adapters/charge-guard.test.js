@@ -11,7 +11,7 @@ const FORM = window.document.body.innerHTML;
 const CARD = "<input autocomplete='cc-number'>";
 
 // One run over a fresh copy of the form with `html` added; `onEvent` can change the page mid-booking.
-async function run(html, { mode = "book", onEvent, wrap = (form) => form } = {}) {
+async function run(html, { mode = "book", onEvent, onConfirming, wrap = (form) => form } = {}) {
   const { document } = window;
   document.body.innerHTML = wrap(FORM);
   document.body.insertAdjacentHTML("beforeend", html.startsWith("<") ? html : `<p>${html}</p>`);
@@ -25,8 +25,9 @@ async function run(html, { mode = "book", onEvent, wrap = (form) => form } = {})
     pending: { target: "t", slot: "2026-12-20T19:30", href: null, restaurants: ["Some Restaurant"] },
     ui() {}, async save() {}, brokenPage: () => null, handleBroken() {},
     async event(e) { if (e.type === "booking_page") r.charge = e.charge; if (onEvent) onEvent(document); },
-    async confirming() { bot.pending.clicked = true; return true; },
-    failed: async (m) => { r.outcome = m; },
+    async confirming() { bot.pending.clicked = true; if (onConfirming) onConfirming(document); return true; },
+    async unconfirm() { bot.pending.clicked = false; },
+    failed: async (m) => { r.outcome = m; r.clicked = !!bot.pending.clicked; },
     skip: async () => { r.outcome = "skipped"; },
     rehearsed: async () => { r.outcome = "rehearsed"; },
     booked: async () => { r.outcome = "booked"; },
@@ -382,6 +383,18 @@ const books = (html) => test(`books: ${html}`, async () => {
   // "the card used at booking" says which card, not that the booking is free
   "You will be charged $95 per person to the card used at booking.",
   "Your card is charged $95 at booking, no-shows are charged to the card used at booking.",
+  // nor does "the card on file at booking", whatever else the sentence says
+  "You will be charged $95 per person to the card on file at booking.",
+  "You will be charged $95 per person to the card on file at booking and no-shows $25.",
+  "You will be charged $95 per person to the card on file at booking, no-shows are charged $25.",
+  "No-shows are charged $25 and you will be charged $95 per person to the card on file at booking.",
+  "No-shows are charged $25 and your card on file at booking will be charged $95 per person at booking.",
+  // a cancellation fee with words before it, after the price of the booking
+  "Your card will be charged $95 per person and all cancellations are charged $25",
+  "Your card will be charged $95 per person and same-day cancellations are charged $25",
+  "Your card will be charged $95 per person and all cancellations (or same-day cancellations) are charged $25",
+  "Your card will be charged $95 per person, late cancellations will be charged $25.",
+  "Your card will be charged $95 per person, but last minute cancellations incur a $25 fee.",
 ].forEach(blocks);
 
 // The final button itself, relabelled.
@@ -432,6 +445,11 @@ blocks(`${CARD}<p>24 hours notice of cancellation, otherwise your card will be c
 
 // Nor does a cancellation policy's amount or a notice period explain another amount.
 blocks(`${CARD}<p>24-hour cancellation policy: $25 per person</p><p>$95 per person</p>`);
+blocks(`${CARD}<h3>24-hour cancellation policy</h3><p>$25 per person</p><p>$95 per person</p>`);
+blocks(`${CARD}<p>$95 per person</p><h3>24-hour cancellation policy</h3><p>$25 per person</p>`);
+blocks(`${CARD}<h3>24-hour cancellation policy</h3><p>$190 for 2 guests</p>`);
+blocks(`${CARD}<h3>24-hour cancellation policy</h3><p>$95 per person at booking</p>`);
+blocks(`${CARD}<h3>24-hour cancellation policy</h3><p>$190.00</p>`);
 blocks(`${CARD}<p>24 hours notice is required, otherwise a $25 per person fee applies</p><p>$95 per person</p>`);
 blocks(`${CARD}<p>24 hours notice is required to book, otherwise $95 per person</p>`);
 
@@ -777,7 +795,20 @@ for (const other of [
   // the card used at booking
   "No-shows will be charged $25 per person to the card used at booking",
   "If you no-show, the card you provided at the time of booking will be charged $25 per person.",
+  "No-shows will be charged $25 per person to the card on file at booking",
+  "Late cancellations and no-shows will be charged $25 per person to the card on file at the time of booking.",
+  "If you no-show, the card on file at booking will be charged $25 per person.",
+  "We will charge the card on file at booking $25 per person if you no-show.",
+  "If you cancel within 24 hours, a cancellation fee applies and you will be charged $25 to the card used at booking.",
+  // cancellations with words before them
+  "Late cancellations are charged $25, same-day cancellations are charged $50.",
+  "You will be charged $25 per person for no-shows and same-day cancellations.",
+  "A $25 fee for no-shows and same-day cancellations will be charged.",
+  "You will be charged $25 per person, if cancellations are made within 24 hours.",
   // a card form and a late-cancellation amount
+  `${CARD}<h3>24-hour cancellation policy</h3><p>$25 per person</p>`,
+  `${CARD}<h3>48 hour cancellation policy:</h3><div>CA$25.00 per guest</div>`,
+  `${CARD}<div>24-hour cancellation policy. $25 per person</div>`,
   `${CARD}<p>24-hour cancellation policy: $25 per person</p>`,
   `${CARD}<p>24 hours notice is required, otherwise a $25 per person fee applies</p>`,
   `${CARD}<p>24 hours' notice is required. Otherwise, a $25 per person fee applies.</p>`,
@@ -825,6 +856,13 @@ test("a charge line that appears while the booking step is being reported still 
   const r = await run("", { onEvent: (d) => d.body.insertAdjacentHTML("beforeend", "<p>Total due today: $85.00</p>") });
   assert.equal(r.clicks, 0);
   assert.match(r.outcome, /may charge you now.*85/);
+});
+
+test("a total that appears while the click is being recorded stops the click, and the click is forgotten", async () => {
+  const r = await run("", { onConfirming: (d) => d.body.insertAdjacentHTML("beforeend", "<p>Total due today: $85.00</p>") });
+  assert.equal(r.clicks, 0);
+  assert.match(r.outcome, /may charge you now.*85/);
+  assert.equal(r.clicked, false);  // "book it manually", not "check your reservations"
 });
 
 test("rehearse still completes on a prepaid page, reporting the charge notice", async () => {

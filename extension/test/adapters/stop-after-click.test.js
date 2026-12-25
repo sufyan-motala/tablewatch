@@ -444,3 +444,53 @@ test("a closed tab's report carries the click time", async (ctx) => {
   await until(() => unknowns(s).length === 1, "the report");
   assert.ok(Number.isInteger(unknowns(s)[0].clicked_at));
 });
+
+// ---------------------------------------------------------------- a total that renders while the click is recorded
+// The total is on the page by the time background.js answers the "save" that records the click.
+function lateTotal(s, t) {
+  const send = t.window.chrome.runtime.sendMessage;
+  let seen = false;
+  t.window.chrome.runtime.sendMessage = async (m) => {
+    const recording = !seen && m.op === "save" && m.st.pending && m.st.pending.clicked;
+    const r = await send(m);
+    if (recording) {
+      seen = true;
+      assert.deepEqual(s.world.store.inflight.map((e) => e.pending.target), ["t"], "the click was recorded");
+      t.window.document.body.insertAdjacentHTML("beforeend", "<p>Total due today: $85.00</p>");
+    }
+    return r;
+  };
+}
+
+test("a total that shows while the click is recorded: not clicked, 'book it manually', the target isn't held", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = s.open();
+  lateTotal(s, t);
+  const failed = () => s.server.events.filter((e) => e.type === "failed");
+  await until(() => failed().length, "the failed report");
+  await sleep(100);
+  assert.equal(t.clicks, 0);
+  assert.equal(failed().length, 1);
+  assert.match(failed()[0].message, /may charge you now.*85/);
+  assert.ok(!failed()[0].unknown, "never clicked: not 'check your reservations'");
+  assert.equal(failed()[0].href, `${DETAILS}?x=1`);
+  assert.deepEqual(s.world.store.inflight, []);
+  assert.deepEqual(await s.planTargets(1), ["t", "u"]);
+});
+
+test("the same with Stop as the click is taken back: not clicked, nothing held, no 'check your reservations'", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = s.open();
+  lateTotal(s, t);
+  const send = t.window.chrome.runtime.sendMessage;
+  let undone = false;
+  t.window.chrome.runtime.sendMessage = async (m) => {
+    if (m.op === "unclick") { await s.stop(t); undone = true; }
+    return send(m);
+  };
+  await until(() => undone, "the click to be taken back");
+  await sleep(100);
+  assert.equal(t.clicks, 0);
+  assert.deepEqual(s.world.store.inflight, []);
+  assert.deepEqual(s.server.events.filter((e) => e.type === "failed"), []);
+});

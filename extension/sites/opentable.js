@@ -454,10 +454,14 @@
   // full" for a no-show (unless a refund is mentioned: then it was taken first).
   const RE_NOTICE = new RegExp(String.raw`(\b${NO_SHOW}\b(?:(?!\b(?:charg|bill|pay|paid|tak|collect)).){0,50}?\b(?:hours?|hrs?|days?|weeks?)) in advance\b`, "g");
   const RE_IN_FULL = new RegExp(String.raw`(\b${CHARGED}\b.{0,60}?) in full\b`, "g");
-  // Which card, not when: "No-shows will be charged $25 per person to the card used at booking".
-  const RE_WHICH_CARD = new RegExp(String.raw`(\bcard (?:(?:that )?you |(?:that )?(?:was|is) )?(?:used|use|provided?|given|give|entered|enter|supplied|saved)) ${AT_BOOKING}`, "g");
+  // Which card, not when: "No-shows will be charged $25 per person to the card used (or on file) at booking". Only in a
+  // clause that is a hold itself: not "You will be charged $95 to the card on file at booking and no-shows $25". An "if"
+  // at the start is for all of them: "If you no-show, a fee applies and you will be charged $25 to the card ...".
+  const RE_WHICH_CARD = new RegExp(String.raw`(\bcard (?:(?:(?:that )?you |(?:that )?(?:was|is) )?(?:used|use|provided?|given|give|entered|enter|supplied|saved)|on file)) ${AT_BOOKING}`, "g");
+  const RE_CLAUSE = /((?:,? (?:and|but)|,) (?=no[- ]?shows?\b|cancell?ations?\b)|,? (?:and|but) (?=(?:an?|the|you|your|we) ))/;
   function dropHoldTiming(sentence) {
-    const s = isHold(sentence) ? sentence.replace(RE_WHICH_CARD, "$1 ~") : sentence;
+    const clauses = /^(?:if|when|should|in case|in the event)\b/.test(sentence) ? [sentence] : sentence.split(RE_CLAUSE);
+    const s = clauses.map((c) => (isHold(c) ? c.replace(RE_WHICH_CARD, "$1 ~") : c)).join("");
     const t = s.replace(RE_NOTICE, "$1 ~");
     return isHold(t) && !/refund|\bpaid\b/.test(t) && !RE_MONEY_BACK.test(t) ? t.replace(RE_IN_FULL, "$1 ~") : t;
   }
@@ -475,12 +479,12 @@
       block.search(RE_FINAL) < 0;
   }
 
-  // "24-hour cancellation policy: $25 per person"
+  // "24-hour cancellation policy: $25 per person", also as a heading with only the amount under it.
   const RE_POLICY_AMOUNT = new RegExp(String.raw`^\d+[- ](?:hours?|hrs?|days?) cancell?ation policy ?[:–-] ?[a-z]{0,3}${PRICE}(?: ?(?:per |\/ ?)(?:person|guest))?(?: fee)?\.?$`);
   // Charged only for cancelling late, in this sentence or as the end of the one before it.
   // ("$95 per person, not charged if you need to cancel" isn't, but "not charged if you cancel in time, otherwise $25" is.)
   const isLateCancel = (s, before) => isHold(/\b(?:otherwise|thereafter|after (?:that|this|then|which))\b/.test(s) ? s : s.replace(RE_FREE_CANCEL, " ~ ")) ||
-    RE_POLICY_AMOUNT.test(s) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
+    RE_POLICY_AMOUNT.test(s) || RE_POLICY_AMOUNT.test(`${before.replace(/ ?[:.]$/, "")}: ${s}`) || RE_CANCEL_THEN.test(s.replace(RE_FINAL, " ~ ")) ||
     (RE_AFTER_THAT.test(s) && (isHold(before) || allowsCancelUntil(before)));
 
   // What the sentence still says about a charge once the reassurance is gone.
@@ -490,8 +494,8 @@
     if (inPolicy) return false;
     const before = plain(previous || "").replace(/^cancel/, "if cancel");
     // "You will be charged $95 and a no-show fee applies": the second clause doesn't excuse the first.
-    // Nor does "... and no-shows are charged $25"; not split: "charged $25 for late arrivals and no-shows".
-    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )|(?:,? (?:and|but)|,) (?=(?:no[- ]?shows?|cancell?ations?)\b[^,;]{0,40}? (?:is|are|will|may|can|incurs?|pay) )/)[0];
+    // Nor does "... and (all, same-day) cancellations are charged $25"; not split: "charged $25 for late arrivals and no-shows".
+    const first = s.split(/ (?:and|but) (?=(?:an?|the|any|no|late|less|you|we|if) )|(?:,? (?:and|but)|,) (?=(?:(?!(?:if|when|where|should|unless|only|for|with)\b)[a-z\d-]+ ){0,3}(?:no[- ]?shows?|cancell?ations?)\b[^,;]{0,40}? (?:is|are|will|may|can|incurs?|pay) )/)[0];
     return [s, first].some((c) => RE_CHARGE.test(c) &&
       !(isLateCancel(c, before) && !RE_MONEY_BACK.test(c)) &&
       !(RE_LATER.test(c) && !RE_PART_PAID.test(c)) && !(RE_EXTRA.test(c) && !hasPlus(c)));
@@ -638,17 +642,22 @@
     }
     // Never press Complete on a form that charges now; hand the link back (book mode only: a rehearsal
     // still completes, and the log shows the notice). Read again: a total can render late.
+    const refuse = (notice) => bot.failed(`this booking may charge you now (${JSON.stringify(notice)}) - ` +
+                                          "not booked automatically, finish by hand if you want it");
     const notice = chargeNotice() || charge;
-    if (notice && bot.mode === "book") {
-      return bot.failed(`this booking may charge you now (${JSON.stringify(notice)}) - not booked automatically, ` +
-                        "finish by hand if you want it");
-    }
+    if (notice && bot.mode === "book") return refuse(notice);
     if (bot.mode === "rehearse") return bot.rehearsed();
 
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
     if (!(await bot.confirming())) return;
+    // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
+    const late = chargeNotice();
+    if (late) {
+      await bot.unconfirm();
+      return bot.pending === p ? refuse(late) : undefined;
+    }
     const formPath = location.pathname;
     button.click();
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
