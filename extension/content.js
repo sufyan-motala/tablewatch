@@ -18,6 +18,7 @@
   // Keeps the server from thinking the tab died. By the clock, not by counting polls: Chrome slows a
   // background tab's timers to one a minute.
   const LOGIN_REMINDER_MS = 5 * 60 * 1000;
+  const SIGN_IN_AGAIN_MS = 24 * 60 * 60 * 1000;  // see bot.signIn()
   const log = TW.log;
   const onBusyPage = () => !!(site && site.isBusyPage && site.isBusyPage(location));
 
@@ -199,7 +200,9 @@
       if (replaced()) return;
       st.plan = plan;
       // The server doesn't know yet about a booking still in st.unsent: never check that target again.
-      st.plan.checks = TW.withoutBooked(st.plan.checks, st.unsent);
+      // Dates with a failed slot go last: their other slots may fail the same way, and each failure holds the
+      // target for an hour, on every date.
+      st.plan.checks = TW.failedLast(TW.withoutBooked(st.plan.checks, st.unsent), st.failedDates);
     } catch (e) {
       if (replaced()) return;
       console.error("[tablewatch] /plan failed:", e);
@@ -256,20 +259,30 @@
 
     if (st.plan.mode !== "alert" && !brokenPage(true) && site.signedOut()) return loginRequired(c);
 
-    // In the window, not yet passed, closest to preferred first.
-    const slots = TW.filterSlots(r.slots, c, st.plan.not_before);
-    const best = slots[0];
     const broken = r.found ? null : brokenPage(true);
+    if (!broken) forgetTried(c, r.slots);  // no slots box at all is how a fully booked day shows
+    // In the window, not yet passed, closest to preferred first; slots already tried last.
+    const slots = TW.triedLast(TW.filterSlots(r.slots, c, st.plan.not_before), (st.tried || {})[c.target]);
+    const held = slots.length > 0 && st.plan.mode === "book" && (waitsForOtherDate(c) || await heldForUser(c));
+    if (replaced()) return;
+    if (held) c.held = true;
+    const best = held ? null : slots[0];
     await event({
       type: "check", target: c.target, date: c.date, title: document.title, broken, boxes: r.boxes,
       container_found: r.found, shown: r.slots.length,
       shown_times: r.slots.map((s) => s.when), acceptable: slots.map((s) => s.when),
       slot: best ? best.when : "", href: best ? (best.href || location.href) : undefined, html: r.html,
+      held: held || undefined,  // the server alerts about new slots, as nothing here will book them
     });
     if (replaced()) return;
     if (broken) return handleBroken(broken);
     if (st.breaks || st.busy) { st.breaks = 0; st.busy = 0; save(); }  // a normal page: not blocked any more
 
+    if (held) {
+      await event({ type: "log", message: `${c.target} ${c.date}: not booking, you may be booking by hand ` +
+                                          "(for an hour after a \"Book manually\" alert)" });
+      if (replaced()) return;
+    }
     if (!best) return nextCheck(false);
     if (st.plan.mode === "alert") {
       await event({ type: "found", target: c.target, slot: best.when, href: best.href || location.href });
@@ -277,9 +290,47 @@
       return nextCheck(false);
     }
     st.pending = { target: c.target, slot: best.when, href: best.href || location.href, clicked: false,
-                   restaurants: site.restaurantNames() };
+                   mode: st.plan.mode, restaurants: site.restaurantNames() };
     ui(`opening booking page ${c.target} ${best.when}...`, "#ffd700");
     return site.openSlot(best, bot);
+  }
+
+  // A "Book manually" alert went out for this target within the hour: the user may be booking by hand right
+  // now, so booking any slot of it, on any date, could be a second reservation. Asked right before going for a
+  // slot; background.js keeps the hold, so Stop and Start don't lose it.
+  async function heldForUser(c) {
+    const r = await send({ op: "held", target: c.target });
+    if (!r.ok) throw new Error(r.error);  // can't tell -> don't book
+    return r.held;
+  }
+
+  // The hold ended during this round, after it kept another date's slot from being booked: a date with a failed
+  // slot waits for the next round, which gives that other date the first try.
+  const waitsForOtherDate = (c) => !!((st.failedDates || {})[c.target] || {})[c.date] &&
+    st.plan.checks.some((o) => o.held && o.target === c.target);
+
+  // Slots that couldn't be booked, kept in st.tried as { target: { when: { at, failed } } }.
+  // Without this the slot closest to `preferred` would be picked again every round for as long as it's
+  // offered, and other acceptable ones never tried. A skip counts for an hour: the cause may have been temporary.
+  // `failed` (the user got an alert) counts until the slot's time has passed: the target is held for an hour
+  // (heldForUser), so an hour's mark would be gone just when it's needed. Kept when the slot goes: one that's
+  // missing at a look now and then would go first again after each hold, fail, and renew the hold.
+  // st.failedDates, { target: { date: at } }, has each date's last failure, kept likewise.
+  const TRIED_MS = 60 * 60 * 1000;
+  function markTried(p, failed = false) {
+    st.tried = st.tried || {};
+    st.tried[p.target] = { ...st.tried[p.target], [p.slot]: { at: Date.now(), failed } };
+    if (!failed) return;
+    st.failedDates = st.failedDates || {};
+    st.failedDates[p.target] = { ...st.failedDates[p.target], [p.slot.slice(0, 10)]: Date.now() };
+  }
+  // A skipped slot no longer offered was taken: if it comes back, it's a new chance.
+  function forgetTried(c, offered) {
+    const tried = (st.tried || {})[c.target] || {};
+    for (const when of Object.keys(tried)) {
+      const gone = when.slice(0, 10) === c.date && !offered.some((s) => s.when === when);
+      if (when < st.plan.not_before || (!tried[when].failed && (gone || Date.now() - tried[when].at > TRIED_MS))) delete tried[when];
+    }
   }
 
   // ---------------------------------------------------------------- booking outcomes
@@ -316,7 +367,21 @@
     // Drop the slot without a "book manually" alert (wrong restaurant, ...).
     skip() {
       if (!st.pending) return;  // restarted during the adapter's last report
+      markTried(st.pending);
       st.pending = null; save(); nextCheck(false);
+    },
+    // The site wants a sign-in before going on (not clicked yet): pause until signed in, then look again.
+    // Nothing wrong with the slot, so no "book manually" alert. Only once a day: if the site asks again although
+    // you look signed in, pausing doesn't help, and every round would send "signed in" and try the same slot again.
+    signIn() {
+      if (!st.pending) return;
+      if (Date.now() - (st.signInAt || 0) < SIGN_IN_AGAIN_MS) {
+        return bookingFailed(`${site.label} keeps asking to sign in before the booking form`);
+      }
+      st.signInAt = Date.now();
+      const c = bot.check;
+      st.pending = null;
+      return loginRequired(c, true);
     },
     // rehearse mode: reached the last step and stopped before confirming.
     async rehearsed() {
@@ -364,9 +429,10 @@
       if (isBot) return nextCheck(false);
       return ui(`booking not confirmed for ${p.target} ${p.slot} - check your reservations`, "#ffb3b3");
     }
+    markTried(p, true);
     st.pending = null;
     const mine = st;
-    const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message });
+    const sent = await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href, message, mode: p.mode });
     if (isBot && st !== mine) return;  // restarted meanwhile: the new rotation owns the page
     if (sent) return nextCheck(false);
     ui(`couldn't book ${p.target} ${p.slot} - it may still be open, book it yourself`, "#ffb3b3");
@@ -398,9 +464,10 @@
     if (st !== mine) return;
     if (st.pending) {
       const p = st.pending;
+      markTried(p, true);
       st.pending = null;
       await reliableEvent({ type: "failed", target: p.target, slot: p.slot, href: p.href,
-                    message: `page broke before booking: ${reason}` });
+                    message: `page broke before booking: ${reason}`, mode: p.mode });
     }
     if (st !== mine) return;
     st.breaks = (st.breaks || 0) + 1;
@@ -422,12 +489,17 @@
   // Booking needs your login. Checked on every restaurant page in rehearse/book mode; when the site
   // shows you signed out, the bot pauses until you sign in in the bot tab.
   // Mid-login (sign-in page or dialog open, typing): don't conclude anything, don't navigate away.
-  const loggingIn = () => /authenticate|login|sign-?in|register/i.test(location.pathname) ||
+  // A page we check is a restaurant's, whatever its name (/r/design-inn).
+  const onCheckedPage = () => ((st.plan && st.plan.checks) || []).some((c) => new URL(c.url).pathname === location.pathname);
+  const loggingIn = () => (/authenticate|login|sign-?in|register/i.test(location.pathname) && !onCheckedPage()) ||
     [...document.querySelectorAll("[role='dialog'], [aria-modal='true'], dialog[open]")].some(TW.visible) ||
     (document.activeElement && /^(input|textarea|select)$/i.test(document.activeElement.tagName));
 
-  async function loginRequired(c) {
+  // `booking`: asked for on the way to a slot (bot.signIn). An open slot is waiting, so the server always alerts,
+  // even if it sent a sign-in alert just before. Kept in `st` until the server has it.
+  async function loginRequired(c, booking = false) {
     const mine = st;
+    st.loginForSlot = booking || undefined;
     st.login = true; st.expect = null; save();
     await reportLogin({ target: c && c.target, date: c && c.date });
     // Stopped (and maybe started again) during the send: waiting now would cancel the new rotation's timer.
@@ -437,8 +509,8 @@
   // the next poll tries again.
   async function reportLogin(ev) {
     const mine = st;  // Stop or a new Start replaces it
-    const ok = await event({ type: "login_required", site: site.name, ...ev });
-    if (ok && isBot && st === mine) { st.login = Date.now(); save(); }
+    const ok = await event({ type: "login_required", site: site.name, booking: st.loginForSlot, ...ev });
+    if (ok && isBot && st === mine) { st.login = Date.now(); delete st.loginForSlot; save(); }
   }
   function waitForLogin() {
     clearTimeout(timer);

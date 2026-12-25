@@ -95,8 +95,52 @@ def test_rehearse_check_and_failure_events(cfg, sent, caplog):
     h.handle({"type": "rehearsed", "target": "a", "slot": "2026-11-10T19:00"})
     assert sent == ["Rehearsal OK: a"]
     assert not h.booked.has("a")  # rehearsal never records a booking
+    # The extension holds the target only if the user was alerted: once per slot.
+    failed = {"type": "failed", "target": "a", "slot": "2026-11-10T19:30", "message": "card"}
+    assert h.handle(failed)["alerted"] is True
+    assert h.handle(failed)["alerted"] is False
+    assert sent == ["Rehearsal OK: a", "Book a manually!"]
+
+
+@pytest.mark.parametrize("mode, held", [("book", True), ("rehearse", False)])
+def test_book_manually_alert_says_the_target_is_paused(cfg, monkeypatch, mode, held):
+    alerts = []
+    monkeypatch.setattr(server_mod, "notify", lambda s, alert: alerts.append(alert))
+    cfg.settings.mode = mode
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
     h.handle({"type": "failed", "target": "a", "slot": "2026-11-10T19:30", "message": "card"})
-    assert sent[-1] == "Book a manually!"
+    [alert] = alerts
+    assert alert.title == "Book a manually!"
+    assert "Tap to book it yourself now." in alert.message
+    # Only book mode holds the target, so only there is it true.
+    assert ("paused for 1 hour" in alert.message) is held
+    assert ("If you book by hand, remove the target" in alert.message) is held
+
+
+def test_slot_opening_during_the_hold_alerts_without_booking(cfg, monkeypatch):
+    alerts = []
+    monkeypatch.setattr(server_mod, "notify", lambda s, alert: alerts.append(alert))
+    cfg.settings.mode = "book"
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    old, other, new = (f"2026-11-10T{t}" for t in ("19:00", "20:00", "20:30"))
+
+    def check(*slots, **kw):
+        alerts.clear()
+        h.handle({"type": "check", "target": "a", "date": "2026-11-10", "container_found": bool(slots),
+                  "shown": len(slots), "shown_times": slots, "acceptable": list(slots), "slot": "", **kw})
+        return [a.title for a in alerts]
+
+    assert check(old, other, slot=old) == ["Opening at a"]
+    h.handle({"type": "failed", "target": "a", "slot": old, "message": "card"})
+    assert check(other, old, held=True) == []  # both were open before the hold
+    assert check(other, new, old, held=True) == ["Opening at a"]
+    [alert] = alerts
+    assert "08:30 PM" in alert.message and "not booking it" in alert.message
+    assert "trying to book" not in alert.message
+    assert "20%3A30" in alert.click  # the restaurant page at that time
+    assert check(other, new, old, held=True) == []  # once
+    assert check(held=True) == []
+    assert check(old, held=True) == ["Opening at a"]  # gone and back: a new chance
 
 
 def test_stale_browser_warning(cfg, sent, monkeypatch):
@@ -404,6 +448,16 @@ def test_login_pause_alerts(cfg, sent):
     h.last_login_alert -= server_mod.LOGIN_ALERT_EVERY + 1
     h.handle({"type": "login_required"})
     assert sent[-1] == "Sign in to the booking site!"  # no site in the event
+
+
+def test_sign_in_asked_for_on_the_way_to_a_slot_always_alerts(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle({"type": "login_required", "target": "a", "site": "opentable"})
+    h.handle({"type": "login_ok"})
+    h.handle({"type": "login_required", "target": "a", "site": "opentable", "booking": True})  # minutes later
+    assert sent == ["Sign in to OpenTable!", "tablewatch signed in", "Sign in to OpenTable!"]
+    h.handle({"type": "login_required", "site": "opentable", "reminder": True})
+    assert len(sent) == 3  # reminders stay limited
 
 
 def test_config_errors_are_readable(tmp_path):

@@ -34,7 +34,7 @@ the best one for you, or sends you an alert with the link.
 The server decides what to check and when; the extension, in one dedicated "bot tab", loads each
 (restaurant × date) page with a random 8–20 s gap between pages (`page_gap_seconds`), then waits 60–120 s
 (`poll_interval_seconds` plus up to `jitter_seconds`) before the next round. On each page it keeps the slots inside your `earliest`–`latest` window that haven't passed and
-picks the one closest to `preferred`. What happens next depends on `mode`:
+picks the one closest to `preferred` (slots it just couldn't book, e.g. because the seating isn't one you accept, go last). What happens next depends on `mode`:
 
 | mode                 | with the best slot                                                                             |
 | -------------------- | ---------------------------------------------------------------------------------------------- |
@@ -49,6 +49,10 @@ total or a "Pay" or "Purchase" button, in English or French, or a card form next
 fees, card holds, a discount, a menu's price per person, a corkage, cake, split-plate or parking fee, "you will not be charged today" and "no deposit required" don't stop it. It matches text and
 doesn't detect charges: it can miss unusual wording, other languages and text inside embedded payment frames, and can refuse an ordinary hold,
 so only use `book` for restaurants you've checked.
+
+After a "Book manually" alert, `book` mode books nothing for that target, on any date, for an hour, so it can't add a
+second reservation to yours; the alert says so. A slot that opens meanwhile still gets an "Opening" alert, without being booked. If you do book by hand, remove the target before the hour is up:
+after it, tablewatch goes on with the target's other slots, first on dates where none has failed.
 
 ## Quick start (rehearsal: never books)
 
@@ -177,7 +181,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 
 | Alert                                       | When                                                                         | Priority   |
 | ------------------------------------------- | ---------------------------------------------------------------------------- | ---------- |
-| 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now                                  | high       |
+| 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now (or not, in the hour after a "Book manually" alert: book it yourself) | high (**urgent** if not booking it) |
 | 🎉 **Booked …!**                            | booking confirmed; the target is no longer watched                           | high       |
 | 🎉 **Booked …!** (urgent variant)          | the booking went through but `booked.json` couldn't be written; the alert says so. Fix the data directory or remove the target, or a restart could book it again | **urgent** |
 | ⚠️ **Check your reservations**              | the booking button was pressed but the outcome is unclear (no confirmation, odd, broken or busy page, tab closed, browser restarted); it may be booked, and the target isn't checked for the rest of the hour | **urgent** |
@@ -185,7 +189,7 @@ Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`).
 | 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
 | ✅ Rehearsal OK (`rehearse`)                | reached the booking form without booking                                     | low        |
 | ⏳ tablewatch paused                        | the site showed its busy page (at most hourly)                               | default    |
-| 🔑 **Sign in to …!**                        | the bot tab is signed out (rehearse/book); paused until you sign in, repeats every 30 min | **urgent** |
+| 🔑 **Sign in to …!**                        | the bot tab is signed out, or the site asks to sign in before the booking form (rehearse/book; asked again within 24 h, that slot gets a "Book … manually!" alert instead); paused until you sign in, repeats every 30 min | **urgent** |
 | ✅ tablewatch signed in                     | you signed in; checking again                                                | low        |
 | 🧹 tablewatch blocked: cleared data         | a [broken page](#broken-pages); data cleared, retrying in 2 / 5 min          | high       |
 | 🚨 **tablewatch still blocked!**            | the 3rd broken page in a row, then every 4th (about every 2 h)               | **urgent** |

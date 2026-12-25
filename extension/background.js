@@ -46,7 +46,8 @@ async function server(path, body) {
       signal: AbortSignal.timeout(10000),
     });
   } catch (e) {
-    throw new Error(`can't reach ${SERVER} (${e.message}) - is the container up? (docker compose ps)`);
+    throw Object.assign(new Error(`can't reach ${SERVER} (${e.message}) - is the container up? (docker compose ps)`),
+                        { unreachable: e.name !== "TimeoutError" });
   }
   if (!r.ok) throw Object.assign(new Error(`tablewatch server HTTP ${r.status}`), { status: r.status });
   return r.json();
@@ -133,10 +134,10 @@ function flushOwed() {
 // `clicked`: false only if the final button was never pressed; anything else may be a real booking.
 async function settle(tabId, ev, clicked) {
   if (!ev || (ev.type !== "booked" && ev.type !== "failed")) return { ok: false, error: "not an outcome" };
-  // Never clicked: nothing to hold, and the table may still be open ("book it manually"). Not queued, like
+  // Never clicked: no outcome to wait for, and the table may still be open ("book it manually"). Not queued, like
   // the events Stop drops: sent hours later it would be a stale alert.
   if (ev.type === "failed" && clicked === false) {
-    await server("/event", { ...ev, late: true }).catch((e) => console.warn("[tablewatch]", e.message));
+    await sendEvent({ ...ev, late: true }).catch((e) => console.warn("[tablewatch]", e.message));
     return { ok: true };
   }
   // A clicked "failed" from here is never "go book it": this tab wasn't being watched, so it may be booked.
@@ -158,6 +159,35 @@ async function settle(tabId, ev, clicked) {
 }
 const heldTargets = async () => [...(await inflight()).map((e) => e.pending.target),
                                  ...(await update("owed", (l) => l)).map((e) => e.target)];
+// `manual`: [{ target, slot, at }], "book it manually" alerts of the last hour. The user may be booking by hand,
+// so nothing is booked for that target meanwhile, on any date: a target is booked once. Kept here so it
+// outlives Stop and Start.
+// Noted before sending: the alert may have gone out even if no answer comes back in time. Taken back if the
+// server says it sent none (it alerts once per slot): else a slot that never works would hold the target forever.
+// Also if the server is down or refuses: no alert, no hold. A queued one holds the target by itself
+// (heldForUser), until it's sent or Stop drops it.
+// Only book mode holds: a rehearsal's alert says nothing about a pause, also not after a switch to book mode.
+const holds = (ev) => ev.type === "failed" && !ev.unknown && ev.mode !== "rehearse";
+async function sendEvent(ev) {
+  if (!ev || !holds(ev)) return server("/event", ev);
+  const warn = (e) => console.warn("[tablewatch]", e.message);  // storage failing: the alert still has to go out
+  const e = { target: ev.target, slot: ev.slot, at: Date.now() };
+  await update("manual", (l) => [...l.filter((x) => !expired(x)), e]).catch(warn);
+  const takeBack = () => update("manual", (l) => l.filter((x) => !(x.target === e.target && x.slot === e.slot && x.at === e.at))).catch(warn);
+  try {
+    const r = await server("/event", ev);
+    if (r.alerted === false) await takeBack();
+    return r;
+  } catch (err) {
+    if (err.unreachable || err.status) await takeBack();  // else (no or half an answer) it may have alerted
+    throw err;
+  }
+}
+// Also held while the alert is still waiting for the server.
+async function heldForUser(bot, target) {
+  return keptUnsent(bot).some((e) => holds(e) && e.target === target) ||
+    (await update("manual", (l) => l)).some((e) => !expired(e) && e.target === target);
+}
 async function plan() {
   await flushOwed();
   // Before and after: a click may be resolved while /plan is in flight, and that answer predates it.
@@ -225,6 +255,8 @@ async function handle(msg, sender) {
     case "unclick":  // recorded the click, then didn't press the button
       await clearInflight(tabId, msg.target);
       return { ok: true };
+    case "held":
+      return { ok: true, held: await heldForUser(bot, msg.target) };
     case "settle":
       return settle(tabId, msg.ev, msg.clicked);
     case "start": {
@@ -250,7 +282,10 @@ async function handle(msg, sender) {
       return mine ? clearData() : { cleared: false, error: "not the bot tab" };
     case "api":
       if (!API[`${msg.body ? "POST" : "GET"} ${msg.path}`]) return { ok: false, error: `api ${msg.path} not allowed` };
-      try { return { ok: true, data: msg.path === "/plan" ? await plan() : await server(msg.path, msg.body) }; }
+      try {
+        return { ok: true, data: msg.path === "/plan" ? await plan()
+          : msg.path === "/event" ? await sendEvent(msg.body) : await server(msg.path, msg.body) };
+      }
       catch (e) { return { ok: false, error: e.message, status: e.status }; }
     default:
       return { ok: false, error: `unknown op ${msg.op}` };

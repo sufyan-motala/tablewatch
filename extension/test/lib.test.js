@@ -52,6 +52,23 @@ const c = { date: D, earliest: "18:00", latest: "20:30", preferred: "19:30" };
 const slot = (t, d = D) => ({ when: `${d}T${t}` });
 const times = (xs) => xs.map((s) => s.when.slice(11));
 
+test("triedLast: untried slots first in their order, then the one tried longest ago; input untouched", () => {
+  const all = ["19:30", "19:00", "20:30", "18:00"].map((t) => slot(t));
+  assert.deepEqual(times(TW.triedLast(all, { [`${D}T19:30`]: { at: 200 }, [`${D}T20:30`]: { at: 100 } })), ["19:00", "18:00", "20:30", "19:30"]);
+  assert.deepEqual(times(TW.triedLast(all)), times(all));
+  assert.deepEqual(times(all), ["19:30", "19:00", "20:30", "18:00"]);
+});
+
+test("failedLast: dates where a slot failed last, longest ago first; other targets don't count; input untouched", () => {
+  const check = (target, day) => ({ target, date: `2026-12-${day}` });
+  const all = [check("a", 20), check("a", 21), check("a", 22), check("b", 20), check("b", 21)];
+  const names = (cs) => cs.map((x) => x.target + x.date.slice(8));
+  const failedDates = { a: { "2026-12-20": 300, "2026-12-21": 200 } };
+  assert.deepEqual(names(TW.failedLast(all, failedDates)), ["a22", "b20", "b21", "a21", "a20"]);
+  assert.deepEqual(names(TW.failedLast(all)), names(all));
+  assert.deepEqual(names(all), ["a20", "a21", "a22", "b20", "b21"]);
+});
+
 test("filterSlots: keeps window inclusive, drops other dates, sorts by closeness to preferred", () => {
   const got = TW.filterSlots(
     [slot("17:45"), slot("18:00"), slot("20:30"), slot("20:45"), slot("19:00"), slot("19:30"), slot("19:00", "2026-12-21")],

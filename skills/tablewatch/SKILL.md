@@ -56,11 +56,15 @@ and `stopped`. Report it in plain words:
   `docker compose ps`; the user may need to press **Start watching in this tab** at
   <http://localhost:6080>.
 - `stopped: true`: the user pressed Stop. Don't restart it for them.
-- A "Sign in" alert or log line: they must log in to the booking site in the browser at :6080.
+- A "Sign in" alert or log line (signed out, or the site asked to sign in before the booking form): they must log in to the booking site in the browser at :6080.
 - `booked` lists targets already booked; those are no longer watched.
 - A "Check your reservations" alert: the booking button was pressed but the outcome is unknown. They must
   check their reservations or email before booking by hand; if it's booked, remove the target now (it's
   watched again within an hour).
+- A "Book … manually!" alert: a slot is open but tablewatch couldn't book it (the button was not pressed).
+  The user can book it from the link. In `book` mode nothing is booked for that target, on any date, for an
+  hour after the alert (a slot that opens meanwhile gets an "Opening" alert only); then tablewatch goes on with its other slots. If the user books by hand, remove the target
+  within that hour, or it may book a second table.
 - A "can't read slots!" alert means the site's markup changed and the adapter in `extension/sites/` needs a
   code fix; config edits won't help. Tell the user. A "Booked …!" alert saying it couldn't save
   `booked.json` means the data directory isn't writable: tell the user to fix it right away.
