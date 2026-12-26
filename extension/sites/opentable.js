@@ -20,6 +20,9 @@
   // spent elsewhere (at the bank).
   const RESULT_LIMIT_MS = 120000;
   const RESULT_PAGES = 5;
+  // Past both, a URL not seen since the click is the flow moving on, not the loop: it gets the full wait. Only this
+  // many URLs, so one that changes on every reload ends too (and the pending booking stays small).
+  const RESULT_URLS = 10;
   const COPY_HOLD_MS = 1000;  // a second copy of a line of the form must stay this long
 
   // ---------------------------------------------------------------- restaurant page
@@ -211,8 +214,11 @@
     const now = Date.now();
     p.waited = (p.waited || 0) + Math.min(now - (p.lastPageAt ?? now), RESULT_WAIT_MS);
     p.lastPageAt = now;
+    const urls = p.urls || (p.urls = []);
+    const fresh = urls.length < RESULT_URLS && !urls.includes(location.href);
+    if (fresh) urls.push(location.href);
     const saved = bot.save();
-    const reloading = p.pages > RESULT_PAGES && p.waited > RESULT_LIMIT_MS;
+    const reloading = !fresh && p.pages > RESULT_PAGES && p.waited > RESULT_LIMIT_MS;
     const result = await waitConfirmed(bot, p, reloading ? 0 : RESULT_WAIT_MS);
     await saved;  // a slow one must not land after the report's own save and bring the pending booking back
     if (bot.pending !== p) return;

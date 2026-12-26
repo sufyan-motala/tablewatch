@@ -175,7 +175,7 @@ def test_default_preferred_stays_inside_a_narrow_window(tmp_path, earliest, late
 def test_only_plain_decimals_are_numbers(tmp_path):
     p = tmp_path / "c.yaml"
     p.write_text("settings: {jitter_seconds: 0, poll_interval_seconds: 1_00, ntfy_topic: 0123}\n"
-                 + _t(base="name: a, party_size: 010, next_days: +3"))
+                 + _t(base="name: a, party_size: 10, next_days: +3"))
     cfg = load_config(p)
     assert (cfg.settings.jitter_seconds, cfg.settings.poll_interval_seconds, cfg.settings.ntfy_topic) == (0, 100, "0123")
     assert (cfg.targets[0].party_size, cfg.targets[0].next_days) == (10, 3)

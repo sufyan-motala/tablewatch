@@ -35,9 +35,13 @@ def _int(value, what: str, default=None) -> int:
     if isinstance(value, bool) or not isinstance(value, (int, str)):
         raise ValueError(f"{what}: expected a whole number, got {value!r}")
     try:
-        return int(value)
+        number = int(value)
     except ValueError:
         raise ValueError(f"{what}: expected a whole number, got {value!r}") from None
+    # 010 was 8 as YAML's octal, then silently 10: don't guess which was meant.
+    if isinstance(value, str) and re.match(r"\s*[-+]?0_?\d", value):
+        raise ValueError(f"{what}: expected a whole number without a leading zero, got {value!r}")
+    return number
 
 
 class _Loader(yaml.SafeLoader):

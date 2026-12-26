@@ -70,14 +70,29 @@ def test_default_preferred_is_the_quarter_hour_before_the_middle_but_never_outsi
         assert t.earliest <= t.preferred <= t.latest
 
 
-@pytest.mark.parametrize("raw,want", [("3", 3), ("'3'", 3), ("010", 10), ("08", 8), ("1_0", 10)])
+@pytest.mark.parametrize("raw,want", [("3", 3), ("'3'", 3), ("10", 10), ("1_0", 10)])
 def test_whole_numbers_are_decimal(tmp_path, raw, want):
     assert _load(tmp_path, HEAD + _target(party=raw)).targets[0].party_size == want
 
 
-@pytest.mark.parametrize("raw,want", [("0", 0), ("1_000", 1000), ("0100", 100), ("null", 60), ("", 60)])
+@pytest.mark.parametrize("raw,want", [("0", 0), ("1_000", 1000), ("null", 60), ("", 60)])
 def test_whole_number_settings(tmp_path, raw, want):
     assert _load(tmp_path, f"settings:\n  jitter_seconds: {raw}\n" + HEAD + _target()).settings.jitter_seconds == want
+
+
+# 010 was 8 as YAML's octal, then silently 10: refused rather than guessed, quoted or not.
+@pytest.mark.parametrize("raw", ["010", "'010'", "08", "00", "-010", "+010", "' 010 '", "0_1", "0x2"])
+def test_leading_zero_counts_are_refused(tmp_path, raw):
+    with pytest.raises(ValueError, match="party_size.*whole number") as e:
+        _load(tmp_path, HEAD + _target(party=raw))
+    msg = str(e.value)
+    assert "bistro" in msg and "\n" not in msg and ("leading zero" in msg or raw == "0x2"), msg
+
+
+@pytest.mark.parametrize("settings", ["jitter_seconds: 0100", "page_gap_seconds: [08, 20]"])
+def test_leading_zero_settings_are_refused(tmp_path, settings):
+    with pytest.raises(ValueError, match="leading zero"):
+        _load(tmp_path, f"settings:\n  {settings}\n" + HEAD + _target())
 
 
 @pytest.mark.parametrize("raw", ["2.0", "2.5", "1e1", "true", "no", "12:30", ".inf", ".nan"])
