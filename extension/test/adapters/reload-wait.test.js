@@ -1,5 +1,5 @@
 // After the Complete click, a page that keeps reloading itself restarts the wait for the confirmation each time.
-// The wait must still end, counted from the click, without cutting a normal or late page short.
+// The wait must still end, counted from the first of those pages, without cutting a normal or late page short.
 // Synthetic pages and a faked clock only: nothing real is contacted or booked.
 const test = require("node:test");
 const assert = require("node:assert/strict");
@@ -8,9 +8,10 @@ const { load } = require("./load.js");
 const URL_AFTER = "https://www.opentable.com/booking/processing";
 const pump = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
-// The pages after a click at t = 0: each loads `every` ms after the previous one, from `first` on, with the pending
-// booking kept, as background.js does. `render(window, at, t)` fills a page. Returns the first report and when it came.
-async function visit({ first = 1000, every = Infinity, clickedAt = 0, until = 10 * 60000, render = () => {} }) {
+// The pages after a click at t = 0: each loads `every` ms after the previous one, from `first` on (none after
+// `last`), with the pending booking kept, as background.js does. `render(window, at, t)` fills a page.
+// Returns the first report and when it came.
+async function visit({ first = 1000, every = Infinity, last = Infinity, clickedAt = 0, until = 10 * 60000, render = () => {} }) {
   const start = 4070908800000;
   let now = start, timers = [], report = null;
   let saved = JSON.stringify({ target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, notes: [],
@@ -34,7 +35,7 @@ async function visit({ first = 1000, every = Infinity, clickedAt = 0, until = 10
     await pump();
     if (report) break;
     const next = timers.sort((a, b) => a.at - b.at)[0];
-    if (load_ <= (next ? next.at : Infinity)) { now = load_; load_ += every; open(); continue; }
+    if (load_ <= (next ? next.at : Infinity)) { now = load_; load_ = load_ + every > start + last ? Infinity : load_ + every; open(); continue; }
     if (!next) break;
     timers.shift();
     now = Math.max(now, next.at);
@@ -92,6 +93,20 @@ test("a page that only loads long after the click (a bank's check, a slow load) 
       assert.ok(r.booked, `loaded after ${first} ms, confirmed ${ms} ms later: ${JSON.stringify(r)}`);
     }
   }
+});
+
+test("minutes at the bank don't use up the time for the pages after it", async () => {
+  const first = 3 * 60000, sixth = first + 5 * 2000;
+  const r = await visit({ first, every: 2000, until: first + 60000, last: sixth,
+                          render: (w, at, t) => { if (t >= sixth) at(3000, () => confirm(w)); } });
+  assert.ok(r && r.booked, JSON.stringify(r));
+});
+
+test("pages that keep reloading after the bank still end as one unclear result", async () => {
+  const first = 3 * 60000;
+  const r = await visit({ first, every: 2500 });
+  assert.match((r && r.failed) || "never reported", /unclear result/);
+  assert.ok(r.t >= first + 110000 && r.t <= first + 150000, `after ${r.t} ms`);
 });
 
 test("a confirmation already there on the last look is booked", async () => {
