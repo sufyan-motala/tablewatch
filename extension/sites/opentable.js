@@ -35,7 +35,7 @@
       try {
         const u = new URL(href, location.origin);
         const dt = u.searchParams.get("datetime") || u.searchParams.get("dateTime");
-        if (dt) return dt.slice(0, 16);
+        if (dt) return dt.slice(0, 16).replace(" ", "T");  // "2026-12-20 19:30" is the same slot
       } catch { /* not a URL */ }
     }
     return TW.parseTime(`${el.innerText || ""} ${el.getAttribute("aria-label") || ""}`, date);

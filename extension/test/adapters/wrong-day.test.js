@@ -85,12 +85,12 @@ test("a form that opens without a URL change is rehearsed for a time other than 
 });
 
 // The form alone: what its URL says against the slot 2026-12-20T19:30.
-async function form(query) {
+async function form(query, slot = "2026-12-20T19:30") {
   const { site, window } = load("booking-details.html", `${ORIGIN}/booking/details${query}`);
   window.TW.sleep = () => new Promise((r) => setTimeout(r, 1));
   let clicks = 0, outcome;
   const bot = { mode: "book", active: true, check: { party_size: 2 }, ui() {}, brokenPage: () => null, async save() {}, async event() {},
-    pending: { target: "t", slot: "2026-12-20T19:30", restaurants: ["Some Restaurant"] },
+    pending: { target: "t", slot, restaurants: ["Some Restaurant"] },
     async confirming() { bot.pending.clicked = true; return true; },
     failed(m) { outcome = m; }, skip() { outcome = "skipped"; }, booked() { outcome = "booked"; } };
   window.document.querySelector(COMPLETE).addEventListener("click", () => {
@@ -109,4 +109,22 @@ for (const q of ["", "?rid=1", "?datetime=", "?datetime=soon", "?datetime=2026-1
   "?datetime=2026-12-21T00:30:00+00:00", "?datetime=2026-12-21T00%3A30%3A00.000%2B0000", "?datetime=2026-12-20",
   "?datetime=2026-12-20T19%3A30", "?dateTime=2026-12-20T19%3A30%3A00-05%3A00", "?datetime=2026-12-20+19%3A30"]) {
   test(`form is completed: ${q || "(no query)"}`, async () => assert.deepEqual(await form(q), [1, "booked"]));
+}
+
+// A link's own time, written with a space or a "T", is the same slot as the form it opens.
+for (const [linkTime, formTime, want] of [
+  ["2026-12-20+19%3A30", "2026-12-20+19%3A30", [1, "booked"]],
+  ["2026-12-20%2019%3A30%3A00", "2026-12-20T19%3A30", [1, "booked"]],
+  ["2026-12-20T19%3A30", "2026-12-20+19%3A30", [1, "booked"]],
+  ["2026-12-20+19%3A30", "2026-12-26+19%3A30", [0, "skipped"]],
+]) {
+  test(`slot from a link with ${linkTime}, form with ${formTime}: ${want[1]}`, async () => {
+    const { site, window } = load("restaurant-open.html", PAGE);
+    window.document.querySelector("[data-test='time-slots']").innerHTML =
+      `<a href="${ORIGIN}/booking/details?rid=1&datetime=${linkTime}">7:30 PM</a>`;
+    const slots = site.readSlots({ date: "2026-12-20" }).slots.map((s) => s.when);
+    window.close();
+    assert.deepEqual([...slots], ["2026-12-20T19:30"]);
+    assert.deepEqual(await form(`?datetime=${formTime}`, slots[0]), want);
+  });
 }
