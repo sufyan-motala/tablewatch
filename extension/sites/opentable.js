@@ -14,6 +14,12 @@
   const BUTTON_WAIT_MS = 20000;
   const CONFIRM_WAIT_MS = 25000;
   const RESULT_WAIT_MS = 15000;  // for the confirmation text, once the click has led to another page
+  // A page that keeps reloading restarts that wait: stop once both are exceeded. Not on time alone, as a bank's check
+  // or a slow load can take minutes and the page after it still needs the full wait.
+  // Since the first page after the click, but with at most RESULT_WAIT_MS from one page to the next: a longer gap was
+  // spent elsewhere (at the bank).
+  const RESULT_LIMIT_MS = 120000;
+  const RESULT_PAGES = 5;
   const COPY_HOLD_MS = 1000;  // a second copy of a line of the form must stay this long
 
   // ---------------------------------------------------------------- restaurant page
@@ -201,7 +207,15 @@
   async function readResult(bot, p) {
     if (bot.pending !== p) return;
     bot.ui(`waiting for the confirmation of ${p.target} ${p.slot}...`, "#ffd700");
-    const result = await waitConfirmed(bot, p, RESULT_WAIT_MS);
+    p.pages = (p.pages || 0) + 1;
+    const now = Date.now();
+    p.waited = (p.waited || 0) + Math.min(now - (p.lastPageAt ?? now), RESULT_WAIT_MS);
+    p.lastPageAt = now;
+    const saved = bot.save();
+    const reloading = p.pages > RESULT_PAGES && p.waited > RESULT_LIMIT_MS;
+    const result = await waitConfirmed(bot, p, reloading ? 0 : RESULT_WAIT_MS);
+    await saved;  // a slow one must not land after the report's own save and bring the pending booking back
+    if (bot.pending !== p) return;
     if (result === "confirmed") return bot.booked(location.href);
     if (!result) return notConfirmed(bot, p);
   }
