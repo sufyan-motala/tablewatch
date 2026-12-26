@@ -205,9 +205,12 @@
   async function readResult(bot, p) {
     if (bot.pending !== p) return;
     bot.ui(`waiting for the confirmation of ${p.target} ${p.slot}...`, "#ffd700");
-    p.pages = (p.pages || 0) + 1; bot.save();
+    p.pages = (p.pages || 0) + 1;
+    const saved = bot.save();
     const reloading = p.pages > RESULT_PAGES && Date.now() - p.clickedAt > RESULT_LIMIT_MS;
     const result = await waitConfirmed(bot, p, reloading ? 0 : RESULT_WAIT_MS);
+    await saved;  // a slow one must not land after the report's own save and bring the pending booking back
+    if (bot.pending !== p) return;
     if (result === "confirmed") return bot.booked(location.href);
     if (!result) return notConfirmed(bot, p);
   }

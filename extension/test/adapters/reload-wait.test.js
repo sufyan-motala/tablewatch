@@ -57,6 +57,29 @@ test("a confirmation on a later reload is still booked", async () => {
   assert.ok(r.booked, JSON.stringify(r));
 });
 
+test("the fifth page still gets the full 15 s, however late", async () => {
+  const fifth = 100000 + 4 * 14500;
+  const r = await visit({ first: 100000, every: 14500, render: (w, at, t) => { if (t >= fifth) at(13000, () => confirm(w)); } });
+  assert.ok(r.booked && r.t < fifth + 14500, JSON.stringify(r));
+});
+
+for (const replaced of [false, true]) test(`the outcome is reported only after the page count is saved, ${replaced ? "and not for another booking" : "so that a slow save can't undo it"}`, async () => {
+  const { site, window } = load("booking-details.html", "https://www.opentable.com/booking/processing");
+  window.document.body.innerHTML = "<div>Please wait</div>";
+  let finish, booked = false;
+  const bot = { mode: "book", active: true, check: {}, ui() {}, async event() {}, save: () => new Promise((r) => { finish = r; }),
+                pending: { target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, clickedAt: Date.now(), notes: [] },
+                failed: async () => {}, booked: async () => { booked = true; } };
+  const routed = site.routeBooking(bot);
+  window.history.pushState({}, "", "/booking/view/1");  // confirmed at the next look
+  await new Promise((r) => setTimeout(r, 900));
+  assert.equal(booked, false);
+  if (replaced) bot.pending = { target: "u", slot: "2099-01-03T19:30", clicked: false };
+  finish();
+  await routed;
+  assert.equal(booked, !replaced);
+});
+
 test("one page still gets the full 15 s", async () => {
   const r = await visit({ render: (w, at) => at(14000, () => confirm(w)) });
   assert.ok(r.booked, JSON.stringify(r));
