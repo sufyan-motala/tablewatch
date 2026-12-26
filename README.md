@@ -125,7 +125,7 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 
 Write times with a colon, best quoted (`"19:30"`; unquoted `19:30` works too). A number without one (`17`,
 `900`) is rejected: write `"17:00"`, `"09:00"`. `party_size`, `poll_interval_seconds` and the other counts must be whole
-numbers (`2.5`, `true` and a leading zero, as in `010`, are rejected), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,
+numbers (`2.5` and `true` are rejected, and so is `010`, which could mean 10 or octal 8: write `10`; `08` is fine), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,
 dates in `dates` / `date_range` are plain `YYYY-MM-DD` (an unquoted date-time such as `2026-12-24T19:00:00` is rejected: put the time in `earliest`/`latest`), `earliest` must not be after `latest` (equal means a single time), and `preferred` must fall between them.
 
 Settings: `poll_interval_seconds` (default 60) must be at least 30: faster checking gets you blocked.

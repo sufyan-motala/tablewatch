@@ -19,7 +19,7 @@ settings:
 #  - Write times with a colon, best quoted: "19:30". A number without one (17, 900) is rejected:
 #    write "17:00", "09:00".
 #  - party_size, poll_interval_seconds, jitter_seconds, next_days and release numbers are whole numbers
-#    (3 or "3"); 2.5 and true/false are rejected. page_gap_seconds is [min, max] whole seconds, min <= max.
+#    (3 or "3"); 2.5 and true/false are rejected, and so is 010 (10, or octal 8?): write 10. page_gap_seconds is [min, max] whole seconds, min <= max.
 #  - earliest must not be after latest (equal = one exact time); preferred must lie between them (inclusive).
 #  - party_size >= 1; poll_interval_seconds >= 30; release.retry_seconds >= 20; for_minutes 1-30.
 #  - Each target needs at least one of dates / date_range / next_days / release; target names are unique.
