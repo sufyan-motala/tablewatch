@@ -235,6 +235,16 @@
     return heads.some((h) => names.some((n) => TW.nameMatches(h, n)));
   }
 
+  // The date (and time) in the booking form's URL when it isn't the slot's, else null. A time button without a link got
+  // the date that was asked for (slotTime), which is wrong if the page showed another day. A UTC time can't be compared.
+  function otherSlotInUrl(slot) {
+    const q = new URLSearchParams(location.search);
+    const dt = q.get("datetime") || q.get("dateTime") || "";
+    const m = /z$/i.test(dt) ? null : dt.match(/^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d))?/);
+    const shown = m && (m[2] ? `${m[1]}T${m[2]}` : m[1]);
+    return shown && !slot.startsWith(shown) ? shown : null;
+  }
+
   // Some restaurants add a required "I agree to the restaurant's terms" checkbox. Tick only agreement
   // boxes, never marketing opt-ins ("Sign me up for offers and news...").
   const RE_AGREE = /\b(agree|accept|acknowledge|terms|policy|policies|conditions)\b/i;
@@ -808,6 +818,13 @@
       await bot.event({ type: "warn", target: p.target, slot: p.slot,
                         message: `WRONG RESTAURANT? booking page headings ${JSON.stringify(heads.slice(0, 5))} ` +
                                  `don't match ${JSON.stringify(p.restaurants)} - not booking, skipping` });
+      return bot.skip();
+    }
+    // Nor for another day or time.
+    const other = otherSlotInUrl(p.slot);
+    if (other) {
+      await bot.event({ type: "warn", target: p.target, slot: p.slot,
+                        message: `WRONG DAY OR TIME? booking form is for ${other}, not ${p.slot} - not booking, skipping` });
       return bot.skip();
     }
     // Never press Complete on a form that charges now; hand the link back (book mode only: a rehearsal

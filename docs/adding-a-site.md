@@ -114,6 +114,8 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 - **In `rehearse` mode, stop before the final button** (`bot.rehearsed()`).
 - **Make sure it's the right restaurant** before confirming (`restaurantNames()` vs the booking page),
   so a "you may also like" slot is never booked. When in doubt, `bot.skip()`.
+- **Make sure it's the right day and time** too, where the booking page's URL gives them: a slot read from its text alone
+  got the date that was asked for, not the one the page showed.
 - **Only tick boxes the booking requires** (terms, cancellation policy), never marketing opt-ins.
 - **Fail loudly.** Anything unexpected → `bot.failed(...)` with a message saying what was seen; before the click
   the user gets the link and can book by hand.
