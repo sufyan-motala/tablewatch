@@ -81,7 +81,7 @@ doesn't, say so and ask the user to run the commands, or to use `docker compose 
    (+ optional `weekdays`). The `url` must start with `https://`. Times are restaurant-local; `preferred` must sit inside the window.
 3. For restaurants that release new dates at a fixed time ("opens 60 days ahead at 9:00 a.m."), add a
    `release:` block (`days_ahead`, `at`, `retry_seconds`, `for_minutes`, optional `delay_seconds`:
-   default 2, at most 3600). See the README section
+   default 2, at most 3600). With `dates` / `date_range` set, the release books only those days. See the README section
    "Release-time booking" for how to check `days_ahead`.
 4. Validate after every edit: `docker compose run --rm server tablewatch check` (or `uv run tablewatch
    check --config config.yaml --data-dir data` from the checkout). It exits 1 with a readable error

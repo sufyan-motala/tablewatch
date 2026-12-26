@@ -165,6 +165,16 @@ class Target:
             days.update(today + timedelta(days=self.next_days_from + i) for i in range(self.next_days))
         return sorted(d for d in days if d >= today and (self.weekdays is None or d.weekday() in self.weekdays))
 
+    def wants_release(self, day: date) -> bool:
+        """Whether the release window that opens `day` is one to check. `weekdays` filters it, and so do
+        `dates` / `date_range`: whoever listed dates must not get a table on some other one. (`next_days`
+        is a rolling window for cancellations, so it doesn't.)"""
+        if self.weekdays is not None and day.weekday() not in self.weekdays:
+            return False
+        if not (self.dates or self.date_range):
+            return True
+        return day in self.dates or bool(self.date_range and self.date_range[0] <= day <= self.date_range[1])
+
 
 @dataclass
 class Settings:

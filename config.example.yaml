@@ -49,6 +49,7 @@ targets:
   # Grab a table the moment new dates are released. Many restaurants say e.g. "Bookings open 60 days
   # in advance at 9:00 a.m." on their OpenTable page. At `at` every day, the date `days_ahead` days out
   # is checked every `retry_seconds` for `for_minutes`; regular checks pause 5 min before.
+  # Add dates / date_range to book only those days when they open.
   - name: release-day
     url: https://www.opentable.ca/r/some-restaurant
     party_size: 2
