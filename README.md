@@ -123,6 +123,9 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
   `[standard, any]` prefers Standard but takes anything. No match means the slot is reported as failed.
 - **Release-time booking:** a `release` block, see [below](#release-time-booking).
 
+A misspelt or unknown key (`weekday:`, `earlist:`) in `settings`, a target or its `release` stops startup with a
+message naming it, instead of being ignored.
+
 Write times with a colon, best quoted (`"19:30"`; unquoted `19:30` works too). A number without one (`17`,
 `900`) is rejected: write `"17:00"`, `"09:00"`. `party_size`, `poll_interval_seconds` and the other counts must be whole
 numbers (`2.5` and `true` are rejected, and so is `010`, which could mean 10 or octal 8: write `10`; `08` is fine), `page_gap_seconds` is `[min, max]` whole seconds with min ≤ max,

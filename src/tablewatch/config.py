@@ -3,8 +3,9 @@ from __future__ import annotations
 
 import os
 import re
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, fields
 from datetime import date, datetime, time, timedelta
+from difflib import get_close_matches
 from pathlib import Path
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
@@ -100,6 +101,17 @@ def _require(raw: dict, key: str, where: str):
     if raw.get(key) is None:
         raise ValueError(f"{where}: missing {key!r}")
     return raw[key]
+
+
+def _known_keys(raw: dict, cls: type, where: str) -> None:
+    """Refuse a key that isn't one of `cls`'s fields. Ignoring it left the default in place without a word:
+    `weekday: [fri]` or `earlist: "19:00"` could book a day or time nobody asked for."""
+    known = [f.name for f in fields(cls)]
+    for key in raw:
+        if key not in known:
+            close = get_close_matches(str(key).strip().lower().replace("-", "_"), known, n=1)
+            raise ValueError(f"{where}: unknown key {key!r}, "
+                             + (f"did you mean {close[0]!r}?" if close else f"expected one of {', '.join(known)}"))
 
 
 def _parse_weekday(value) -> int:
@@ -208,6 +220,7 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
         raise ValueError(f"{where}: expected a mapping of target settings, got {raw!r}")
     name = str(_require(raw, "name", where))
     where = f"target {name!r}"
+    _known_keys(raw, Target, where)
     url = _require(raw, "url", where)
     if not isinstance(url, str):
         raise ValueError(f"{where}: url must be text, got {url!r}")
@@ -231,6 +244,8 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
     dr = raw.get("date_range")
     if dr is not None and not (isinstance(dr, dict) and dr.get("start") and dr.get("end")):
         raise ValueError(f"{where}: date_range needs both start and end")
+    if dr and (extra := [k for k in dr if k not in ("start", "end")]):
+        raise ValueError(f"{where}: date_range: unknown key {extra[0]!r}, expected only start and end")
     t = Target(
         name=name,
         url=base_url(url),
@@ -273,6 +288,7 @@ def _parse_target(raw: dict, where: str = "target") -> Target:
 def _parse_release(raw: dict, where: str = "target") -> Release:
     if not isinstance(raw, dict):
         raise ValueError(f"{where}: release must be a mapping, got {raw!r}")
+    _known_keys(raw, Release, f"{where} release")
     r = Release(
         days_ahead=_int(_require(raw, "days_ahead", f"{where} release"), f"{where} release: days_ahead"),
         at=_field(_parse_time, _require(raw, "at", f"{where} release"), f"{where} release", "at"),
@@ -314,11 +330,17 @@ def load_config(path: str | Path) -> Config:
         raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
         raise ValueError(f"expected a mapping with 'settings' and 'targets', got {type(raw).__name__}")
+    # Other top-level keys are left alone (a place for YAML anchors), but `setting:` would drop them all.
+    for key in raw:
+        if key not in ("settings", "targets") and (
+                close := get_close_matches(str(key).strip().lower(), ("settings", "targets"), n=1, cutoff=0.8)):
+            raise ValueError(f"unknown key {key!r}, did you mean {close[0]!r}?")
     s = raw.get("settings")
     if s is None:
         s = {}
     if not isinstance(s, dict):
         raise ValueError(f"settings: expected a mapping, got {s!r}")
+    _known_keys(s, Settings, "settings")
     for k in ("timezone", "mode", "ntfy_server", "ntfy_topic", "ntfy_token", "webhook_url", "data_dir", "extension_id"):
         if s.get(k) is not None and not isinstance(s[k], str):
             raise ValueError(f"settings.{k}: expected text, got {s[k]!r}")
