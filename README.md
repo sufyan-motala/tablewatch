@@ -293,6 +293,7 @@ tabs can run a minute late); the Docker browser is never throttled.
 | `0 slots shown` but the page shows times                 | Slot markup changed; the log line includes the markup                                      |
 | `seating options [...] -> none acceptable`               | Add the offered seating to the target's `seating`                                          |
 | `WRONG RESTAURANT? ...`                                  | It opened another restaurant's slot (a "you may also like" card) and skipped it without booking |
+| `WRONG DAY OR TIME? ...`                                 | The booking form's URL gave another day or time than the slot it picked; skipped without booking      |
 | `confirm button MISSING`                                 | Slot taken while loading, or the site changed its booking form                             |
 | `NOT SIGNED IN` but you are                              | Something on the page reads "Sign in"; adjust the adapter's sign-in check                  |
 | `script error ...` with a stack trace                    | A bug in the extension; the tab retries after 1 min                                        |
