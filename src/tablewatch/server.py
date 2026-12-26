@@ -98,8 +98,8 @@ def build_plan(cfg: Config, booked: BookedStore, now: datetime) -> dict:
     for t in filter(lambda t: t.release, targets):
         start, _ = release_window(t.release, now)
         day = release_day(t.release, start)
-        if t.weekdays is not None and day.weekday() not in t.weekdays:
-            continue  # this window releases an excluded weekday: act as a normal target, no wake/quiet
+        if not t.wants_release(day):
+            continue  # this window releases a day the target doesn't want: act as a normal target, no wake/quiet
         if start <= now:
             releasing.append(_check(t, day))
             retries.append(t.release.retry_seconds)
@@ -694,15 +694,16 @@ def _log_startup(cfg: Config, booked: BookedStore, host: str, port: int) -> None
         days = [d.isoformat() for d in t.resolve_dates(now.date())]
         log.info("  target %-24s %s party=%d window=%s-%s pref=%s dates=%s", t.name, t.site.name, t.party_size,
                  f"{t.earliest:%H:%M}", f"{t.latest:%H:%M}", f"{t.preferred:%H:%M}",
-                 days or ("none (release only)" if t.release else "NONE (all in the past?)"))
+                 days or ("none (release only)" if t.release and not (t.dates or t.date_range)
+                          else "NONE (all in the past?)"))
         if t.release:
             start, end = release_window(t.release, now)
             log.info("  target %-24s release: next window %s-%s (books %s, %d days ahead), retry every %ds",
                      t.name, f"{start:%a %b %d %H:%M:%S}", f"{end:%H:%M}",
                      release_day(t.release, start), t.release.days_ahead,
                      t.release.retry_seconds)
-            if t.weekdays is not None and release_day(t.release, start).weekday() not in t.weekdays:
-                log.info("  target %-24s that day is excluded by weekdays: this window is skipped", t.name)
+            if not t.wants_release(release_day(t.release, start)):
+                log.info("  target %-24s that day is excluded by weekdays / dates: this window is skipped", t.name)
     if not s.extension_id:
         log.warning("settings.extension_id is not set: any installed Chrome extension may call this server. "
                     "Set it (or TABLEWATCH_EXTENSION_ID) to your tablewatch extension's id (chrome://extensions).")

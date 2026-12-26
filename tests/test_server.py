@@ -638,3 +638,22 @@ def test_one_failing_send_does_not_drop_the_other_alerts(cfg, monkeypatch):
         h._alert("one", "m", 3, "x")
         h._alert("two", "m", 3, "x")
     assert got == ["one", "two"]
+
+
+@pytest.mark.parametrize("wanted", [
+    {"dates": ["2027-02-14"]},
+    {"date_range": {"start": "2027-02-13", "end": "2027-02-15"}},
+    {"dates": ["2027-02-14"], "next_days": 2},
+    {"date_range": {"start": "2027-02-14", "end": "2027-02-20"}},  # first day of the range
+    {"date_range": {"start": "2027-02-10", "end": "2027-02-14"}},  # last day
+])
+def test_release_only_opens_listed_dates(tmp_path, wanted):
+    # A Valentine's target (release + dates) must not book the date that happens to open today.
+    cfg = Config(Settings(data_dir=tmp_path), [_target(name="val", release=REL, **wanted)])
+    booked = BookedStore(cfg.settings.booked_path)
+    for today in (datetime(2026, 12, 1), datetime(2026, 12, 26)):  # opens 01-30 / 02-24
+        plan = build_plan(cfg, booked, today.replace(hour=9, minute=0, second=10))
+        assert not plan["release"] and plan["wake_at"] is None
+        assert {c["date"] for c in plan["checks"]}.isdisjoint({"2027-01-30", "2027-02-24"})  # regular checks go on
+    plan = build_plan(cfg, booked, datetime(2026, 12, 16, 9, 0, 10))  # 60 days before 2027-02-14
+    assert plan["release"] and [c["date"] for c in plan["checks"]] == ["2027-02-14"]
