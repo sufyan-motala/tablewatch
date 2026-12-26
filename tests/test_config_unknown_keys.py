@@ -30,6 +30,11 @@ def _load(tmp_path, text):
      "settings: unknown key 'page_gap', did you mean 'page_gap_seconds'?"),
     (f"setting: {{mode: alert}}\ntargets: [{{{BASE}}}]", "unknown key 'setting', did you mean 'settings'?"),
     (f"target: [{{{BASE}}}]", "unknown key 'target', did you mean 'targets'?"),
+    (f"settigns: {{mode: alert}}\ntargets: [{{{BASE}}}]", "unknown key 'settigns', did you mean 'settings'?"),
+    (f"setting: {{mode: alert}}\nsettings:\ntargets: [{{{BASE}}}]", "unknown key 'setting', did you mean 'settings'?"),
+    (f"targets: [{{{BASE}, next days from: 1}}]", "unknown key 'next days from', did you mean 'next_days_from'?"),
+    (f"Mode: alert\nsettings: {{mode: book}}\ntargets: [{{{BASE}}}]", "'Mode' is at the top level; put it under 'settings'"),
+    (f"poll-interval-seconds: 90\ntargets: [{{{BASE}}}]", "'poll-interval-seconds' is at the top level"),
     (f"mode: alert\nsettings: {{mode: book}}\ntargets: [{{{BASE}}}]", "'mode' is at the top level; put it under 'settings'"),
 ])
 def test_refused(tmp_path, text, message):
@@ -69,6 +74,32 @@ targets:
 @pytest.mark.parametrize("key", ["x-targets", "_settings", ".targets", "my_targets", "old_targets", "weekdays"])
 def test_other_top_level_keys_are_left_alone(tmp_path, key):
     assert _load(tmp_path, f"{key}: [fri]\ntargets: [{{{BASE}}}]").targets
+
+
+@pytest.mark.parametrize("extra", [
+    f"target: &t {{{BASE}}}\ntargets: [*t]",
+    f"targets: [{{{BASE}}}]\ntargets2: [{{{BASE}}}]",
+    f"settings: {{mode: alert}}\nsettings2: {{mode: book}}\ntargets: [{{{BASE}}}]",
+])
+def test_a_similar_key_beside_the_real_one_is_left_alone(tmp_path, extra):
+    assert [t.name for t in _load(tmp_path, extra).targets] == ["a"]
+
+
+@pytest.mark.parametrize("glued", ["ntfy_token=tk_secret", "ntfy_token tk_secret", "ntfy_token = tk_secret",
+                                   "ntfy_token=tk_secret:x", "ntfy_token-tk_secret", "ntfy_token;tk_secret",
+                                   "Ntfy_Token=tk_secret_0123456789abcdef"])
+def test_a_value_joined_without_a_colon_is_not_printed(tmp_path, glued):
+    with pytest.raises(ValueError) as e:
+        _load(tmp_path, f"settings: {{{glued}, mode: alert}}\ntargets: [{{{BASE}}}]")
+    assert "did you mean 'ntfy_token'?" in str(e.value)
+    assert "secret" not in str(e.value)
+
+
+def test_a_value_after_a_comma_is_not_printed(tmp_path):
+    with pytest.raises(ValueError) as e:
+        _load(tmp_path, f"settings: {{ntfy_token, tk_0123456789abcdef}}\ntargets: [{{{BASE}}}]")
+    assert "settings: unknown key without a value" in str(e.value)
+    assert "tk_0123" not in str(e.value)
 
 
 def test_a_value_glued_to_its_key_is_not_printed(tmp_path):

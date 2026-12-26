@@ -103,17 +103,33 @@ def _require(raw: dict, key: str, where: str):
     return raw[key]
 
 
+def _key_name(key) -> str:
+    """A key as it was probably meant: `Mode` and `next-days` are misspellings of `mode` and `next_days`."""
+    return re.sub(r"[\s-]", "_", str(key).strip().lower())
+
+
 def _known_keys(raw: dict, cls: type, where: str) -> None:
     """Refuse a key that isn't one of `cls`'s fields. Ignoring it left the default in place without a word:
     `weekday: [fri]` or `earlist: "19:00"` could book a day or time nobody asked for."""
     known = [f.name for f in fields(cls)]
     for key in raw:
-        if key not in known:
-            close = get_close_matches(str(key).strip().lower().replace("-", "_"), known, n=1)
-            if isinstance(key, str) and ":" in key:  # {ntfy_token:tk_x} is one key: don't print the value
-                raise ValueError(f"{where}: put a space after the colon in {key.split(':')[0] + ':'!r}")
-            raise ValueError(f"{where}: unknown key {key!r}, "
-                             + (f"did you mean {close[0]!r}?" if close else f"expected one of {', '.join(known)}"))
+        if key in known:
+            continue
+        text = str(key).strip()
+        name = _key_name(text)
+        # {ntfy_token:tk_x}, {ntfy_token=tk_x} and {ntfy_token tk_x} are each one key: show only its first
+        # word, never the value.
+        word = re.match(r"\w*", text).group()
+        close = get_close_matches(name, known, n=1) or get_close_matches(word.lower(), known, n=1)
+        hint = f"did you mean {close[0]!r}?" if close else f"expected one of {', '.join(known)}"
+        if text.startswith(word + ":"):
+            raise ValueError(f"{where}: put a space after the colon in {word + ':'!r}")
+        if word != text and name not in known:
+            raise ValueError(f"{where}: unknown key starting with {word!r} "
+                             f"(write `key: value`, with a colon and a space), {hint}")
+        if cls is Settings and raw[key] is None and not close:  # {ntfy_token, tk_x}: the token is a key of its own
+            raise ValueError(f"{where}: unknown key without a value (not shown, it may be a secret), {hint}")
+        raise ValueError(f"{where}: unknown key {key!r}, {hint}")
 
 
 def _parse_weekday(value) -> int:
@@ -338,9 +354,11 @@ def load_config(path: str | Path) -> Config:
         name = str(key).strip().lower()
         if key in ("settings", "targets") or name.startswith(("x-", "_", ".")):
             continue
-        if close := get_close_matches(name, ("settings", "targets"), n=1, cutoff=0.9):
+        if close := get_close_matches(name, ("settings", "targets"), n=1, cutoff=0.85):
+            if raw.get(close[0]) is not None:  # beside the real one it's an anchor or parked: `target: &t`, `targets2:`
+                continue
             raise ValueError(f"unknown key {key!r}, did you mean {close[0]!r}?")
-        if key in (f.name for f in fields(Settings)):
+        if _key_name(key) in (f.name for f in fields(Settings)):
             raise ValueError(f"{key!r} is at the top level; put it under 'settings'")
     s = raw.get("settings")
     if s is None:
