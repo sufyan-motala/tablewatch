@@ -9,14 +9,15 @@ const { load } = require("./load.js");
 const { makeWorld } = require("../bgworld.js");
 
 const ORIGIN = "https://www.opentable.com";
-const PAGE = `${ORIGIN}/r/some-restaurant-toronto`;
+const PAGE = `${ORIGIN}/r/some-restaurant-toronto?covers=2&dateTime=2026-12-20T19%3A30`;  // as sites.py asks: the preferred time
 const COMPLETE = "[data-test='complete-reservation-button']";
 const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "content.js"), "utf8")
   .replaceAll("location.assign(", "window.__twNavigate(");
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
-// The restaurant page has only time buttons; the one clicked opens the form for `formSlot` in place, as OpenTable does.
-async function bookFromButton(ctx, formSlot, mode = "book") {
+// The restaurant page has only time buttons; the one clicked opens the form for `formSlot` in place, as OpenTable does
+// (null: without changing the URL).
+async function bookFromButton(ctx, formSlot, mode = "book", label = "7:30 PM") {
   const check = { target: "t", date: "2026-12-20", url: PAGE, earliest: "17:00", latest: "21:00", preferred: "19:30", seating: ["standard"], party_size: 2 };
   const plan = { mode, not_before: "2026-12-01T00:00", page_gap_ms: [60000, 60000], round_gap_ms: [60000, 60000], checks: [check] };
   const events = [];
@@ -29,10 +30,10 @@ async function bookFromButton(ctx, formSlot, mode = "book") {
   ctx.after(() => window.close());
   const doc = window.document;
   doc.querySelector("header a").remove();
-  doc.querySelector("[data-test='time-slots']").innerHTML = "<button>7:30 PM</button>";
+  doc.querySelector("[data-test='time-slots']").innerHTML = `<button>${label}</button>`;
   let clicks = 0;
   doc.querySelector("[data-test='time-slots'] button").addEventListener("click", () => {
-    window.history.pushState({}, "", `/booking/details?rid=1&covers=2&datetime=${encodeURIComponent(formSlot)}`);
+    if (formSlot) window.history.pushState({}, "", `/booking/details?rid=1&covers=2&datetime=${encodeURIComponent(formSlot)}`);
     doc.querySelector("#widget").innerHTML =
       '<h2>Some Restaurant</h2><button data-test="complete-reservation-button">Complete reservation</button>';
     doc.querySelector(COMPLETE).addEventListener("click", () => {
@@ -70,6 +71,19 @@ test("a rehearsal doesn't report the wrong day as OK", async (ctx) => {
   assert.ok(!r.events.some((e) => e.type === "rehearsed"));
 });
 
+// The page's own URL still has the preferred time then, not the slot's.
+test("a form that opens without a URL change is booked for a time other than the preferred one", async (ctx) => {
+  const r = await bookFromButton(ctx, null, "book", "7:00 PM");
+  assert.equal(r.clicks, 1);
+  assert.equal(r.events.find((e) => e.type === "booked").slot, "2026-12-20T19:00");
+});
+
+test("a form that opens without a URL change is rehearsed for a time other than the preferred one", async (ctx) => {
+  const r = await bookFromButton(ctx, null, "rehearse", "7:00 PM");
+  assert.equal(r.clicks, 0);
+  assert.equal(r.events.find((e) => e.type === "rehearsed").slot, "2026-12-20T19:00");
+});
+
 // The form alone: what its URL says against the slot 2026-12-20T19:30.
 async function form(query) {
   const { site, window } = load("booking-details.html", `${ORIGIN}/booking/details${query}`);
@@ -86,11 +100,13 @@ async function form(query) {
   window.close();
   return [clicks, outcome];
 }
-for (const q of ["?datetime=2026-12-20T21%3A45", "?dateTime=2026-12-26T19%3A30%3A00", "?datetime=2026-12-26+19%3A30", "?datetime=2026-12-26"]) {
+for (const q of ["?datetime=2026-12-20T21%3A45", "?dateTime=2026-12-26T19%3A30%3A00", "?datetime=2026-12-26+19%3A30", "?datetime=2026-12-26",
+  "?datetime=2026-12-26+00%3A00", "?datetime=2026-12-26T19%3A30%3A00-05%3A00"]) {
   test(`form for another day or time isn't completed: ${q}`, async () => assert.deepEqual(await form(q), [0, "skipped"]));
 }
 // Nothing to compare with (no local date in the URL), or the same slot written differently.
-for (const q of ["", "?rid=1", "?datetime=", "?datetime=soon", "?datetime=2026-12-21T00%3A30%3A00Z", "?datetime=2026-12-20",
+for (const q of ["", "?rid=1", "?datetime=", "?datetime=soon", "?datetime=2026-12-21T00%3A30%3A00Z", "?datetime=2026-12-21T00%3A30%3A00%2B00%3A00",
+  "?datetime=2026-12-21T00:30:00+00:00", "?datetime=2026-12-21T00%3A30%3A00.000%2B0000", "?datetime=2026-12-20",
   "?datetime=2026-12-20T19%3A30", "?dateTime=2026-12-20T19%3A30%3A00-05%3A00", "?datetime=2026-12-20+19%3A30"]) {
   test(`form is completed: ${q || "(no query)"}`, async () => assert.deepEqual(await form(q), [1, "booked"]));
 }

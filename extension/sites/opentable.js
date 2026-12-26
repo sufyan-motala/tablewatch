@@ -237,10 +237,13 @@
 
   // The date (and time) in the booking form's URL when it isn't the slot's, else null. A time button without a link got
   // the date that was asked for (slotTime), which is wrong if the page showed another day. A UTC time can't be compared.
+  // Only on the form's own URL: a form opened in place still has the restaurant page's, with the preferred time.
   function otherSlotInUrl(slot) {
+    if (pagePath() !== FORM_PATH) return null;
     const q = new URLSearchParams(location.search);
     const dt = q.get("datetime") || q.get("dateTime") || "";
-    const m = /z$/i.test(dt) ? null : dt.match(/^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d))?/);
+    const utc = /\d\d:\d\d(?::\d\d(?:\.\d+)?)?(?:z|[-+ ]00(?::?00)?)$/i.test(dt);  // an unescaped "+" reads as a space
+    const m = utc ? null : dt.match(/^(\d{4}-\d\d-\d\d)(?:[T ](\d\d:\d\d))?/);
     const shown = m && (m[2] ? `${m[1]}T${m[2]}` : m[1]);
     return shown && !slot.startsWith(shown) ? shown : null;
   }
