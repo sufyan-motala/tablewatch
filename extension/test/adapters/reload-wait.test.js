@@ -9,9 +9,10 @@ const URL_AFTER = "https://www.opentable.com/booking/processing";
 const pump = async () => { for (let i = 0; i < 5; i++) await new Promise((r) => setImmediate(r)); };
 
 // The pages after a click at t = 0: each loads `every` ms after the previous one, from `first` on (none after
-// `last`), with the pending booking kept, as background.js does. `render(window, at, t)` fills a page.
+// `last`), with the pending booking kept, as background.js does. Or `visits`: when each page loads and is left, with
+// another site (the bank) or a slow load in between. `render(window, at, t)` fills a page.
 // Returns the first report and when it came.
-async function visit({ first = 1000, every = Infinity, last = Infinity, clickedAt = 0, until = 10 * 60000, render = () => {} }) {
+async function visit({ first = 1000, every = Infinity, last = Infinity, visits = null, clickedAt = 0, until = 10 * 60000, render = () => {} }) {
   const start = 4070908800000;
   let now = start, timers = [], report = null;
   let saved = JSON.stringify({ target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, notes: [],
@@ -30,11 +31,15 @@ async function visit({ first = 1000, every = Infinity, last = Infinity, clickedA
                   failed: async (m) => done({ failed: m }), booked: async () => done({ booked: true }) };
     site.routeBooking(bot);
   };
+  const steps = visits && visits.flatMap(([from, to]) => [{ at: start + from, open }, { at: start + to, open: () => { timers = []; } }]);
   let load_ = start + first;
   while (!report && now - start < until) {
     await pump();
     if (report) break;
     const next = timers.sort((a, b) => a.at - b.at)[0];
+    if (steps) {
+      if (steps.length && steps[0].at <= (next ? next.at : Infinity)) { const s = steps.shift(); now = s.at; s.open(); continue; }
+    } else
     if (load_ <= (next ? next.at : Infinity)) { now = load_; load_ = load_ + every > start + last ? Infinity : load_ + every; open(); continue; }
     if (!next) break;
     timers.shift();
@@ -100,6 +105,28 @@ test("minutes at the bank don't use up the time for the pages after it", async (
   const r = await visit({ first, every: 2000, until: first + 60000, last: sixth,
                           render: (w, at, t) => { if (t >= sixth) at(3000, () => confirm(w)); } });
   assert.ok(r && r.booked, JSON.stringify(r));
+});
+
+const BANK = 3 * 60000;
+test("nor does the bank after a first page of OpenTable's", async () => {
+  const back = 1600 + BANK, sixth = back + 4 * 1500;
+  const visits = [[1000, 1600], ...[0, 1, 2, 3].map((i) => [back + i * 1500, back + (i + 1) * 1500]), [sixth, Infinity]];
+  const r = await visit({ visits, render: (w, at, t) => { if (t >= sixth) at(3000, () => confirm(w)); } });
+  assert.ok(r && r.booked, JSON.stringify(r));
+});
+
+test("nor does the bank after five of them", async () => {
+  const back = 8500 + BANK;
+  const visits = [...[0, 1, 2, 3, 4].map((i) => [1000 + i * 1500, 2500 + i * 1500]), [back, Infinity]];
+  const r = await visit({ visits, render: (w, at, t) => { if (t >= back) at(2000, () => confirm(w)); } });
+  assert.ok(r && r.booked, JSON.stringify(r));
+});
+
+test("a page that keeps reloading and loads slowly, over 15 s apart, still ends as one unclear result", async () => {
+  const visits = Array.from({ length: 40 }, (_, i) => [1000 + i * 17000, 14000 + i * 17000]);
+  const r = await visit({ visits, until: 12 * 60000 });
+  assert.match((r && r.failed) || "never reported", /unclear result/);
+  assert.ok(r.t <= 180000, `after ${r.t} ms`);
 });
 
 test("pages that keep reloading after the bank still end as one unclear result", async () => {
