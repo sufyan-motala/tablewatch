@@ -644,6 +644,8 @@ def test_one_failing_send_does_not_drop_the_other_alerts(cfg, monkeypatch):
     {"dates": ["2027-02-14"]},
     {"date_range": {"start": "2027-02-13", "end": "2027-02-15"}},
     {"dates": ["2027-02-14"], "next_days": 2},
+    {"date_range": {"start": "2027-02-14", "end": "2027-02-20"}},  # first day of the range
+    {"date_range": {"start": "2027-02-10", "end": "2027-02-14"}},  # last day
 ])
 def test_release_only_opens_listed_dates(tmp_path, wanted):
     # A Valentine's target (release + dates) must not book the date that happens to open today.

@@ -11,6 +11,8 @@ import pytest
 from tablewatch import __main__ as cli
 from tablewatch import notify as notify_mod
 from tablewatch import server as server_mod
+from tablewatch.config import load_config
+from tablewatch.store import BookedStore
 
 ROOT = Path(__file__).resolve().parent.parent
 FAR = date.today() + timedelta(days=400)  # stays in the future whatever the timezone
@@ -152,6 +154,51 @@ targets:
     code, out2, _ = check(monkeypatch, capsys, cfg, data, "--strict")
     assert code == 1 and "WARNING" in out2
     assert (data / "booked.json").read_text() == before
+
+
+RELEASE = """\
+settings: {{timezone: America/Toronto}}
+targets:
+  - name: rel
+    url: https://www.opentable.com/r/example
+    party_size: 2
+    release: {{days_ahead: 60, at: "09:00"}}
+    {dates}
+"""
+
+
+@pytest.mark.parametrize("dates, reason", [
+    (f'dates: ["{PAST}"]', f"in the past (last {PAST})"),
+    (f'date_range: {{start: "{PAST - timedelta(days=3)}", end: "{PAST}"}}', f"in the past (last {PAST})"),
+    (f'dates: ["{FAR}"]\n    weekdays: [{(FAR + timedelta(days=1)).strftime("%a").lower()}]', "no upcoming dates"),
+])
+def test_release_with_no_date_left_warns(tmp_path, monkeypatch, capsys, caplog, no_network, dates, reason):
+    # The dates limit the release too, so once none is left the target never checks anything.
+    path = write(tmp_path, RELEASE.format(dates=dates))
+    _, out, _ = check(monkeypatch, capsys, path, tmp_path)
+    assert "skipped, that day is excluded by weekdays / dates" in out
+    warning = next(line for line in out.splitlines() if line.startswith("  - target 'rel'"))
+    assert reason in warning and "it checks nothing" in warning
+    log = startup_log(caplog, path, tmp_path)
+    assert "dates=NONE" in log and "release only" not in log and "this window is skipped" in log
+
+
+@pytest.mark.parametrize("dates, shown", [("", "none (release only)"), (f'dates: ["{FAR}"]', FAR.isoformat())])
+def test_release_that_still_checks_something_does_not_warn(tmp_path, monkeypatch, capsys, caplog, no_network,
+                                                            dates, shown):
+    path = write(tmp_path, RELEASE.format(dates=dates))
+    _, out, _ = check(monkeypatch, capsys, path, tmp_path)
+    assert "it checks nothing" not in out
+    assert ("skipped" in out) == bool(dates)  # FAR doesn't open in the next window
+    log = startup_log(caplog, path, tmp_path)
+    assert shown in log and "NONE" not in log and ("this window is skipped" in log) == bool(dates)
+
+
+def startup_log(caplog, path, data):
+    caplog.set_level("INFO")
+    cfg = load_config(path)
+    server_mod._log_startup(cfg, BookedStore(data / "booked.json"), "127.0.0.1", 8765)
+    return caplog.text
 
 
 def test_all_targets_booked_warns(tmp_path, monkeypatch, capsys, no_network):

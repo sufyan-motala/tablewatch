@@ -274,7 +274,9 @@ slot; if nothing shows yet it retries every `retry_seconds` (default 30, minimum
 back to regular checks. A target can have only `release`, or also dates to catch
 cancellations. `weekdays` filters what `release` books, and so do `dates` / `date_range`: with either
 set, only a window opening one of those days is checked (`next_days` doesn't limit it). To also take
-whatever opens each day, add a second target with only `release`. The server logs the next window at startup.
+whatever opens each day, add a second target with only `release`. Targets book
+independently, so when a listed day opens both check it and you can end up with two bookings. The server
+logs the next window at startup.
 
 To check `days_ahead`: before the release, the furthest bookable date should be `days_ahead - 1` days
 out. If it's already `days_ahead` out, use `days_ahead + 1`. A saved card on your account helps: release

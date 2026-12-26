@@ -122,8 +122,8 @@ def _check(cfg: Config, path: str) -> list[str]:
             print(f"  release: next window {start:%a %b %d %H:%M:%S}-{end:%H:%M} (opens {day}, "
                   f"{t.release.days_ahead} days ahead), retry every {t.release.retry_seconds}s"
                   + (" - skipped, that day is excluded by weekdays / dates" if skipped else ""))
-        elif not days:
-            fixed = [*t.dates, *(t.date_range or ())]
+        fixed = [*t.dates, *(t.date_range or ())]
+        if not days and (fixed or not t.release):  # fixed dates limit the release too
             if fixed and max(fixed) < now.date():
                 warnings.append(f"target {t.name!r}: all its dates are in the past (last {max(fixed)}): "
                                 "it checks nothing")
