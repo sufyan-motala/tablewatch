@@ -30,6 +30,7 @@ def _load(tmp_path, text):
      "settings: unknown key 'page_gap', did you mean 'page_gap_seconds'?"),
     (f"setting: {{mode: alert}}\ntargets: [{{{BASE}}}]", "unknown key 'setting', did you mean 'settings'?"),
     (f"target: [{{{BASE}}}]", "unknown key 'target', did you mean 'targets'?"),
+    (f"mode: alert\nsettings: {{mode: book}}\ntargets: [{{{BASE}}}]", "'mode' is at the top level; put it under 'settings'"),
 ])
 def test_refused(tmp_path, text, message):
     with pytest.raises(ValueError) as e:
@@ -63,3 +64,15 @@ targets:
      release: {days_ahead: 7, at: "09:00", retry_seconds: 30, for_minutes: 5, delay_seconds: 2}}
 """)
     assert cfg.targets[0].release.for_minutes == 5
+
+
+@pytest.mark.parametrize("key", ["x-targets", "_settings", ".targets", "my_targets", "old_targets", "weekdays"])
+def test_other_top_level_keys_are_left_alone(tmp_path, key):
+    assert _load(tmp_path, f"{key}: [fri]\ntargets: [{{{BASE}}}]").targets
+
+
+def test_a_value_glued_to_its_key_is_not_printed(tmp_path):
+    with pytest.raises(ValueError) as e:
+        _load(tmp_path, f"settings: {{ntfy_token:tk_secret, mode: alert}}\ntargets: [{{{BASE}}}]")
+    assert "settings: put a space after the colon in 'ntfy_token:'" in str(e.value)
+    assert "tk_secret" not in str(e.value)

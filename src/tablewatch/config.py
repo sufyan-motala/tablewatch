@@ -110,6 +110,8 @@ def _known_keys(raw: dict, cls: type, where: str) -> None:
     for key in raw:
         if key not in known:
             close = get_close_matches(str(key).strip().lower().replace("-", "_"), known, n=1)
+            if isinstance(key, str) and ":" in key:  # {ntfy_token:tk_x} is one key: don't print the value
+                raise ValueError(f"{where}: put a space after the colon in {key.split(':')[0] + ':'!r}")
             raise ValueError(f"{where}: unknown key {key!r}, "
                              + (f"did you mean {close[0]!r}?" if close else f"expected one of {', '.join(known)}"))
 
@@ -330,11 +332,16 @@ def load_config(path: str | Path) -> Config:
         raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
         raise ValueError(f"expected a mapping with 'settings' and 'targets', got {type(raw).__name__}")
-    # Other top-level keys are left alone (a place for YAML anchors), but `setting:` would drop them all.
+    # Other top-level keys are left alone (a place for YAML anchors), but a misspelt `settings` would drop them
+    # all, and so would settings written beside it: a top-level `mode: alert` left `book` on.
     for key in raw:
-        if key not in ("settings", "targets") and (
-                close := get_close_matches(str(key).strip().lower(), ("settings", "targets"), n=1, cutoff=0.8)):
+        name = str(key).strip().lower()
+        if key in ("settings", "targets") or name.startswith(("x-", "_", ".")):
+            continue
+        if close := get_close_matches(name, ("settings", "targets"), n=1, cutoff=0.9):
             raise ValueError(f"unknown key {key!r}, did you mean {close[0]!r}?")
+        if key in (f.name for f in fields(Settings)):
+            raise ValueError(f"{key!r} is at the top level; put it under 'settings'")
     s = raw.get("settings")
     if s is None:
         s = {}
