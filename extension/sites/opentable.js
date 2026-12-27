@@ -152,23 +152,10 @@
   // Confirmed Once You Pay").
   const newSentence = (phrase, next) => /^ \p{Lu}\p{Ll}/u.test(next) &&
     !(/\p{Lu}\p{Ll}+$/u.test(phrase) && /^ \S+ \p{Lu}/u.test(next));
-  // A refusal can hold the same words: "You already have a reservation confirmed at this time", "We couldn't get your
-  // reservation confirmed", "another reservation is confirmed". Only within the clause ("Not to worry - reservation
-  // confirmed" is real), and not before a full sentence ("We can't wait to see you and your reservation is confirmed").
-  const RE_NEGATED = /(?<!\p{L})(?:already|not|cannot|never|unable|failed|\p{L}{2,6}n['’]t|can['’]t)(?!\p{L})(?:(?! [-–—] )[^.!?:;,])*$/iu;
-  const RE_OTHER_BOOKING = /(?<!\p{L})(?:no|without|another|other|existing|previous|earlier)\s+(?:\p{L}+\s+)?$/iu;
-  // Unless the word starts a name, all capitals up to the phrase: "The Other Place reservation confirmed", "Not Just
-  // Burgers reservation confirmed". Not in a title ("Could Not Get Your Reservation Confirmed").
-  const RE_NAME = /^\p{Lu}\S*(?: (?:\p{Lu}\S*|\d+|&|and|of|the|a|in|on|to))*? (?!OpenTable )\p{Lu}\S* $/u;
-  const negated = (phrase, before) => [RE_OTHER_BOOKING, /^(?:reservation|booking) confirmed$/i.test(phrase) && RE_NEGATED]
-    .some((re) => {
-      const m = re && before.match(re);
-      return m && !(/ confirmed$/.test(phrase) && RE_NAME.test(m[0]));
-    });
   function confirms(line, m) {
     const before = line.slice(0, m.index), rest = line.slice(m.index + m[0].length);
     const next = newSentence(m[0], rest) ? "" : rest;
-    if (RE_CONDITIONAL.test(before) || negated(m[0], before.slice(-200))) return false;
+    if (RE_CONDITIONAL.test(before)) return false;
     if (/all set/i.test(m[0])) return true;
     if (RE_CONDITION_NEXT.test(next)) return false;
     if (RE_LOOSE.test(m[0])) return true;
@@ -176,112 +163,25 @@
     return !(fr ? RE_FR_CONDITIONAL : RE_BOOKING_CONDITIONAL).test(before) &&
       !(fr ? RE_FR_CONDITION_NEXT : RE_BOOKING_CONDITION_NEXT).test(next);
   }
-  // The site saying that it did not book. While such a line shows, nothing on the page counts as a confirmation, not
-  // even its URL: the other wording can be about the earlier reservation ("You already have a reservation at this time" /
-  // "Reservation confirmed, 7:00 PM"). The outcome is then unclear and the user is asked to check, never told "booked".
-  // Only wording about this booking or its time: "You've already earned points for this reservation", "Your table was
-  // just booked!" and a guest's review ("We already had a reservation") are on real confirmation pages.
-  const NOT = String.raw`(?:cannot|can['’]t|(?:is|was|has|could|can|did|were|are|do|does) ?(?:not|n['’]t)|not)`;
-  const BOOKING = String.raw`(?:reservation|booking)(?!\p{L})`;
-  const PLACE = String.raw`(?<!\p{L})(?:time|slot|table|reservation|booking)(?: [^\s.!?]+){0,3}?`;
-  const NOT_LARGE = String.raw`(?! (?:online )?for (?:groups|part(?:y|ies) (?:of (?:more|over)|over|larger|bigger|above)|large|larger|big|bigger)(?!\p{L}))`;
-  const RULE = String.raw`(?:after|before|past|beyond|until|till|when|if|unless|during|outside|(?:earlier|later) than|prior to|(?:from|between) (?:\d|noon|midnight)|on (?:weekends|weekdays|holidays|\p{L}+days))(?!\p{L})`;
-  const NOT_A_RULE = String.raw`(?! (?:online )?(?:${RULE}|for (?:groups|more than|longer than|over|walk[- ]?ins?)(?!\p{L})))${NOT_LARGE}`;
-  const NOT_BY_PHONE = String.raw`(?! (?:by|over|via|through|on) (?:the )?(?:phone|telephone|e-?mail|text|sms))`;
-  // "your table location", "a table preference": not the booking
-  const NOT_WHICH = String.raw`(?! preference|(?<=table) (?:location|number|assignment|placement|position)s?(?!\p{L}))`;
-  const RE_REFUSED = new RegExp([
-    // you already have a / you've already made another / you have an existing reservation
-    String.raw`(?<!\p{L})you(?:['’]ve| have)? (?:currently )?already (?:(?:have|hold|got|made|booked|reserved|placed) ){0,2}(?:(?:(?:a|an|another|one)(?: \p{L}+){0,3}? )?(?:reservations?|bookings?|table)|(?<=(?:booked|reserved) )this restaurant(?! (?:\p{L}+|\d+) times)|this (?:table|time)(?! (?:in|on) your))(?!\p{L})${NOT_WHICH}`,
-    String.raw`(?<!\p{L})you(?:['’]re| are) already booked(?!\p{L})|(?<!\p{L})you have an? ${BOOKING}(?: [^\s.!?]+){0,4}? already(?!\p{L})`,
-    String.raw`(?<!\p{L})you(?:['’]ve got| have| hold) (?:an? )?(?:existing|conflicting)(?: \p{L}+){0,2}? (?:reservations?|bookings?|table)(?!\p{L})${NOT_WHICH}`,
-    // "You have another reservation on December 28" is only a reminder
-    String.raw`(?<!\p{L})you(?:['’]ve got| have| hold) (?:another|other)(?: \p{L}+){0,2}? (?:reservations?|bookings?|table)(?: [^\s.!?]+){0,3}? (?:this|that|same) (?:time|day|date|evening|night)(?!\p{L})`,
-    String.raw`${NOT} (?:have|hold|make|book|place) (?:two|multiple|several|more than one) (?:reservations|bookings|tables)(?!\p{L})`,
-    String.raw`already (?:have|has|hold|holds) (?:an?|another)(?: \p{L}+){0,2}? ${BOOKING}(?: \p{L}+)? (?:at|for|around|during) (?:this|that|the same)(?!\p{L})`,
-    String.raw`${BOOKING} already exists`,
-    String.raw`(?<!\p{L})(?:another|existing) ${BOOKING}(?: is)? confirmed`,
-    // we couldn't / weren't able to complete your reservation; your reservation can't be completed / failed
-    String.raw`(?:unable to|failed to|${NOT}(?: able to)?) (?:\p{L}+ly )?(?:complete|confirm|book|process|finali[sz]e|place|submit) (?:your|the|this|that|an?|another|two)(?: \p{L}+)? (?:reservations?|bookings?|tables?)(?!\p{L})${NOT_WHICH}${NOT_BY_PHONE}${NOT_LARGE}`,
-    // "make" only for the site: "you cannot make your reservation" is the cancellation policy
-    String.raw`(?:(?<!\p{L})we ${NOT}(?: able to)?|unable to|failed to) (?:make|reserve|book|get)(?: you)? (?:your|the|this|that|an?)(?: \p{L}+)? (?:reservation|booking|table)(?!\p{L})${NOT_WHICH}${NOT_BY_PHONE}${NOT_LARGE}`,
-    String.raw`problem (?:completing|processing|confirming|making|with) your ${BOOKING}|maximum number of (?:reservations|bookings)|card (?:was|has been) declined`,
-    String.raw`${BOOKING} (?:request )?${NOT}(?: be| been| yet| go| gone)*(?: \p{L}+ly)? (?:confirmed|completed?|made|booked|processed|placed|successful|through)(?!\p{L})${NOT_BY_PHONE}`,
-    String.raw`${BOOKING} (?:request )?(?:has |was )?(?:failed|declined|rejected|unsuccessful)(?!\p{L})`,
-    // it conflicts with another one; the time is gone
-    String.raw`(?:conflicts?|overlaps?) with (?:your|an|another|this|that)(?: \p{L}+){0,2}? (?:${BOOKING}|one(?!\p{L}))`,
-    // Only this time or table, not a rule or the widget for another booking, which real confirmation pages have too:
-    // "Online booking is not available for parties of more than 8", "The patio table is not available until 5 PM",
-    // "No times available"
-    String.raw`(?<!\p{L})(?:this|that|the|your)(?: (?!online )[^\s.!?]+){0,2}? ${PLACE} (?:(?:is|are|was) (?:no longer (?:available|open|free|offered)|unavailable)|${NOT}(?: longer)? available)(?!\p{L})${NOT_A_RULE}`,
-    String.raw`(?<!\p{L})no (?:tables?|times?|slots?) (?:is|are) available (?:at|for|on) (?:this|that|the|your)(?!\p{L})`,
-    String.raw`someone else (?:has )?(?:just |already )?(?:booked|reserved|taken|took)(?!\p{L})`,
-    String.raw`${PLACE} (?:(?:has|is|was) )?(?:just |already )+(?:been )?(?:taken|(?:booked|reserved) by)(?!\p{L})`,
-    String.raw`${PLACE} (?:has |is )?already (?:been )?(?:booked|reserved)(?!\p{L})`,
-    String.raw`vous avez déjà (?:réservé(?! \d+ fois)|(?:une?|effectué une) (?:autre )?(?:\p{L}+ )?(?:réservation|table))(?!\p{L})`,
-    String.raw`autre réservation (?:est )?(?:déjà )?confirmée|réservation est déjà confirmée pour une autre`,
-    String.raw`(?:pas pu|impossible de) (?:\p{L}+ )?(?:confirmer|finaliser|effectuer|compléter|traiter) (?:votre|la|cette) réservation`,
-    String.raw`réservation n['’](?:a|est) pas (?:pu |été |encore )*(?:être )?(?:confirmée|finalisée|effectuée|complétée|traitée|abouti)(?!\p{L})`,
-    String.raw`(?:heure|créneau|table)(?: \p{L}+)? n['’]est (?:plus|pas) disponible(?! (?:avant|après|pendant|si|quand|lorsqu|jusqu|pour (?:les|plus)))|(?:table|créneau) vient d['’]être (?:réservée?|prise?)`,
-  ].join("|"), "giu");
-  // The same rules for the other wordings: "Your reservation is not confirmed until you receive an email". Not after what
-  // happened to this booking: "We couldn't complete your reservation after several attempts".
-  const RE_RULE_NEXT = new RegExp(String.raw`^ (?:online )?(?:${RULE}|(?:avant|après|pendant|si|quand|tant qu|sauf|à moins)|(?:lorsqu|jusqu))`, "iu");
-  const RE_HAPPENED = /(?<!\p{L})(?:already|existing|could|was|were|did|has|had|failed|déjà|pas pu|n['’]a pas)/iu;
-  // Nor a step this booking still needs: "We can't complete your reservation until you verify your phone".
-  const RE_THIS_BOOKING = /(?<!\p{L})(?:your|this|votre|cette) [^.!?:;,]*$/iu;
-  const RE_STEP_NEXT = new RegExp(String.raw`^ (?:(?:until|till|unless|before) (?:you(?:['’]ve| have)? (?:verif|enter|add|provide|sign|log|pa(?:y|id)|accept|agree|update|submit|complete|confirm(?:ed)? your (?:phone|mobile|number|e-?mail|identity|card|account))|` +
-    String.raw`your (?:phone|mobile|number|e-?mail|identity|card|account|payment)(?: \p{L}+)? (?:is|has been) )|tant que vous n['’](?:avez|aurez) pas (?:vérifié|confirmé|validé|saisi|ajouté|fourni|payé|accepté))`, "iu");
-  // "We cannot book a specific table", "... a table by the window": a wish, not the booking.
-  const RE_WISH = /(?<!\p{L})an? (?:specific|particular|certain|preferred|window|patio|outdoor|indoor|corner) (?:tables?|reservations?|bookings?)$/iu;
-  const RE_WISH_NEXT = /^ (?:near|next to|outdoors|of your choice|by (?:the|a) window|on the (?:patio|terrace))(?!\p{L})/iu;
-  const RE_THIS_SLOT = /(?<!\p{L})(?:(?:this|that|same|selected|requested|chosen) (?:\p{L}+ )?(?:time|slot|day|date|evening|night|reservation|booking)|(?:cette|même) (?:heure|date|réservation|soirée)|ce (?:jour|soir|créneau))(?!\p{L})/iu;
-  // "You already have an upcoming reservation at Bistro X": a reminder, unless it names this slot or restaurant.
-  const RE_YOU_HAVE = /^(?:you|vous)(?!\p{L})(?!.*conflicting)/iu;
-  const RE_AT_PLACE = /(?<!\p{L})(?:at|chez) (?:the )?\p{Lu}/u;
-  function aboutOther(before, phrase, next, p) {
-    const sentence = phrase + next.slice(0, 200).split(/[.!?](?: |$)/)[0];
-    if (RE_THIS_SLOT.test(sentence)) return false;
-    if (RE_YOU_HAVE.test(phrase)) {
-      const words = ` ${TW.norm(sentence)} `;
-      return RE_AT_PLACE.test(sentence) && !(p.restaurants || []).some((n) => TW.norm(n) && words.includes(` ${TW.norm(n)} `)) &&
-        !(p.slot && TW.parseTime(sentence, p.slot.slice(0, 10)) === p.slot.slice(0, 16));
-    }
-    return RE_WISH.test(phrase) || (/ table$/i.test(phrase) && RE_WISH_NEXT.test(next)) ||
-      (RE_RULE_NEXT.test(next) && !RE_HAPPENED.test(before.slice(-5) + phrase) &&
-        !(RE_STEP_NEXT.test(next) && RE_THIS_BOOKING.test(before + phrase)));
-  }
-  // Not a condition ("If you already have a reservation, ...") nor a question of its own ("Do you already have a
-  // reservation? Sign in"; but "You already have a reservation at this time, change it?" is a refusal).
-  function refuses(line, m, p) {
-    const before = line.slice(0, m.index).slice(-200), next = line.slice(m.index + m[0].length);
-    return !RE_CONDITIONAL.test(before) && !RE_FR_CONDITIONAL.test(before) &&
-      !/^(?:(?! [-–—] )[^.!?,;:])*\?/.test(next) && !aboutOther(before, m[0], next, p);
-  }
+  // A refusal can hold the words of a confirmation: "You already have a reservation confirmed at this time". Such a
+  // sentence confirms nothing, and makes a confirmation URL alone not enough. It never hides a confirmation elsewhere
+  // on the page: a real booking called unclear can be booked twice. So keep this a short list of whole sentences, up to
+  // their end or a comma or dash, about this booking only; any other wording is not a refusal.
+  const RE_REFUSED = new RegExp(String.raw`(?<=^|[.!?:] )(?:(?:sorry|oops|unfortunately|we['’]re sorry|désolé),? )?(?:` + [
+    String.raw`you(?:['’]ve| have)? already (?:have|got|made|booked) an?(?:other)? (?:confirmed )?(?:reservation|booking)(?: confirmed)? (?:at|for) (?:this|that|the same) time`,
+    String.raw`we (?:could not|couldn['’]t|(?:were not|weren['’]t) able to|were unable to) (?:(?:complete|confirm|make) your (?:reservation|booking)|get your (?:reservation|booking) confirmed)`,
+    String.raw`your (?:reservation|booking) (?:could not be|couldn['’]t be|was not|wasn['’]t|is not|isn['’]t) (?:confirmed|completed)`,
+    String.raw`vous avez déjà une (?:autre )?réservation (?:confirmée )?à cette heure`,
+    String.raw`votre réservation n['’](?:est pas|a pas été|a pas pu être) confirmée`,
+  ].join("|") + String.raw`)(?=$|[.!,]| [-–—] )`, "giu");
   const textLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim());
-  // The sentences of a line that refuse. Not whole lines: a note of the form can get a heading before it later on
-  // ("A note from the restaurant: ...").
-  const refusalsIn = (line, p) => [...line.matchAll(RE_REFUSED)].filter((m) => refuses(line, m, p)).map((m) => {
-    const end = m.index + m[0].length;
-    return line.slice(Math.max(0, m.index - 200), m.index).split(/[.!?:] /).pop() + m[0] +
-      line.slice(end, end + 200).split(/[.!?](?: |$)/)[0];
-  });
-  // A sentence can be split over two blocks: "You already have" / "a reservation confirmed at this time". Joined only if
-  // neither refuses by itself, else a note of the form would look new with another line after it.
-  const refusals = (p) => textLines().filter(Boolean).flatMap((l, i, all) => {
-    const own = refusalsIn(l, p), next = all[i + 1] || "";
-    return own.length || !/^\p{Ll}/u.test(next) || /[.!?:;]$/.test(l) || refusalsIn(next, p).length ? own : refusalsIn(`${l} ${next}`, p);
-  });
-  // The form had this sentence before the click, maybe with other words before it or a new sentence after it. "You
-  // already have a reservation" doesn't cover "You already have a reservation at this time".
-  const onForm = (sentence, notes) => notes.some((n) => {
-    const note = n.replace(/[.!?]+$/, ""), at = sentence.lastIndexOf(note);
-    return at >= 0 && !/\p{L}$/u.test(sentence.slice(0, at)) && /^(?:$|[^\p{L}\p{N}\s]| [^\p{Ll}\p{N}])/u.test(sentence.slice(at + note.length));
-  });
+  const refused = () => textLines().some((l) => l.search(RE_REFUSED) >= 0);
 
   // After a sign-in, "You're all set, Sam!" is about the account: only wording that names the booking counts.
-  const confirmedLines = (signedIn = false) => textLines()
-    .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !(signedIn && /all set/i.test(m[0])) && confirms(l, m)));
+  const confirmedLines = (signedIn = false) => textLines().filter((line) => {
+    const l = line.replace(RE_REFUSED, "");
+    return [...l.matchAll(RE_CONFIRMED)].some((m) => !(signedIn && /all set/i.test(m[0])) && confirms(l, m));
+  });
   // Signing in has confirmations of its own ("You're all set!", /authenticate/confirm-code): never a booking.
   // They can also show on the page it leads to, so the pending booking remembers (`p.signIn`, kept across page loads).
   // Not a restaurant's page, whatever its name: /r/design-inn.
@@ -295,8 +195,7 @@
       if (!p.signIn) { p.signIn = true; bot.save(); }
       return null;
     }
-    if (refusals(p).some((s) => !onForm(s, p.refusals || []))) return null;
-    if (confirmedUrl(p)) return "url";
+    if (confirmedUrl(p) && (p.refused || !refused())) return "url";
     const now = confirmedLines(p.signIn), notes = p.notes || [];
     const count = (list, line) => list.filter((l) => l === line).length;
     const more = now.filter((l) => count(now, l) > count(notes, l));
@@ -958,7 +857,7 @@
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
-    p.refusals = refusals(p);  // such as a note "We cannot book a reservation for over 8 guests"
+    p.refused = refused();  // the form's own note, so it says nothing about the result
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
     const late = chargeNotice(partySize, p.restaurants);

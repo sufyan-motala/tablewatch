@@ -111,8 +111,9 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
   `pending.clicked` and stores it; click only if it returns true), and treat landing on the form again with `clicked` set as a failure.
 - **Unclear is not failed.** After the click, `bot.failed` doesn't tell the user to book: the target is held for
   the rest of the hour and they're asked to check their reservations.
-- **A refusal is not a confirmation.** "You already have a reservation confirmed at this time" holds the words of one:
-  while the page says it did not book, don't call `bot.booked`, whatever else it shows (`RE_REFUSED` in `opentable.js`).
+- **A refusal is not a confirmation, and hides none.** "You already have a reservation confirmed at this time" holds the
+  words of one: don't count that sentence (`RE_REFUSED` in `opentable.js`). But no other line may overrule a separate
+  confirmation: a real booking called unclear is watched again after the hour and can be booked twice.
 - **In `rehearse` mode, stop before the final button** (`bot.rehearsed()`).
 - **Make sure it's the right restaurant** before confirming (`restaurantNames()` vs the booking page),
   so a "you may also like" slot is never booked. When in doubt, `bot.skip()`.
