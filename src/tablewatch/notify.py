@@ -66,6 +66,21 @@ def _worker() -> None:
 threading.Thread(target=_worker, name="notify", daemon=True).start()
 
 
+def _slack(text: str) -> str:
+    """Show text as is: no <url|label> links, no <!channel> pings."""
+    return text.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+
+
+def _discord(text: str) -> str:
+    """No [label](url) links. Backslashes too, or one already in the text would cancel ours."""
+    return re.sub(r"[\\\[\]]", r"\\\g<0>", text)
+
+
+def _link(url: str) -> str:
+    """The same URL, with the characters Slack or Discord could read as markup percent-encoded."""
+    return re.sub(r"[<>\[\]]", lambda m: urllib.parse.quote(m[0]), url)
+
+
 def send(settings: Settings, alert: Alert) -> None:
     if settings.ntfy_topic:
         body = {"topic": settings.ntfy_topic, "title": alert.title, "message": alert.message,
@@ -80,9 +95,14 @@ def send(settings: Settings, alert: Alert) -> None:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
         _post(settings.ntfy_server.rstrip("/"), json.dumps(body).encode(), headers)
     if settings.webhook_url:
-        links = "\n".join(f"{label}: {url}" for label, url in alert.actions) or alert.click or ""
-        text = f"*{alert.title}*\n{alert.message}" + (f"\n{links}" if links else "")
-        body = json.dumps({"text": text, "content": text}).encode()  # Slack reads text, Discord content
+        links = "\n".join(f"{label}: {_link(url)}" for label, url in alert.actions) or _link(alert.click or "")
+
+        def text(escape) -> str:  # the title and message can quote the booking page
+            return f"*{escape(alert.title)}*\n{escape(alert.message)}" + (f"\n{links}" if links else "")
+
+        # Slack reads text; Discord reads content and allowed_mentions (none: no @everyone)
+        body = json.dumps({"text": text(_slack), "content": text(_discord),
+                           "allowed_mentions": {"parse": []}}).encode()
         _post(settings.webhook_url, body, {"Content-Type": "application/json"})
 
 

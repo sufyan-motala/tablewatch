@@ -133,6 +133,16 @@ def test_wrong_field_types_never_raise(cfg, sent, ev):
     assert "ok" in h.handle(ev)
 
 
+def test_non_string_acceptable_items_do_not_break_later_checks(cfg, sent):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    good = "2026-12-11T19:00:00"
+    check = {"type": "check", "target": "a", "date": "2026-12-11", "container_found": True, "shown": 1}
+    assert h.handle({**check, "acceptable": [5, None, ["x"], {"y": 1}, good]})["ok"]
+    assert ("offered", "a", good) in h.alerted  # the readable slot still counts
+    assert h.handle({**check, "acceptable": []})["ok"]
+    assert h.alerted == set()
+
+
 def test_booking_page_charge_notice_is_logged_and_clipped(cfg, sent, caplog):
     h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
     with caplog.at_level("WARNING", "tablewatch.browser"):

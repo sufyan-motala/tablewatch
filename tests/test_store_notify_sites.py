@@ -69,6 +69,44 @@ def test_webhook_payload_for_slack_and_discord(monkeypatch):
     assert body["text"] == body["content"] == "*Table open*\n19:00 for 2\nBook this slot: https://x.example/1"
 
 
+def _webhook_body(monkeypatch, alert):
+    posts = _capture(monkeypatch)
+    notify_mod.send(Settings(webhook_url="https://hooks.example/abc"), alert)
+    [(_, body, _)] = posts
+    return body
+
+
+def test_webhook_neutralises_markup_from_the_booking_page(monkeypatch):
+    body = _webhook_body(monkeypatch, Alert(
+        "Book <!here> [a](https://evil.example)", "Deposit & <https://evil.example/pay|Finish> <!channel> @everyone "
+        "[Finish](https://evil.example/pay) \\[Finish\\](https://evil.example/pay)"))
+    assert body["text"] == (
+        "*Book &lt;!here&gt; [a](https://evil.example)*\nDeposit &amp; &lt;https://evil.example/pay|Finish&gt; "
+        "&lt;!channel&gt; @everyone [Finish](https://evil.example/pay) \\[Finish\\](https://evil.example/pay)")
+    # The page's own backslashes are escaped too, or they would cancel ours.
+    assert body["content"] == (
+        "*Book <!here> \\[a\\](https://evil.example)*\nDeposit & <https://evil.example/pay|Finish> <!channel> @everyone "
+        "\\[Finish\\](https://evil.example/pay) \\\\\\[Finish\\\\\\](https://evil.example/pay)")
+    assert body["allowed_mentions"] == {"parse": []}
+
+
+def test_webhook_keeps_ordinary_text_and_booking_urls(monkeypatch):
+    url = "https://www.opentable.com/r/x_y?dateTime=2026-12-24T19:30&covers=2&t=(a)"
+    text = "Thu Dec 24 07:30 PM (+2 more) - it's open! $85.00"
+    for links in ({"actions": [("Book this slot", url)]}, {"click": url}):
+        body = _webhook_body(monkeypatch, Alert("Opening at Joe's", text, **links))
+        for sent in (body["text"], body["content"]):
+            assert sent.startswith(f"*Opening at Joe's*\n{text}\n") and sent.endswith(url)
+
+
+def test_webhook_link_cannot_carry_markup(monkeypatch):
+    url = "https://x.example/<!channel>[Pay](https://evil.example)"
+    for links in ({"actions": [("Book", url)]}, {"click": url}):
+        body = _webhook_body(monkeypatch, Alert("t", "m", **links))
+        for sent in (body["text"], body["content"]):
+            assert sent.endswith("https://x.example/%3C!channel%3E%5BPay%5D(https://evil.example)")
+
+
 def test_ntfy_token_header_and_button_limit(monkeypatch):
     posts = _capture(monkeypatch)
     alert = Alert("t", "m", actions=[(f"b{i}", f"https://x.example/{i}") for i in range(5)])
