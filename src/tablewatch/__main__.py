@@ -14,6 +14,7 @@ from urllib.parse import urlsplit
 import yaml
 
 from .config import Config, load_config
+from . import notify as notifications
 from .notify import Alert, flush, notify
 from .server import (NO_RECOVERY_AFTER, RECOVERY_GRACE, EventHandler, build_plan, release_day,
                      release_window, serve)
@@ -150,6 +151,7 @@ def _notify_test(cfg: Config, preview_all: bool) -> None:
     s = cfg.settings
     if not (s.ntfy_topic or s.webhook_url):
         raise SystemExit("no ntfy_topic or webhook_url configured")
+    failed_before = notifications.failed
     notify(s, Alert("tablewatch test", "Notifications are working.", tags=["wave"]))
     if preview_all:
         t = cfg.targets[0]
@@ -189,6 +191,8 @@ def _notify_test(cfg: Config, preview_all: bool) -> None:
         h.check_stale()
         s.mode = real_mode
     flush()
+    if failed := notifications.failed - failed_before:
+        raise SystemExit(f"tablewatch: {failed} notification request(s) failed - see the warnings above")
     print("sent - check your phone")
 
 
