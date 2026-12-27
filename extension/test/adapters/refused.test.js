@@ -93,6 +93,10 @@ const OTHER_LINES = [
   "This time is no longer available",
   "No tables are available at this time.",
   "Your card was declined at another restaurant",
+  "Your reservation is not confirmed - until the deposit is paid",
+  "Your reservation is not confirmed, unless you reply to our text",
+  "If your card is declined: your reservation is not confirmed.",
+  "No card? Your reservation is not confirmed.",
   "Votre réservation n'est pas confirmée tant que vous n'avez pas reçu de courriel",
   "La table n'est pas disponible avant 17 h",
 ];

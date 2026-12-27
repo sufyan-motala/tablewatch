@@ -166,14 +166,17 @@
   // A refusal can hold the words of a confirmation: "You already have a reservation confirmed at this time". Such a
   // sentence confirms nothing, and makes a confirmation URL alone not enough. It never hides a confirmation elsewhere
   // on the page: a real booking called unclear can be booked twice. So keep this a short list of whole sentences, up to
-  // their end or a comma or dash, about this booking only; any other wording is not a refusal.
-  const RE_REFUSED = new RegExp(String.raw`(?<=^|[.!?:] )(?:(?:sorry|oops|unfortunately|we['’]re sorry|désolé),? )?(?:` + [
+  // their end or a comma or dash, about this booking only; any other wording is not a refusal. A condition makes it a
+  // policy: "No card? Your reservation is not confirmed.", "... is not confirmed - until the deposit is paid". So never
+  // start after ":" or "?", nor stop before a condition; "is not confirmed" must end its sentence.
+  const RE_REFUSED = new RegExp(String.raw`(?<=^|[.!] )(?:(?:sorry|oops|unfortunately|we['’]re sorry|désolé),? )?(?:` + [
     String.raw`you(?:['’]ve| have)? already (?:have|got|made|booked) an?(?:other)? (?:confirmed )?(?:reservation|booking)(?: confirmed)? (?:at|for) (?:this|that|the same) time`,
     String.raw`we (?:could not|couldn['’]t|(?:were not|weren['’]t) able to|were unable to) (?:(?:complete|confirm|make) your (?:reservation|booking)|get your (?:reservation|booking) confirmed)`,
-    String.raw`your (?:reservation|booking) (?:could not be|couldn['’]t be|was not|wasn['’]t|is not|isn['’]t) (?:confirmed|completed)`,
+    String.raw`your (?:reservation|booking) (?:could not be|couldn['’]t be|was not|wasn['’]t) (?:confirmed|completed)`,
+    String.raw`your (?:reservation|booking) (?:is not|isn['’]t) (?:confirmed|completed)(?=$|[.!])`,
     String.raw`vous avez déjà une (?:autre )?réservation (?:confirmée )?à cette heure`,
-    String.raw`votre réservation n['’](?:est pas|a pas été|a pas pu être) confirmée`,
-  ].join("|") + String.raw`)(?=$|[.!,]| [-–—] )`, "giu");
+    String.raw`votre réservation n['’](?:est pas confirmée(?=$|[.!])|a pas (?:été|pu être) confirmée)`,
+  ].join("|") + String.raw`)(?=$|[.!]|(?:,| [-–—]) (?!(?:until|till|unless|if|when|once|without|before|after|as long as|tant que?|sauf|si|avant|sans)(?!\p{L})))`, "giu");
   const textLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim());
   const refused = () => textLines().some((l) => l.search(RE_REFUSED) >= 0);
 
