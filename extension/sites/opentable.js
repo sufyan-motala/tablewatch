@@ -184,14 +184,17 @@
   const NOT = String.raw`(?:cannot|can['’]t|(?:is|was|has|could|can|did|were|are|do|does) ?(?:not|n['’]t)|not)`;
   const BOOKING = String.raw`(?:reservation|booking)(?!\p{L})`;
   const PLACE = String.raw`(?<!\p{L})(?:time|slot|table|reservation|booking)(?: [^\s.!?]+){0,3}?`;
-  const NOT_LARGE = String.raw`(?! (?:online )?for (?:part(?:y|ies) (?:of (?:more|over)|over|larger|bigger|above)|large|larger|big|bigger)(?!\p{L}))`;
+  const NOT_LARGE = String.raw`(?! (?:online )?for (?:groups|part(?:y|ies) (?:of (?:more|over)|over|larger|bigger|above)|large|larger|big|bigger)(?!\p{L}))`;
   const RULE = String.raw`(?:after|before|past|beyond|until|till|when|if|unless|during|outside|(?:earlier|later) than|prior to|(?:from|between) (?:\d|noon|midnight)|on (?:weekends|weekdays|holidays|\p{L}+days))(?!\p{L})`;
-  const NOT_A_RULE = String.raw`(?! (?:online )?(?:${RULE}|for (?:groups|more than|over)(?!\p{L})))${NOT_LARGE}`;
+  const NOT_A_RULE = String.raw`(?! (?:online )?(?:${RULE}|for (?:groups|more than|longer than|over|walk[- ]?ins?)(?!\p{L})))${NOT_LARGE}`;
+  const NOT_BY_PHONE = String.raw`(?! (?:by|over|via|through|on) (?:the )?(?:phone|telephone|e-?mail|text|sms))`;
+  // "your table location", "a table preference": not the booking
+  const NOT_WHICH = String.raw`(?! preference|(?<=table) (?:location|number|assignment|placement|position)s?(?!\p{L}))`;
   const RE_REFUSED = new RegExp([
     // you already have a / you've already made another / you have an existing reservation
-    String.raw`(?<!\p{L})you(?:['’]ve| have)? (?:currently )?already (?:(?:have|hold|got|made|booked|reserved|placed) ){0,2}(?:(?:(?:a|an|another|one)(?: \p{L}+){0,3}? )?(?:reservations?|bookings?|table)|(?<=(?:booked|reserved) )this restaurant(?! (?:\p{L}+|\d+) times)|this (?:table|time)(?! (?:in|on) your))(?!\p{L})`,
+    String.raw`(?<!\p{L})you(?:['’]ve| have)? (?:currently )?already (?:(?:have|hold|got|made|booked|reserved|placed) ){0,2}(?:(?:(?:a|an|another|one)(?: \p{L}+){0,3}? )?(?:reservations?|bookings?|table)|(?<=(?:booked|reserved) )this restaurant(?! (?:\p{L}+|\d+) times)|this (?:table|time)(?! (?:in|on) your))(?!\p{L})${NOT_WHICH}`,
     String.raw`(?<!\p{L})you(?:['’]re| are) already booked(?!\p{L})|(?<!\p{L})you have an? ${BOOKING}(?: [^\s.!?]+){0,4}? already(?!\p{L})`,
-    String.raw`(?<!\p{L})you(?:['’]ve got| have| hold) (?:an? )?(?:existing|conflicting)(?: \p{L}+){0,2}? (?:reservations?|bookings?|table)(?!\p{L})`,
+    String.raw`(?<!\p{L})you(?:['’]ve got| have| hold) (?:an? )?(?:existing|conflicting)(?: \p{L}+){0,2}? (?:reservations?|bookings?|table)(?!\p{L})${NOT_WHICH}`,
     // "You have another reservation on December 28" is only a reminder
     String.raw`(?<!\p{L})you(?:['’]ve got| have| hold) (?:another|other)(?: \p{L}+){0,2}? (?:reservations?|bookings?|table)(?: [^\s.!?]+){0,3}? (?:this|that|same) (?:time|day|date|evening|night)(?!\p{L})`,
     String.raw`${NOT} (?:have|hold|make|book|place) (?:two|multiple|several|more than one) (?:reservations|bookings|tables)(?!\p{L})`,
@@ -199,11 +202,11 @@
     String.raw`${BOOKING} already exists`,
     String.raw`(?<!\p{L})(?:another|existing) ${BOOKING}(?: is)? confirmed`,
     // we couldn't / weren't able to complete your reservation; your reservation can't be completed / failed
-    String.raw`(?:unable to|failed to|${NOT}(?: able to)?) (?:\p{L}+ly )?(?:complete|confirm|book|process|finali[sz]e|place|submit) (?:your|the|this|that|an?|another|two)(?: \p{L}+)? (?:reservations?|bookings?|tables?)(?!\p{L})(?! preference| (?:by|over|via|through|on) (?:the )?(?:phone|telephone|e-?mail|text|sms))${NOT_LARGE}`,
+    String.raw`(?:unable to|failed to|${NOT}(?: able to)?) (?:\p{L}+ly )?(?:complete|confirm|book|process|finali[sz]e|place|submit) (?:your|the|this|that|an?|another|two)(?: \p{L}+)? (?:reservations?|bookings?|tables?)(?!\p{L})${NOT_WHICH}${NOT_BY_PHONE}${NOT_LARGE}`,
     // "make" only for the site: "you cannot make your reservation" is the cancellation policy
-    String.raw`(?:(?<!\p{L})we ${NOT}(?: able to)?|unable to|failed to) (?:make|reserve|book|get)(?: you)? (?:your|the|this|that|an?)(?: \p{L}+)? (?:reservation|booking|table)(?!\p{L})(?! (?:by|over|via|through|on) (?:the )?(?:phone|telephone|e-?mail|text|sms))${NOT_LARGE}`,
+    String.raw`(?:(?<!\p{L})we ${NOT}(?: able to)?|unable to|failed to) (?:make|reserve|book|get)(?: you)? (?:your|the|this|that|an?)(?: \p{L}+)? (?:reservation|booking|table)(?!\p{L})${NOT_WHICH}${NOT_BY_PHONE}${NOT_LARGE}`,
     String.raw`problem (?:completing|processing|confirming|making|with) your ${BOOKING}|maximum number of (?:reservations|bookings)|card (?:was|has been) declined`,
-    String.raw`${BOOKING} (?:request )?${NOT}(?: be| been| yet| go| gone)*(?: \p{L}+ly)? (?:confirmed|completed?|made|booked|processed|placed|successful|through)(?!\p{L})`,
+    String.raw`${BOOKING} (?:request )?${NOT}(?: be| been| yet| go| gone)*(?: \p{L}+ly)? (?:confirmed|completed?|made|booked|processed|placed|successful|through)(?!\p{L})${NOT_BY_PHONE}`,
     String.raw`${BOOKING} (?:request )?(?:has |was )?(?:failed|declined|rejected|unsuccessful)(?!\p{L})`,
     // it conflicts with another one; the time is gone
     String.raw`(?:conflicts?|overlaps?) with (?:your|an|another|this|that)(?: \p{L}+){0,2}? (?:${BOOKING}|one(?!\p{L}))`,
@@ -225,6 +228,10 @@
   // happened to this booking: "We couldn't complete your reservation after several attempts".
   const RE_RULE_NEXT = new RegExp(String.raw`^ (?:online )?(?:${RULE}|(?:avant|après|pendant|si|quand|tant qu|sauf|à moins)|(?:lorsqu|jusqu))`, "iu");
   const RE_HAPPENED = /(?<!\p{L})(?:already|existing|could|was|were|did|has|had|failed|déjà|pas pu|n['’]a pas)/iu;
+  // Nor a step this booking still needs: "We can't complete your reservation until you verify your phone".
+  const RE_THIS_BOOKING = /(?<!\p{L})(?:your|this|votre|cette) [^.!?:;,]*$/iu;
+  const RE_STEP_NEXT = new RegExp(String.raw`^ (?:(?:until|till|unless|before) (?:you(?:['’]ve| have)? (?:verif|enter|add|provide|sign|log|pa(?:y|id)|accept|agree|update|submit|complete|confirm(?:ed)? your (?:phone|mobile|number|e-?mail|identity|card|account))|` +
+    String.raw`your (?:phone|mobile|number|e-?mail|identity|card|account|payment)(?: \p{L}+)? (?:is|has been) )|tant que vous n['’](?:avez|aurez) pas (?:vérifié|confirmé|validé|saisi|ajouté|fourni|payé|accepté))`, "iu");
   // "We cannot book a specific table", "... a table by the window": a wish, not the booking.
   const RE_WISH = /(?<!\p{L})an? (?:specific|particular|certain|preferred|window|patio|outdoor|indoor|corner) (?:tables?|reservations?|bookings?)$/iu;
   const RE_WISH_NEXT = /^ (?:near|next to|outdoors|of your choice|by (?:the|a) window|on the (?:patio|terrace))(?!\p{L})/iu;
@@ -241,7 +248,8 @@
         !(p.slot && TW.parseTime(sentence, p.slot.slice(0, 10)) === p.slot.slice(0, 16));
     }
     return RE_WISH.test(phrase) || (/ table$/i.test(phrase) && RE_WISH_NEXT.test(next)) ||
-      (RE_RULE_NEXT.test(next) && !RE_HAPPENED.test(before.slice(-5) + phrase));
+      (RE_RULE_NEXT.test(next) && !RE_HAPPENED.test(before.slice(-5) + phrase) &&
+        !(RE_STEP_NEXT.test(next) && RE_THIS_BOOKING.test(before + phrase)));
   }
   // Not a condition ("If you already have a reservation, ...") nor a question of its own ("Do you already have a
   // reservation? Sign in"; but "You already have a reservation at this time, change it?" is a refusal).

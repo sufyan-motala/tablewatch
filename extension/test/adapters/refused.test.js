@@ -248,6 +248,41 @@ test("a rule, a wish or another restaurant's reservation does not hide the confi
     assert.match(await landed(`Reservation confirmed\n${text}`, path), /^failed: unclear/, `${path}: ${text}`))));
 });
 
+test("groups, walk-ins, a table's place and a step still to do", async () => {
+  await Promise.all([
+    "We cannot reserve a table for groups larger than 6",
+    "We cannot book a table for groups of more than 6.",
+    "We cannot confirm your table location",
+    "We are unable to confirm your table number.",
+    "Your reservation is not confirmed by phone",
+    "Reservations are not confirmed by phone.",
+    "We cannot confirm your reservation by texting.",
+    "This table is not available for walk-ins",
+    "The table is not available for longer than 90 minutes",
+    "Your table is not available for longer than 90 minutes.",
+    "You already have a table preference saved",
+    "You have an existing table preference",
+    "We can't confirm a reservation until you verify your phone",
+    "Your reservation is not confirmed until you've received an email",
+  ].flatMap((text) => ["/booking/result", "/booking/view/1"].map(async (path) =>
+    assert.equal(await landed(`Reservation confirmed\n${text}`, path), "booked", `${path}: ${text}`))));
+  await Promise.all([
+    "We can't complete your reservation until you verify your phone",
+    "We can’t complete your reservation until you’ve verified your phone number.",
+    "We cannot confirm this booking until you confirm your email",
+    "Your reservation can't be completed until your phone number is verified",
+    "Your reservation cannot be confirmed unless you add a card",
+    "Impossible de finaliser votre réservation tant que vous n'avez pas vérifié votre numéro",
+    "We cannot reserve your table for this group",
+    "We cannot confirm your table",
+    "Your reservation is not confirmed by the restaurant",
+    "This table is not available for 2 people",
+    "You already have a table at this time",
+    "You already have a table",
+  ].flatMap((text) => ["/booking/result", "/booking/view/1"].map(async (path) =>
+    assert.match(await landed(`Reservation confirmed\n${text}`, path), /^failed: unclear/, `${path}: ${text}`))));
+});
+
 test("a restaurant's name is not a negation", async () => {
   for (const text of [
     "The Other Place reservation confirmed",
