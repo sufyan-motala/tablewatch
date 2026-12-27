@@ -11,8 +11,6 @@ from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path
 from urllib.parse import urlsplit
 
-import yaml
-
 from .config import Config, load_config
 from .notify import Alert, flush, notify
 from .server import (NO_RECOVERY_AFTER, RECOVERY_GRACE, EventHandler, build_plan, release_day,
@@ -45,7 +43,7 @@ def main() -> None:
     except FileNotFoundError:
         raise SystemExit(f"tablewatch: config file {args.config!r} not found "
                          "(cp config.example.yaml config.yaml, or pass --config)") from None
-    except (ValueError, yaml.YAMLError) as e:  # config.py's errors are written for people
+    except ValueError as e:  # config.py's errors are written for people
         raise SystemExit(f"tablewatch: {args.config}: {e}") from None
     if args.data_dir:
         cfg.settings.data_dir = args.data_dir

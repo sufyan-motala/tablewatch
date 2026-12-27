@@ -26,6 +26,8 @@ MAX_DAYS_AHEAD = 3650
 # within two days of its `at` day, which is all server.release_window looks at (a day or more
 # made it skip a window that was open; a huge one overflowed every plan). For later, move `at`.
 MAX_RELEASE_DELAY = 3600
+# Never quoted in an error: errors end up in logs and chats, and a webhook URL is itself a password.
+_SECRET_SETTINGS = ("ntfy_server", "ntfy_topic", "ntfy_token", "webhook_url")
 _WEEKDAY_NAMES = ["monday", "tuesday", "wednesday", "thursday", "friday", "saturday", "sunday"]
 
 
@@ -101,6 +103,31 @@ def _require(raw: dict, key: str, where: str):
     if raw.get(key) is None:
         raise ValueError(f"{where}: missing {key!r}")
     return raw[key]
+
+
+def _is_http_url(value: str) -> bool:
+    """An http(s) URL with a plausible host. Without a "/" after the host (`https://host\\services\\<token>`)
+    the secret parses as part of the host, which `check` and the logs do show."""
+    try:
+        parts = urlsplit(value)
+        parts.port  # noqa: B018 - raises for a port that isn't a number
+    except ValueError:  # its message quotes the URL
+        return False
+    return (parts.scheme in ("http", "https")
+            and re.fullmatch(r"[\w.-]+|[0-9a-f:.]+(%[\w.-]+)?", parts.hostname or "") is not None)
+
+
+def _yaml_problem(e: yaml.YAMLError) -> str:
+    """Where and what, without PyYAML's excerpt of the line: it may hold a webhook URL or token."""
+    mark = getattr(e, "problem_mark", None)
+    if mark is None:  # e.g. a control character in the file
+        return f"invalid YAML ({type(e).__name__})"
+    # Only a tag, alias or anchor is quoted in the problem itself: "found undefined alias 'tk_x'"
+    problem = re.sub(r"\b(tag|alias|anchor)\b.*", r"\1", e.problem or "syntax error", flags=re.DOTALL)
+    start = getattr(e, "context_mark", None)
+    since = f", in something that starts at line {start.line + 1}" if start and start.line != mark.line else ""
+    return (f"invalid YAML at line {mark.line + 1}, column {mark.column + 1}: {problem}{since} "
+            "(text not shown, it may hold a secret)")
 
 
 def _key_name(key) -> str:
@@ -344,6 +371,8 @@ def load_config(path: str | Path) -> Config:
     try:
         raw = yaml.load(text, _Loader) or {}
         plain = yaml.safe_load(text) or {}  # same document, for the target names below
+    except yaml.YAMLError as e:
+        raise ValueError(_yaml_problem(e)) from None
     except ValueError as e:  # PyYAML builds dates itself: an unquoted 2026-13-45 raises a bare ValueError
         raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
@@ -364,11 +393,12 @@ def load_config(path: str | Path) -> Config:
     if s is None:
         s = {}
     if not isinstance(s, dict):
-        raise ValueError(f"settings: expected a mapping, got {s!r}")
+        raise ValueError(f"settings: expected a mapping, got {type(s).__name__}")
     _known_keys(s, Settings, "settings")
     for k in ("timezone", "mode", "ntfy_server", "ntfy_topic", "ntfy_token", "webhook_url", "data_dir", "extension_id"):
         if s.get(k) is not None and not isinstance(s[k], str):
-            raise ValueError(f"settings.{k}: expected text, got {s[k]!r}")
+            got = f"{type(s[k]).__name__} (not shown, it may be a secret)" if k in _SECRET_SETTINGS else repr(s[k])
+            raise ValueError(f"settings.{k}: expected text, got {got}")
     env = os.environ.get
 
     def opt(k: str, default):  # an empty YAML key (`timezone:`) is null: same as leaving it out
@@ -399,10 +429,9 @@ def load_config(path: str | Path) -> Config:
     settings.webhook_url = (settings.webhook_url or "").strip() or None
     for name in ("ntfy_server", "webhook_url"):
         value = getattr(settings, name)
-        if value is not None:
-            parts = urlsplit(value)
-            if parts.scheme not in ("http", "https") or not parts.hostname:
-                raise ValueError(f"settings.{name}: expected an http(s) URL like https://ntfy.sh, got {value!r}")
+        if value is not None and not _is_http_url(value):
+            raise ValueError(f"settings.{name}: expected an http(s) URL like https://ntfy.sh, with forward "
+                             "slashes (value not shown, it may hold a secret)")
     if settings.mode not in MODES:
         raise ValueError(f"settings.mode must be one of {MODES}, got {settings.mode!r}")
     try:

@@ -96,7 +96,8 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
     """Leave every 3xx to the default handler, which raises HTTPError.
 
     urllib would follow a 301/302/303 to a POST with a GET that has no body: the alert is lost, but the
-    page it lands on answers 200. A 307/308 would hand the alert to a host that isn't in the config.
+    page it lands on answers 200. A 307/308 to a POST it already refuses; they are here so that every
+    redirect is handled, and reported, the same way.
     """
 
     def http_error_302(self, req, fp, code, msg, headers):
@@ -144,12 +145,15 @@ def _describe(e: Exception) -> str:
             text = f"HTTP {e.code} {http.HTTPStatus(e.code).phrase}"
         except ValueError:  # non-standard code, e.g. Cloudflare's 520
             text = f"HTTP {e.code}"
-        return f"{text} (redirect not followed)" if 300 <= e.code < 400 else text
+        return f"{text} (redirect not followed)" if e.code in (301, 302, 303, 307, 308) else text
     if isinstance(e, urllib.error.URLError) and isinstance(e.reason, Exception):
         e = e.reason
     name = type(e).__name__  # e.g. InvalidURL for a URL with a space in it
     # The system's or TLS library's text for the error, e.g. "Connection refused"
     detail = e.strerror if isinstance(e, OSError) else None
+    # http.client: "Tunnel connection failed: 407 <the proxy's own text>"
+    if not detail and (m := re.match(r"Tunnel connection failed: (\d{3})\b", str(e))):
+        detail = f"proxy answered HTTP {m[1]}"
     return f"{name}: {detail}" if detail else name
 
 
@@ -158,11 +162,13 @@ def _redact(url: str) -> str:
     try:
         parts = urllib.parse.urlsplit(url)
         host = parts.hostname or ""
+        # Without a "/" after the host (e.g. "https://host\services\<token>") the secret parses as part of the host.
+        if not parts.scheme or not re.fullmatch(r"[\w.-]+|[0-9a-f:.]+(%[\w.-]+)?", host):
+            return "<invalid url>"
+        if ":" in host:  # IPv6
+            host = f"[{host}]"
         if parts.port:
             host = f"{host}:{parts.port}"
     except ValueError:
-        return "<invalid url>"
-    # Without a "/" after the host (e.g. "https://host\services\<token>") the secret parses as part of the host.
-    if not parts.scheme or not re.fullmatch(r"[\w.:-]+", host):
         return "<invalid url>"
     return f"{parts.scheme}://{host}/…"

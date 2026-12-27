@@ -74,3 +74,18 @@ def test_redact_keeps_host_for_debugging():
     assert notify_mod._redact(SLACK) == "https://hooks.slack.example/…"
     assert notify_mod._redact(DISCORD) == "https://discord.example:8443/…"
     assert notify_mod._redact("not a url") == "<invalid url>"
+
+
+def test_redact_keeps_a_scoped_ipv6_host():
+    assert notify_mod._redact("http://[fe80::1%eth0]:8080/FAKETOKEN") == "http://[fe80::1%eth0]:8080/…"
+
+
+def test_proxy_refusal_keeps_its_status_but_not_the_proxys_text():
+    e = urllib.error.URLError(OSError("Tunnel connection failed: 407 FAKETOKEN"))
+    assert notify_mod._describe(e) == "OSError: proxy answered HTTP 407"
+
+
+def test_only_real_redirects_are_called_redirects():
+    def describe(code):
+        return notify_mod._describe(urllib.error.HTTPError("http://x", code, "", {}, None))
+    assert "redirect" not in describe(304) and "redirect" in describe(308)

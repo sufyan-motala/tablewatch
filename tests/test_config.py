@@ -124,6 +124,43 @@ def test_notification_urls_need_an_http_scheme(tmp_path, settings, match):
         _one(tmp_path, "next_days: 1", settings)
 
 
+@pytest.mark.parametrize("name", ["webhook_url", "ntfy_server"])
+@pytest.mark.parametrize("url", [
+    "hooks.slack.com/services/T000/FAKETOKEN",  # no scheme
+    r"https://hooks.slack.com\services\T000\FAKETOKEN",  # no "/": all of it parses as the host
+    r"https:\\hooks.slack.com\services\T000\FAKETOKEN",
+    "https://hooks.slack.com services T000 FAKETOKEN",
+    "https://hooks.slack.com:services:FAKETOKEN",  # urllib: "Port could not be cast ... as 'services:...'"
+    "https://[hooks.slack.com/services/T000/FAKETOKEN",
+    "https://hooks.slack.com\u2100FAKETOKEN/services",  # urllib: "netloc '...' contains invalid characters"
+])
+def test_bad_notification_url_is_refused_without_showing_it(tmp_path, name, url):
+    with pytest.raises(ValueError, match=f"settings.{name}: expected an http") as e:
+        _one(tmp_path, "next_days: 1", f"{name}: '{url}'")
+    for part in ("slack", "services", "T000", "FAKETOKEN"):
+        assert part.lower() not in str(e.value).lower()
+
+
+@pytest.mark.parametrize("name", ["webhook_url", "ntfy_server", "ntfy_topic", "ntfy_token"])
+def test_secret_setting_of_the_wrong_type_is_not_shown(tmp_path, name):
+    with pytest.raises(ValueError, match=f"settings.{name}: expected text") as e:
+        _one(tmp_path, "next_days: 1", f"{name}: ['https://hooks.slack.com/FAKETOKEN']")
+    assert "FAKETOKEN" not in str(e.value)
+
+
+def test_settings_that_are_not_a_mapping_are_not_shown(tmp_path):
+    with pytest.raises(ValueError, match="settings: expected a mapping") as e:
+        _load(tmp_path, "settings: webhook_url:https://hooks.slack.com/FAKETOKEN\ntargets: []\n")
+    assert "FAKETOKEN" not in str(e.value)
+
+
+@pytest.mark.parametrize("url", ["http://ntfy_server:8080", "http://192.168.1.5:8080/x", "http://[::1]:8080/x",
+                                 "http://[fe80::1%eth0]/x", "https://b\u00fccher.example/x"])
+def test_unusual_but_valid_notification_hosts_are_accepted(tmp_path, url):
+    cfg = _load(tmp_path, f"settings: {{webhook_url: '{url}'}}\ntargets: [{TARGET}, next_days: 1}}]\n")
+    assert cfg.settings.webhook_url == url
+
+
 def test_notification_urls_accept_http_and_https(tmp_path):
     cfg = _load(tmp_path, f"settings: {{ntfy_server: 'http://ntfy.lan:8080', webhook_url: 'https://hooks.example.com/x'}}\n"
                           f"targets: [{TARGET}, next_days: 1}}]\n")

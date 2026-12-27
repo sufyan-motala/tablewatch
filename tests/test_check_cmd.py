@@ -92,6 +92,13 @@ def test_valid_config_summary(tmp_path, monkeypatch, capsys, no_network):
     assert not (tmp_path / "data").exists()  # the ledger is only read
 
 
+def test_webhook_with_backslashes_is_refused_without_its_secret(tmp_path, monkeypatch, capsys, no_network):
+    cfg = write(tmp_path, GOOD.replace(HOOK, HOOK.replace("/", "\\").replace("https:\\\\", "https://")))
+    code, out, err = check(monkeypatch, capsys, cfg, tmp_path / "data")
+    assert "settings.webhook_url" in str(code)
+    assert "secretpath" not in f"{code}{out}{err}".lower()
+
+
 def test_secrets_are_never_printed(tmp_path, monkeypatch, capsys, no_network):
     cfg = write(tmp_path, GOOD)
     monkeypatch.setenv("NTFY_TOPIC", "env-topic-secret")
@@ -192,3 +199,20 @@ def test_version(monkeypatch, capsys):
     assert e.value.code == 0
     out = capsys.readouterr().out
     assert out.startswith("tablewatch ") and out.split()[1][0].isdigit()
+
+
+@pytest.mark.parametrize("old, new", [
+    (HOOK, r'"https://hooks.slack.com\services\T000\SECRETPATH"'),  # \s is not an escape in double quotes
+    (HOOK, '"https://hooks.slack.com/SECRETPATH'),
+    (TOKEN, '"SECRETPATH"x'),
+    (TOKEN, "@SECRETPATH"),
+    (TOKEN, "%SECRETPATH"),
+    (TOKEN, "SECRETPATH: y"),
+    (TOKEN, "!SECRETPATH"),
+    (TOKEN, "!SECRETPATH!x y"),
+    (TOKEN, "*SECRETPATH"),
+])
+def test_yaml_syntax_error_gives_the_line_but_not_its_text(tmp_path, monkeypatch, capsys, no_network, old, new):
+    code, out, err = check(monkeypatch, capsys, write(tmp_path, GOOD.replace(old, new)), tmp_path / "data")
+    assert "invalid YAML at line " in str(code)
+    assert "secretpath" not in f"{code}{out}{err}".lower()
