@@ -47,12 +47,33 @@ def _int(value, what: str, default=None) -> int:
     return number
 
 
+class DuplicateKey(ValueError):
+    pass
+
+
 class _Loader(yaml.SafeLoader):
     """SafeLoader, but only plain decimals are numbers.
 
     YAML 1.1 also reads 19:30 as base-60 1170 and 0730 as octal 472. As text, a time keeps what was
     written, and one without a colon can be told apart (900 used to load as 15:00).
+
+    A key given twice in one mapping is refused: PyYAML silently keeps the last one.
     """
+
+    def compose_mapping_node(self, anchor):
+        # Here rather than in construct_mapping, where `<<` merges have already put a default beside its override.
+        node = super().compose_mapping_node(anchor)
+        seen = {}
+        for key, _ in node.value:
+            if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+                continue
+            line = key.start_mark.line + 1
+            if (first := seen.get((key.tag, key.value))) is not None:
+                # No YAML mark: its snippet would print the line, and with it a token.
+                where = f"on line {line}" if first == line else f"on lines {first} and {line}"
+                raise DuplicateKey(f"key {key.value!r} is given twice, {where}; keep one")
+            seen[key.tag, key.value] = line
+        return node
 
 
 _INT_TAG = "tag:yaml.org,2002:int"
@@ -380,6 +401,8 @@ def load_config(path: str | Path) -> Config:
     try:
         raw = yaml.load(text, _Loader) or {}
         plain = yaml.safe_load(text) or {}  # same document, for the target names below
+    except DuplicateKey:
+        raise
     except yaml.YAMLError as e:
         raise ValueError(_yaml_problem(e)) from None
     # PyYAML converts values itself: an unquoted 2026-13-45 raises a bare ValueError, and text that doesn't fit an

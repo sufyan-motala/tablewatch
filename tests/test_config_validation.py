@@ -51,7 +51,7 @@ CASES = [
     (_t("preferred: '7pm'"), ["preferred", "'7pm'"]),
     (_t("preferred: [19, 0]"), ["preferred", "[19, 0]"]),
     (_t("preferred: '23:00'"), ["preferred", "23:00"]),
-    (_t("next_days: abc"), ["next_days", "'abc'"]),
+    (_t(base="name: a, party_size: 2, next_days: abc"), ["next_days", "'abc'"]),
     (_t("dates: ['2026-13-45']"), ["dates", "2026-13-45"]),
     (_t("dates: [2026-13-45]"), ["month must be in 1..12", "quote"]),
     (_t("dates: [2026-02-30]"), ["day", "month", "quote"]),
