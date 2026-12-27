@@ -115,6 +115,8 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
   words of one: don't count that sentence (`RE_REFUSED` in `opentable.js`). But no other line may overrule a separate
   confirmation: a real booking called unclear is watched again after the hour and can be booked twice. A refusal can render
   after the URL changed, so a confirmation URL without the text counts only after a short hold (`URL_HOLD_MS`).
+  Keep it in `pending.byUrl` (`{ at, href }`, plus `refused: true` once a refusal shows) and save: if the page is lost or
+  replaced meanwhile, the booking is still reported as booked.
 - **In `rehearse` mode, stop before the final button** (`bot.rehearsed()`).
 - **Make sure it's the right restaurant** before confirming (`restaurantNames()` vs the booking page),
   so a "you may also like" slot is never booked. When in doubt, `bot.skip()`.

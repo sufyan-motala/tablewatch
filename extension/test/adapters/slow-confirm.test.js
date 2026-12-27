@@ -968,6 +968,64 @@ for (const [what, refusal, type] of [["no refusal", null, "booked"], ["a refusal
   }
 }
 
+// Nor with a page that would end the booking as unclear: the form again, a block or busy page, or no page at all.
+const DENIED = "<h1>Access Denied</h1><p>Reference errors.edgesuite.net</p>";
+const LOST = {
+  "the form again": (s) => s.open(DETAILS),
+  "Access Denied": (s) => s.open(`${ORIGIN}/`, DENIED),
+  "the busy page": (s) => s.open("https://cdn.otstatic.com/busy.html", "<h1>We are busy</h1>"),
+  "the tab closed": async (s) => { s.clock.drop(s.window); await s.world.closeTab(1); },
+};
+for (const [then, lose] of Object.entries(LOST)) {
+  for (const what of ["nothing pressed", "Stop", "Start in another tab"]) {
+    for (const [refusal, type] of [[null, "booked"], [REFUSAL, "failed"]]) {
+      test(`real bot, ${what}: a confirmation URL${refusal ? " with a refusal" : ""}, ${then} within the hold -> ${type}, once`, async (ctx) => {
+        const s = realBot(ctx);
+        s.open();
+        await s.clock.run(20000, () => s.clicks > 0);
+        s.open(`${ORIGIN}/booking/view/1`, "<div>Loading</div>");
+        await s.clock.run(500);
+        await s.interrupt[what]();
+        if (refusal) addLine(s.window, refusal);
+        await s.clock.run(500);
+        assert.deepEqual(s.outcomes(), []);
+        await lose(s);
+        await s.clock.run(GIVE_UP_MS);
+        assert.deepEqual(s.outcomes().map((e) => e.type), [type], JSON.stringify(s.outcomes()));
+        if (type === "booked") assert.equal(s.outcomes()[0].href, `${ORIGIN}/booking/view/1`);
+        assert.equal(s.clicks, 1);
+      });
+    }
+  }
+}
+
+test("real bot: a refusal on the form that is back within the hold -> not booked, once, and not clicked again", async (ctx) => {
+  const s = realBot(ctx);
+  s.open();
+  await s.clock.run(20000, () => s.clicks > 0);
+  s.open(`${ORIGIN}/booking/view/1`, "<div>Loading</div>");
+  await s.clock.run(500);
+  s.open(DETAILS);
+  await s.clock.run(300);
+  addLine(s.window, REFUSAL);
+  await s.clock.run(GIVE_UP_MS);
+  assert.deepEqual(s.outcomes().map((e) => e.type), ["failed"], JSON.stringify(s.outcomes()));
+  assert.equal(s.clicks, 1);
+});
+
+test("real bot: Access Denied within the hold still clears the browsing data and backs off", async (ctx) => {
+  const s = realBot(ctx);
+  s.open();
+  await s.clock.run(20000, () => s.clicks > 0);
+  s.open(`${ORIGIN}/booking/view/1`, "<div>Loading</div>");
+  await s.clock.run(500);
+  s.open(`${ORIGIN}/`, DENIED);
+  await s.clock.run(5000);
+  assert.deepEqual(s.outcomes().map((e) => e.type), ["booked"]);
+  assert.ok(s.world.log.browsingData > 0);
+  assert.match(s.bar(), /cleared browsing data .*retrying in/);
+});
+
 test("real bot: the page is replaced by another load during the wait -> booked from the last page, once", async (ctx) => {
   const s = realBot(ctx);
   s.open();

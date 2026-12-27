@@ -198,15 +198,15 @@
   function confirmed(bot, p) {
     if (onLoginPage()) {
       if (!p.signIn) { p.signIn = true; bot.save(); }
-      return p.byUrl && !p.byUrl.refused ? "url" : null;
+      return TW.confirmedLink(p) ? "url" : null;
     }
     const now = confirmedLines(p.signIn), notes = p.notes || [];
     const count = (list, line) => list.filter((l) => l === line).length;
     const more = now.filter((l) => count(now, l) > count(notes, l));
     if (!p.byUrl && confirmedUrl(p)) p.byUrl = { at: Date.now(), href: location.href };
-    if (p.byUrl && !p.byUrl.refused && !p.refused && refused()) p.byUrl = { ...p.byUrl, refused: true };
+    if (TW.confirmedLink(p) && !p.refused && refused()) p.byUrl = { ...p.byUrl, refused: true };
     if (more.some((l) => !notes.includes(l))) return "text";
-    if (p.byUrl && !p.byUrl.refused) return "url";
+    if (TW.confirmedLink(p)) return "url";
     return more.length ? "copy" : null;
   }
 
@@ -972,8 +972,9 @@
     routeBooking(bot) {
       const p = bot.pending;
       const path = location.pathname;
-      // A page that loaded with the confirmation needs no second look: nothing of the form is left on it. Its URL alone does.
-      if (p.clicked && path !== FORM_PATH) {
+      // A page that loaded with the confirmation needs no second look: nothing of the form is left on it. Its URL alone does,
+      // also if the form is back before the hold is over.
+      if (p.clicked && (path !== FORM_PATH || TW.confirmedLink(p))) {
         const now = confirmed(bot, p);
         return now && now !== "url" ? bot.booked(location.href) : readResult(bot, p);
       }

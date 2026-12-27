@@ -32,6 +32,9 @@ const TW = {
     while (Date.now() < end) { const v = fn(); if (v) return v; await TW.sleep(400); }
     return null;
   },
+  // The confirmation page of the pending booking `p`, if an adapter saw one by its URL (`p.byUrl`: { at, href }) and no
+  // refusal since (`refused: true`); else null. It outlives its page: whatever loads next, the table is booked.
+  confirmedLink: (p) => (p.byUrl && !p.byUrl.refused ? p.byUrl.href : null),
   mins(hhmm) { const [h, m] = hhmm.split(":").map(Number); return h * 60 + m; },
   // A time in text: "7:30 PM", "7:30 p.m.", or 24h "19:30" / "19 h 30" -> "YYYY-MM-DDTHH:MM" on `date`.
   parseTime(text, date) {
