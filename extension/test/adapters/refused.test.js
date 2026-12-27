@@ -80,7 +80,7 @@ test("a refusal is not a confirmation, on a page of its own or on the form", asy
 
 test("a refusal outweighs a confirmation URL", async () => {
   assert.match(await landed("You already have a reservation at this time.", "/booking/view/1"), /^failed: unclear/);
-  for (const text of [
+  await Promise.all([
     "We weren't able to complete your reservation.",
     "Reservation confirmed? No: we could not book this table.",
     "Unable to book: another reservation is confirmed at this time",
@@ -91,10 +91,36 @@ test("a refusal outweighs a confirmation URL", async () => {
     "Désolé, cette table n'est plus disponible.",
     "Votre réservation est déjà confirmée pour une autre table à cette heure",
     "Une autre réservation est confirmée à cette heure",
-  ]) assert.match(await landed(text, "/booking/view/1"), /^failed: unclear/, text);
+    "We couldn't make your reservation.",
+    "Unable to make a reservation.",
+    "We couldn't reserve your table.",
+    "We couldn't book you a table.",
+    "You already have reservations at this time.",
+    "You have a reservation at this time already.",
+    "You're already booked at this time.",
+    "You have already booked this restaurant for this date.",
+    "You cannot have two reservations at the same time.",
+    "You can't make multiple reservations for the same time.",
+    "Sorry, someone else just booked this table.",
+    "No tables are available at this time.",
+    "There was a problem completing your reservation.",
+    "You've reached the maximum number of reservations for this day.",
+    "Your card was declined.",
+    "Désolé, cette table vient d'être réservée.",
+  ].map(async (text) => assert.match(await landed(text, "/booking/view/1"), /^failed: unclear/, text)));
   for (const text of [
     "See you soon",
     "You have already earned points for this reservation",
+    "You have another reservation on December 28. View all reservations",
+    "You have another upcoming reservation at Bistro X on Friday.",
+    "You've already made 5 reservations this year",
+    "Vous avez déjà réservé 3 fois cette année.",
+    "Your table is no longer available after 15 minutes.",
+    "Patio table is not available when it rains.",
+    "We are unable to secure a table by the window.",
+    "We're unable to confirm your table preference.",
+    "If you cannot make your reservation, please cancel it.",
+    "If you're unable to make your reservation, please cancel it.",
     "Review: We already had a reservation and were seated promptly",
     "Votre réservation est confirmée\nSi vous avez déjà une réservation, vous pouvez la modifier.",
   ]) assert.equal(await landed(text, "/booking/view/1"), "booked", text);
