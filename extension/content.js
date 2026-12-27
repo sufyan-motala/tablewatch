@@ -412,6 +412,11 @@
     return reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
   }
 
+  // Booked, or maybe: don't look at the target's other dates later in this round either.
+  function dropOtherDates(target) {
+    if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== target);
+  }
+
   // The final button was pressed and this page can't tell whether it went through: never "book it manually".
   // background.js holds the target and queues the "check your reservations" alert. Keeps `pending` if that
   // fails, so the next page load tries again.
@@ -419,12 +424,14 @@
   async function unclearClick(message) {
     const p = st.pending;
     const link = TW.confirmedLink(p);
-    if (link) return void (await reportBooked(link));
+    if (link) {
+      dropOtherDates(p.target);  // before the report, which saves `st`
+      return void (await reportBooked(link));
+    }
     const r = await send({ op: "settle", ev: { type: "failed", target: p.target, slot: p.slot, href: p.href,
                                                url: location.href, message, clicked_at: p.clickedAt } });
     if (!r.ok) throw new Error(r.error);
-    // Nor its other dates, later in this round.
-    if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== p.target);
+    dropOtherDates(p.target);
     st.pending = null;
   }
 

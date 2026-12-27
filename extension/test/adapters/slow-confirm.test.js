@@ -830,11 +830,11 @@ test("the adapter itself asks for a wait of several seconds after the page chang
 const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "content.js"), "utf8")
   .replaceAll("location.assign(", "window.__twNavigate(");
 
-function realBot(ctx) {
+function realBot(ctx, looks = [["t", "2099-01-02"], ["u", "2099-01-02"]]) {
   const clock = makeClock();
   const events = [];
   const plan = { mode: "book", not_before: "", page_gap_ms: [6e6, 6e6], round_gap_ms: [6e6, 6e6],
-                 checks: ["t", "u"].map((target) => ({ target, date: "2099-01-02", url: `${ORIGIN}/r/${target}` })) };
+                 checks: looks.map(([target, date]) => ({ target, date, url: `${ORIGIN}/r/${target}` })) };
   const pending = { target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1`, restaurants: ["Some Restaurant"], clicked: false };
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, plan, idx: 0, origin: ORIGIN, pending, unsent: [] } } },
@@ -1039,4 +1039,33 @@ test("real bot: the page is replaced by another load during the wait -> booked f
   await s.clock.run(GIVE_UP_MS);
   assert.deepEqual(s.outcomes().map((e) => e.type), ["booked"]);
   assert.equal(s.clicks, 1);
+});
+
+// Its text and URL first seen at the last look, and gone at the second one: booked by the URL, but through the "unclear"
+// way out, which goes on with the round. The target's next date must not be booked too.
+test("real bot: a confirmation seen only at the last look -> booked, and the round skips the target's other dates", async (ctx) => {
+  const wrong = [];
+  let lastLook = 0;
+  for (let ms = 14000; ms <= 16000; ms += 100) {
+    const s = realBot(ctx, [["t", "2099-01-02"], ["t", "2099-01-03"], ["u", "2099-01-02"]]);
+    s.open();
+    await s.clock.run(20000, () => s.clicks > 0);
+    s.open(ORIGIN + NEXT, WAIT_PAGE);
+    await s.clock.run(ms);
+    if (s.outcomes().length) continue;  // over before the confirmation
+    push(s.window, "/booking/view/1");
+    const line = addLine(s.window, CONFIRMED, "h1");
+    await s.clock.run(500);
+    push(s.window, "/");
+    line.remove();
+    await s.clock.run(5000);
+    const got = s.outcomes().map((e) => `${e.type} ${e.target}`);
+    if (got[0] !== "booked t" || got.length !== 1) continue;  // never seen: unclear
+    const { idx, plan } = s.world.store.bot.st;
+    if (idx === 0) continue;  // the usual way: a new round follows
+    lastLook++;
+    if (plan.checks[idx].target !== "u") wrong.push(`${ms} ms: next is ${plan.checks[idx].target} ${plan.checks[idx].date}`);
+  }
+  assert.ok(lastLook > 0, "no start hit the last look");
+  assert.deepEqual(wrong, []);
 });
