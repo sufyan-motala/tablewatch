@@ -86,6 +86,9 @@ def send(settings: Settings, alert: Alert) -> None:
 # Seconds to wait before each retry: 3 attempts in all. Runs on the worker thread; tests may zero it.
 RETRY_DELAYS = (2, 5)
 
+# Discord's front end refuses urllib's default "Python-urllib/x.y" (403, error 1010), which lost every alert.
+USER_AGENT = "tablewatch (+https://github.com/sufyan-motala/tablewatch)"
+
 
 def _retryable(e: Exception) -> bool:
     if isinstance(e, urllib.error.HTTPError):
@@ -97,7 +100,8 @@ def _post(url: str, data: bytes, headers: dict) -> None:
     attempts = len(RETRY_DELAYS) + 1
     for attempt in range(1, attempts + 1):
         try:
-            req = urllib.request.Request(url, data=data, headers=headers, method="POST")
+            req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **headers},
+                                         method="POST")
             urllib.request.urlopen(req, timeout=10).close()
             return
         except Exception as e:  # noqa: BLE001 - a failed notification must never break the bot
