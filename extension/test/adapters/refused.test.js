@@ -211,6 +211,43 @@ test("what is not available for another booking does not hide the confirmation",
   ].map(async (text) => assert.match(await landed(`Reservation confirmed\n${text}`, "/booking/view/1"), /^failed: unclear/, text)));
 });
 
+test("a rule, a wish or another restaurant's reservation does not hide the confirmation", async () => {
+  await Promise.all([
+    "The table is not available past 9 PM",
+    "The table is not available from 5 to 7 PM",
+    "You already have an upcoming reservation at Bistro X",
+    "You already have an upcoming reservation at Bistro X on Friday at 6:00 PM.",
+    "You have an existing reservation at The Bistro",
+    "Vous avez déjà une réservation chez Bistro X",
+    "You already have this restaurant in your favourites",
+    "You've already booked this restaurant 3 times",
+    "We cannot book a specific table",
+    "We are unable to reserve a particular table.",
+    "We cannot book a table by the window",
+    "We cannot book a table after 9 PM",
+    "Your reservation is not confirmed until you receive an email",
+    "Votre réservation n'est pas confirmée tant que vous n'avez pas reçu de courriel",
+  ].flatMap((text) => ["/booking/result", "/booking/view/1"].map(async (path) =>
+    assert.equal(await landed(`Reservation confirmed\n${text}`, path), "booked", `${path}: ${text}`))));
+  await Promise.all([
+    "You already have an upcoming reservation at Bistro X at this time",
+    "You already have a reservation at Bistro X at 7:30 PM",
+    "You already have a reservation at Some Restaurant",
+    "You already have an upcoming reservation",
+    "You have a conflicting reservation at Bistro X",
+    "You have already booked this restaurant",
+    "You already have this table",
+    "We cannot book a table",
+    "We couldn't book a window table for the selected time",
+    "We couldn't complete your reservation after several attempts",
+    "We were unable to book your table before it was taken",
+    "Your reservation was not confirmed before the time ran out",
+    "Your reservation is not confirmed",
+    "Votre réservation n'a pas pu être confirmée après plusieurs essais",
+  ].flatMap((text) => ["/booking/result", "/booking/view/1"].map(async (path) =>
+    assert.match(await landed(`Reservation confirmed\n${text}`, path), /^failed: unclear/, `${path}: ${text}`))));
+});
+
 test("a restaurant's name is not a negation", async () => {
   for (const text of [
     "The Other Place reservation confirmed",

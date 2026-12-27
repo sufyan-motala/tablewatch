@@ -185,10 +185,11 @@
   const BOOKING = String.raw`(?:reservation|booking)(?!\p{L})`;
   const PLACE = String.raw`(?<!\p{L})(?:time|slot|table|reservation|booking)(?: [^\s.!?]+){0,3}?`;
   const NOT_LARGE = String.raw`(?! (?:online )?for (?:part(?:y|ies) (?:of (?:more|over)|over|larger|bigger|above)|large|larger|big|bigger)(?!\p{L}))`;
-  const NOT_A_RULE = String.raw`(?! (?:online )?(?:after|before|until|till|when|if|unless|during|outside|on (?:weekends|weekdays|holidays|\p{L}+days)|for (?:groups|more than|over))(?!\p{L}))${NOT_LARGE}`;
+  const RULE = String.raw`(?:after|before|past|beyond|until|till|when|if|unless|during|outside|(?:earlier|later) than|prior to|(?:from|between) (?:\d|noon|midnight)|on (?:weekends|weekdays|holidays|\p{L}+days))(?!\p{L})`;
+  const NOT_A_RULE = String.raw`(?! (?:online )?(?:${RULE}|for (?:groups|more than|over)(?!\p{L})))${NOT_LARGE}`;
   const RE_REFUSED = new RegExp([
     // you already have a / you've already made another / you have an existing reservation
-    String.raw`(?<!\p{L})you(?:['’]ve| have)? (?:currently )?already (?:(?:have|hold|got|made|booked|reserved|placed) ){0,2}(?:(?:(?:a|an|another|one)(?: \p{L}+){0,3}? )?(?:reservations?|bookings?|table)|this (?:restaurant|table|time))(?!\p{L})`,
+    String.raw`(?<!\p{L})you(?:['’]ve| have)? (?:currently )?already (?:(?:have|hold|got|made|booked|reserved|placed) ){0,2}(?:(?:(?:a|an|another|one)(?: \p{L}+){0,3}? )?(?:reservations?|bookings?|table)|(?<=(?:booked|reserved) )this restaurant(?! (?:\p{L}+|\d+) times)|this (?:table|time)(?! (?:in|on) your))(?!\p{L})`,
     String.raw`(?<!\p{L})you(?:['’]re| are) already booked(?!\p{L})|(?<!\p{L})you have an? ${BOOKING}(?: [^\s.!?]+){0,4}? already(?!\p{L})`,
     String.raw`(?<!\p{L})you(?:['’]ve got| have| hold) (?:an? )?(?:existing|conflicting)(?: \p{L}+){0,2}? (?:reservations?|bookings?|table)(?!\p{L})`,
     // "You have another reservation on December 28" is only a reminder
@@ -220,26 +221,48 @@
     String.raw`réservation n['’](?:a|est) pas (?:pu |été |encore )*(?:être )?(?:confirmée|finalisée|effectuée|complétée|traitée|abouti)(?!\p{L})`,
     String.raw`(?:heure|créneau|table)(?: \p{L}+)? n['’]est (?:plus|pas) disponible(?! (?:avant|après|pendant|si|quand|lorsqu|jusqu|pour (?:les|plus)))|(?:table|créneau) vient d['’]être (?:réservée?|prise?)`,
   ].join("|"), "giu");
+  // The same rules for the other wordings: "Your reservation is not confirmed until you receive an email". Not after what
+  // happened to this booking: "We couldn't complete your reservation after several attempts".
+  const RE_RULE_NEXT = new RegExp(String.raw`^ (?:online )?(?:${RULE}|(?:avant|après|pendant|si|quand|tant qu|sauf|à moins)|(?:lorsqu|jusqu))`, "iu");
+  const RE_HAPPENED = /(?<!\p{L})(?:already|existing|could|was|were|did|has|had|failed|déjà|pas pu|n['’]a pas)/iu;
+  // "We cannot book a specific table", "... a table by the window": a wish, not the booking.
+  const RE_WISH = /(?<!\p{L})an? (?:specific|particular|certain|preferred|window|patio|outdoor|indoor|corner) (?:tables?|reservations?|bookings?)$/iu;
+  const RE_WISH_NEXT = /^ (?:near|next to|outdoors|of your choice|by (?:the|a) window|on the (?:patio|terrace))(?!\p{L})/iu;
+  const RE_THIS_SLOT = /(?<!\p{L})(?:(?:this|that|same|selected|requested|chosen) (?:\p{L}+ )?(?:time|slot|day|date|evening|night|reservation|booking)|(?:cette|même) (?:heure|date|réservation|soirée)|ce (?:jour|soir|créneau))(?!\p{L})/iu;
+  // "You already have an upcoming reservation at Bistro X": a reminder, unless it names this slot or restaurant.
+  const RE_YOU_HAVE = /^(?:you|vous)(?!\p{L})(?!.*conflicting)/iu;
+  const RE_AT_PLACE = /(?<!\p{L})(?:at|chez) (?:the )?\p{Lu}/u;
+  function aboutOther(before, phrase, next, p) {
+    const sentence = phrase + next.slice(0, 200).split(/[.!?](?: |$)/)[0];
+    if (RE_THIS_SLOT.test(sentence)) return false;
+    if (RE_YOU_HAVE.test(phrase)) {
+      const words = ` ${TW.norm(sentence)} `;
+      return RE_AT_PLACE.test(sentence) && !(p.restaurants || []).some((n) => TW.norm(n) && words.includes(` ${TW.norm(n)} `)) &&
+        !(p.slot && TW.parseTime(sentence, p.slot.slice(0, 10)) === p.slot.slice(0, 16));
+    }
+    return RE_WISH.test(phrase) || (/ table$/i.test(phrase) && RE_WISH_NEXT.test(next)) ||
+      (RE_RULE_NEXT.test(next) && !RE_HAPPENED.test(before.slice(-5) + phrase));
+  }
   // Not a condition ("If you already have a reservation, ...") nor a question of its own ("Do you already have a
   // reservation? Sign in"; but "You already have a reservation at this time, change it?" is a refusal).
-  function refuses(line, m) {
-    const before = line.slice(0, m.index).slice(-200);
+  function refuses(line, m, p) {
+    const before = line.slice(0, m.index).slice(-200), next = line.slice(m.index + m[0].length);
     return !RE_CONDITIONAL.test(before) && !RE_FR_CONDITIONAL.test(before) &&
-      !/^(?:(?! [-–—] )[^.!?,;:])*\?/.test(line.slice(m.index + m[0].length));
+      !/^(?:(?! [-–—] )[^.!?,;:])*\?/.test(next) && !aboutOther(before, m[0], next, p);
   }
   const textLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim());
   // The sentences of a line that refuse. Not whole lines: a note of the form can get a heading before it later on
   // ("A note from the restaurant: ...").
-  const refusalsIn = (line) => [...line.matchAll(RE_REFUSED)].filter((m) => refuses(line, m)).map((m) => {
+  const refusalsIn = (line, p) => [...line.matchAll(RE_REFUSED)].filter((m) => refuses(line, m, p)).map((m) => {
     const end = m.index + m[0].length;
     return line.slice(Math.max(0, m.index - 200), m.index).split(/[.!?:] /).pop() + m[0] +
       line.slice(end, end + 200).split(/[.!?](?: |$)/)[0];
   });
   // A sentence can be split over two blocks: "You already have" / "a reservation confirmed at this time". Joined only if
   // neither refuses by itself, else a note of the form would look new with another line after it.
-  const refusals = () => textLines().filter(Boolean).flatMap((l, i, all) => {
-    const own = refusalsIn(l), next = all[i + 1] || "";
-    return own.length || !/^\p{Ll}/u.test(next) || /[.!?:;]$/.test(l) || refusalsIn(next).length ? own : refusalsIn(`${l} ${next}`);
+  const refusals = (p) => textLines().filter(Boolean).flatMap((l, i, all) => {
+    const own = refusalsIn(l, p), next = all[i + 1] || "";
+    return own.length || !/^\p{Ll}/u.test(next) || /[.!?:;]$/.test(l) || refusalsIn(next, p).length ? own : refusalsIn(`${l} ${next}`, p);
   });
   // The form had this sentence before the click, maybe with other words before it or a new sentence after it. "You
   // already have a reservation" doesn't cover "You already have a reservation at this time".
@@ -264,7 +287,7 @@
       if (!p.signIn) { p.signIn = true; bot.save(); }
       return null;
     }
-    if (refusals().some((s) => !onForm(s, p.refusals || []))) return null;
+    if (refusals(p).some((s) => !onForm(s, p.refusals || []))) return null;
     if (confirmedUrl(p)) return "url";
     const now = confirmedLines(p.signIn), notes = p.notes || [];
     const count = (list, line) => list.filter((l) => l === line).length;
@@ -927,7 +950,7 @@
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
-    p.refusals = refusals();  // such as a note "We cannot book a reservation for over 8 guests"
+    p.refusals = refusals(p);  // such as a note "We cannot book a reservation for over 8 guests"
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
     const late = chargeNotice(partySize, p.restaurants);
