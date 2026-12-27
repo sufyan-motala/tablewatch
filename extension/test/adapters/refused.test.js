@@ -55,6 +55,20 @@ const REFUSED = [
   "This conflicts with your other reservation.\nReservation confirmed",
   "This time is no longer available.\nReservation confirmed",
   "Vous avez déjà une réservation à cette heure.\nRéservation confirmée",
+  "Your reservation can’t be completed.\nReservation confirmed",
+  "Your reservation can't be completed.\nReservation confirmed",
+  "You already have a table booked at this time.\nReservation confirmed",
+  "You have an existing reservation at this time.\nReservation confirmed",
+  "You have another reservation at this time.\nReservation confirmed",
+  "A reservation already exists for this time.\nReservation confirmed",
+  "You already have a reservation at this time, would you like to change it?\nReservation confirmed",
+  "Your reservation confirmed at 7:00 PM conflicts with this one",
+  "Sorry, that time is unavailable.\nReservation confirmed",
+  "This table isn't available anymore.\nReservation confirmed",
+  "This table has already been booked.\nReservation confirmed",
+  "Votre réservation n’a pas pu être finalisée.\nRéservation confirmée",
+  "You already have\na reservation confirmed at this time",
+  "You can't book two tables at the same time.\nReservation confirmed",
 ];
 
 test("a refusal is not a confirmation, on a page of its own or on the form", async () => {
@@ -66,7 +80,24 @@ test("a refusal is not a confirmation, on a page of its own or on the form", asy
 
 test("a refusal outweighs a confirmation URL", async () => {
   assert.match(await landed("You already have a reservation at this time.", "/booking/view/1"), /^failed: unclear/);
-  assert.equal(await landed("See you soon", "/booking/view/1"), "booked");
+  for (const text of [
+    "We weren't able to complete your reservation.",
+    "Reservation confirmed? No: we could not book this table.",
+    "Unable to book: another reservation is confirmed at this time",
+    "Votre réservation n'est pas confirmée.",
+    "Votre réservation n'a pas pu être confirmée. Veuillez réessayer.",
+    "Nous n'avons pas pu confirmer votre réservation",
+    "Impossible de finaliser votre réservation.",
+    "Désolé, cette table n'est plus disponible.",
+    "Votre réservation est déjà confirmée pour une autre table à cette heure",
+    "Une autre réservation est confirmée à cette heure",
+  ]) assert.match(await landed(text, "/booking/view/1"), /^failed: unclear/, text);
+  for (const text of [
+    "See you soon",
+    "You have already earned points for this reservation",
+    "Review: We already had a reservation and were seated promptly",
+    "Votre réservation est confirmée\nSi vous avez déjà une réservation, vous pouvez la modifier.",
+  ]) assert.equal(await landed(text, "/booking/view/1"), "booked", text);
 });
 
 test("a real confirmation still counts beside questions, conditions and dashes", async () => {
@@ -77,11 +108,27 @@ test("a real confirmation still counts beside questions, conditions and dashes",
     "Not to worry - reservation confirmed",
     "Never Never Bar: reservation confirmed",
     "You're all set!",
+    "We can’t wait to host you and your reservation is confirmed",
+    "Reservation confirmed\nWe cannot confirm your reservation by phone.",
+    "Reservation confirmed\nYou've already added this reservation to your calendar",
+    "Reservation confirmed\nYour table was just booked!",
+    "Reservation confirmed\nCongrats, you just booked a table!",
+    "Reservation confirmed\nGuests who already have a reservation can add an experience.",
   ]) assert.equal(await landed(text), "booked", text);
 });
 
-test("a note the form already had does not hide the confirmation", async () => {
-  const note = "We cannot confirm your reservation by phone.";
+test("a note the form already had does not hide the confirmation, even shown twice", async () => {
+  const note = "We cannot book a reservation for more than 8 guests online.";
   assert.equal(await inPage("Reservation confirmed", note), "booked");
-  assert.equal(await landed(`Reservation confirmed\n${note}`, "/booking/result", { refusals: [note] }), "booked");
+  const text = `Reservation confirmed\n${note}\n${note}`;
+  assert.equal(await landed(text, "/booking/result", { refusals: [note] }), "booked");
+  assert.match(await landed(text), /^failed: unclear/);
+});
+
+test("a very long line is read quickly", async () => {
+  for (const word of ["not ", "you already have a ", "table ", "reservation not ", "time a "]) {
+    const start = Date.now();
+    await landed(word.repeat(20000) + ". reservation confirmed");
+    assert.ok(Date.now() - start < 3000, `${word}: ${Date.now() - start} ms`);
+  }
 });
