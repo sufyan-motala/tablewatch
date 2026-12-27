@@ -205,7 +205,8 @@ let botP = (async () => {
   // The bot tab is gone but we never saw it close: the browser restarted. Carry on right away.
   if (bot && bot.tabId != null && !(await chrome.tabs.get(bot.tabId).catch(() => null))) {
     bot.tabId = null;
-    if (bot.armed) setTimeout(() => resume().catch(console.error), 5000);  // after the startup tabs open
+    const before = presses;  // Start pressed from here on wins, also one still being handled when the timer fires
+    if (bot.armed) setTimeout(() => resume(before).catch(console.error), 5000);  // after the startup tabs open
   }
   return bot;
 })();
@@ -397,10 +398,10 @@ async function relaunch(bot, tab, fallbackOrigin, pressed = () => false) {
 
 // The browser restarted while the bot was running: carry on in a site's tab (or a new window)
 // instead of waiting for the stale recovery.
-async function resume() {
+async function resume(before = presses) {
   const bot = await getBot();
-  if (!bot || !bot.armed || bot.tabId != null) return;  // stopped, or Start was pressed meanwhile
+  if (!bot || !bot.armed || bot.tabId != null || presses !== before) return;  // stopped, or Start was pressed meanwhile
   const tab = (await chrome.tabs.query({})).find((t) => isSite(t.url || t.pendingUrl));
-  const url = await relaunch(bot, tab);
-  report("warn", `browser started while watching - resuming in ${tab ? "an open site tab" : "a new window"}: ${url}`);
+  const url = await relaunch(bot, tab, undefined, () => presses !== before);
+  if (url) report("warn", `browser started while watching - resuming in ${tab ? "an open site tab" : "a new window"}: ${url}`);
 }
