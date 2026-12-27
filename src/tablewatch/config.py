@@ -107,13 +107,14 @@ def _require(raw: dict, key: str, where: str):
 
 def _is_http_url(value: str) -> bool:
     """An http(s) URL with a plausible host. Without a "/" after the host (`https://host\\services\\<token>`)
-    the secret parses as part of the host, which `check` and the logs do show."""
+    the secret parses as part of the host, which `check` and the logs do show. No `user:password@` either:
+    urllib takes it as part of the host name, so nothing could ever be sent."""
     try:
         parts = urlsplit(value)
         parts.port  # noqa: B018 - raises for a port that isn't a number
     except ValueError:  # its message quotes the URL
         return False
-    return (parts.scheme in ("http", "https")
+    return (parts.scheme in ("http", "https") and "@" not in parts.netloc
             and re.fullmatch(r"[\w.-]+|[0-9a-f:.]+(%[\w.-]+)?", parts.hostname or "") is not None)
 
 
@@ -128,6 +129,14 @@ def _yaml_problem(e: yaml.YAMLError) -> str:
     since = f", in something that starts at line {start.line + 1}" if start and start.line != mark.line else ""
     return (f"invalid YAML at line {mark.line + 1}, column {mark.column + 1}: {problem}{since} "
             "(text not shown, it may hold a secret)")
+
+
+def _value_problem(e: Exception) -> str:
+    """What PyYAML's own conversion of a value tripped on. Only a date's range error ("month must be in 1..12")
+    is passed on: the others quote the value, and `ntfy_token: !!int tk_x` is a secret."""
+    if isinstance(e, ValueError) and re.match(r"(year|month|day|hour|minute|second)\b", str(e)):
+        return str(e)
+    return "a value doesn't fit its type, e.g. after a tag like !!int; not shown, it may be a secret"
 
 
 def _key_name(key) -> str:
@@ -373,8 +382,10 @@ def load_config(path: str | Path) -> Config:
         plain = yaml.safe_load(text) or {}  # same document, for the target names below
     except yaml.YAMLError as e:
         raise ValueError(_yaml_problem(e)) from None
-    except ValueError as e:  # PyYAML builds dates itself: an unquoted 2026-13-45 raises a bare ValueError
-        raise ValueError(f"invalid value in YAML ({e}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
+    # PyYAML converts values itself: an unquoted 2026-13-45 raises a bare ValueError, and text that doesn't fit an
+    # explicit tag any of these (!!bool x: KeyError, !!timestamp x: AttributeError, !!int '': IndexError)
+    except (ValueError, KeyError, AttributeError, IndexError) as e:
+        raise ValueError(f"invalid value in YAML ({_value_problem(e)}); quote dates and times as \"2026-12-24\" / \"19:00\"") from None
     if not isinstance(raw, dict):
         raise ValueError(f"expected a mapping with 'settings' and 'targets', got {type(raw).__name__}")
     # Other top-level keys are left alone (a place for YAML anchors), but a misspelt `settings` would drop them
@@ -430,6 +441,9 @@ def load_config(path: str | Path) -> Config:
     for name in ("ntfy_server", "webhook_url"):
         value = getattr(settings, name)
         if value is not None and not _is_http_url(value):
+            if re.match(r"https?://[^/?#]*@", value, re.IGNORECASE):
+                raise ValueError(f"settings.{name}: a login in the URL (user:password@) can't be sent, remove it; for a "
+                                 "protected ntfy topic set ntfy_token (value not shown, it may hold a secret)")
             raise ValueError(f"settings.{name}: expected an http(s) URL like https://ntfy.sh, with forward "
                              "slashes (value not shown, it may hold a secret)")
     if settings.mode not in MODES:

@@ -54,6 +54,8 @@ CASES = [
     (_t("next_days: abc"), ["next_days", "'abc'"]),
     (_t("dates: ['2026-13-45']"), ["dates", "2026-13-45"]),
     (_t("dates: [2026-13-45]"), ["month must be in 1..12", "quote"]),
+    (_t("dates: [2026-02-30]"), ["day", "month", "quote"]),
+    (_t("dates: [2026-12-24 25:00:00]"), ["hour must be in 0..23", "quote"]),
     (_t("weekdays: funday"), ["weekdays", "'funday'"]),
     # only the first three letters used to count: these silently became one day
     (_t("weekdays: mon-fri"), ["weekdays", "'mon-fri'", "[mon, fri]"]),

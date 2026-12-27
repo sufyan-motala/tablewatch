@@ -135,7 +135,7 @@ dates in `dates` / `date_range` are plain `YYYY-MM-DD` (an unquoted date-time su
 Settings: `poll_interval_seconds` (default 60) must be at least 30: faster checking gets you blocked.
 `jitter_seconds` (default 60), `page_gap_seconds` (default `[8, 20]`), `mode` (default `rehearse`),
 `timezone` (default `America/New_York`), `extension_id` (the tablewatch extension's 32-letter id from
-chrome://extensions; set it so no other extension can call the server; a malformed id stops startup). A setting left empty (`timezone:`, `mode:`, `data_dir:`, `page_gap_seconds:`) counts as not set and gets its default. `ntfy_server` and `webhook_url` must be `http(s)://` URLs (a bare `ntfy.sh` stops startup); empty `webhook_url` means off, empty `ntfy_server` means `https://ntfy.sh`.
+chrome://extensions; set it so no other extension can call the server; a malformed id stops startup). A setting left empty (`timezone:`, `mode:`, `data_dir:`, `page_gap_seconds:`) counts as not set and gets its default. `ntfy_server` and `webhook_url` must be `http(s)://` URLs (a bare `ntfy.sh` stops startup, and so does a `user:password@` login in the URL); empty `webhook_url` means off, empty `ntfy_server` means `https://ntfy.sh`.
 
 Environment variables (set them in `.env`; compose reads that file):
 
