@@ -79,7 +79,7 @@ CASES = [
     ("targets: []\n", ["no targets"]),
     ("settings: {}\n", ["no targets"]),
     ("- a\n- b\n", ["mapping", "list"]),
-    ("settings: fast\n" + _t(), ["settings", "'fast'"]),
+    ("settings: fast\n" + _t(), ["settings", "got str"]),
     ("settings: {poll_interval_seconds: fast}\n" + _t(), ["poll_interval_seconds", "'fast'"]),
     ("settings: {poll_interval_seconds: 10}\n" + _t(), ["poll_interval_seconds", "10"]),
     ("settings: {poll_interval_seconds: true}\n" + _t(), ["poll_interval_seconds", "True"]),

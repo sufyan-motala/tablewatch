@@ -180,7 +180,8 @@ read it, so the name is the password.
    `docker compose exec server tablewatch notify-test --all`
 
 Self-hosted or protected topics: `ntfy_server` / `ntfy_token` (or `NTFY_TOKEN`). Slack or Discord:
-`webhook_url`.
+`webhook_url`. A webhook must answer with a 2xx status itself: redirects are not followed and count as a
+failed notification.
 
 | Alert                                       | When                                                                         | Priority   |
 | ------------------------------------------- | ---------------------------------------------------------------------------- | ---------- |
