@@ -152,10 +152,14 @@
   // Confirmed Once You Pay").
   const newSentence = (phrase, next) => /^ \p{Lu}\p{Ll}/u.test(next) &&
     !(/\p{Lu}\p{Ll}+$/u.test(phrase) && /^ \S+ \p{Lu}/u.test(next));
+  // A refusal can hold the same words: "You already have a reservation confirmed at this time", "We couldn't get your
+  // reservation confirmed", "another reservation confirmed". Only within the clause: "Not to worry - reservation
+  // confirmed" is real.
+  const RE_NEGATED = /\b(?:already|not|cannot|never|unable|failed|\p{L}+n['’]t)\b(?:(?! [-–—] )[^.!?:;,])*$|\b(?:no|without|another|other|existing|previous|earlier)\s+(?:\p{L}+\s+)?$/iu;
   function confirms(line, m) {
     const before = line.slice(0, m.index), rest = line.slice(m.index + m[0].length);
     const next = newSentence(m[0], rest) ? "" : rest;
-    if (RE_CONDITIONAL.test(before)) return false;
+    if (RE_CONDITIONAL.test(before) || RE_NEGATED.test(before)) return false;
     if (/all set/i.test(m[0])) return true;
     if (RE_CONDITION_NEXT.test(next)) return false;
     if (RE_LOOSE.test(m[0])) return true;
@@ -163,8 +167,32 @@
     return !(fr ? RE_FR_CONDITIONAL : RE_BOOKING_CONDITIONAL).test(before) &&
       !(fr ? RE_FR_CONDITION_NEXT : RE_BOOKING_CONDITION_NEXT).test(next);
   }
+  // The site saying that it did not book. While such a line shows, nothing on the page counts as a confirmation, not
+  // even its URL: the other wording can be about the earlier reservation ("You already have a reservation at this time" /
+  // "Reservation confirmed, 7:00 PM"). The outcome is then unclear and the user is asked to check, never told "booked".
+  const RESERVATION = "(?:reservation|booking)(?!\\p{L})";
+  const RE_REFUSED = new RegExp([
+    `\\balready (?:have|has|had|hold|made|got)(?: [^\\s.!?]+){0,5}? (?:${RESERVATION}|reservations|bookings)`,
+    `\\b(?:have|has|hold|['’]ve)(?: got)? already (?:got |made )?(?:[^\\s.!?]+ ){0,5}?${RESERVATION}`,
+    "\\balready (?:been )?(?:booked|reserved|taken)\\b",
+    `\\b(?:unable to|failed to|cannot|can not|could not|did not|(?:can|could|did)n?['’]t) (?:\\p{L}+ )?(?:complete|confirm|book|process|finali[sz]e|place|submit)(?: [^\\s.!?]+){0,3}? ${RESERVATION}`,
+    `${RESERVATION} (?:(?:is|was|has|could|can|did) ?(?:not|n['’]t)|not)(?: be| been| yet| go)*(?: \\p{L}+ly)? (?:confirmed|completed?|made|booked|processed|placed|through)\\b`,
+    `${RESERVATION} (?:has )?failed\\b`,
+    `\\b(?:conflicts?|overlaps?) with (?:[^\\s.!?]+ ){0,4}?${RESERVATION}`,
+    "\\b(?:time|slot|table)(?: [^\\s.!?]+){0,3}? (?:is|are|was) (?:no longer|not) available\\b|\\bjust (?:been )?(?:taken|booked)\\b",
+    "\\bdéjà (?:une|un|d['’]une) (?:autre )?(?:réservation|table)|\\bdéjà réservée?(?!\\p{L})",
+  ].join("|"), "giu");
+  // Not a condition ("If you already have a reservation, ...") nor a question ("Already have a reservation? Sign in").
+  const refuses = (line, m) => !RE_CONDITIONAL.test(line.slice(0, m.index)) &&
+    !/^[^.!?]*\?/.test(line.slice(m.index + m[0].length));
+  const textLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim());
+  const refusedLines = () => textLines().filter((l) => [...l.matchAll(RE_REFUSED)].some((m) => refuses(l, m)));
+  // The lines there are more of now than on the form before the click.
+  const count = (list, line) => list.filter((l) => l === line).length;
+  const added = (now, form) => now.filter((l) => count(now, l) > count(form, l));
+
   // After a sign-in, "You're all set, Sam!" is about the account: only wording that names the booking counts.
-  const confirmedLines = (signedIn = false) => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
+  const confirmedLines = (signedIn = false) => textLines()
     .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !(signedIn && /all set/i.test(m[0])) && confirms(l, m)));
   // Signing in has confirmations of its own ("You're all set!", /authenticate/confirm-code): never a booking.
   // They can also show on the page it leads to, so the pending booking remembers (`p.signIn`, kept across page loads).
@@ -179,10 +207,9 @@
       if (!p.signIn) { p.signIn = true; bot.save(); }
       return null;
     }
+    if (added(refusedLines(), p.refusals || []).length) return null;
     if (confirmedUrl(p)) return "url";
-    const now = confirmedLines(p.signIn), notes = p.notes || [];
-    const count = (list, line) => list.filter((l) => l === line).length;
-    const more = now.filter((l) => count(now, l) > count(notes, l));
+    const notes = p.notes || [], more = added(confirmedLines(p.signIn), notes);
     return !more.length ? null : more.some((l) => !notes.includes(l)) ? "text" : "copy";
   }
 
@@ -841,6 +868,7 @@
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
+    p.refusals = refusedLines();  // a note such as "We cannot confirm your reservation by phone"
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
     const late = chargeNotice(partySize, p.restaurants);
