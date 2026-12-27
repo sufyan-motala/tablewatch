@@ -191,7 +191,7 @@ def test_http_requires_header_and_local_host(cfg, sent):
 
 def test_send_never_raises(monkeypatch):
     s = Settings(ntfy_topic="t", webhook_url="http://127.0.0.1:9/nope")
-    monkeypatch.setattr(notify_mod.urllib.request, "urlopen",
+    monkeypatch.setattr(notify_mod._opener, "open",
                         lambda *a, **k: (_ for _ in ()).throw(OSError("down")))
     notify_mod.send(s, notify_mod.Alert("title", "msg", click="http://x"))
 

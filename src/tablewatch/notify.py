@@ -8,9 +8,11 @@ on its way to the booking page.
 """
 from __future__ import annotations
 
+import http
 import json
 import logging
 import queue
+import re
 import threading
 import time
 import urllib.error
@@ -90,6 +92,22 @@ RETRY_DELAYS = (2, 5)
 USER_AGENT = "tablewatch (+https://github.com/sufyan-motala/tablewatch)"
 
 
+class _NoRedirect(urllib.request.HTTPRedirectHandler):
+    """Leave every 3xx to the default handler, which raises HTTPError.
+
+    urllib would follow a 301/302/303 to a POST with a GET that has no body: the alert is lost, but the
+    page it lands on answers 200. A 307/308 would hand the alert to a host that isn't in the config.
+    """
+
+    def http_error_302(self, req, fp, code, msg, headers):
+        return None
+
+    http_error_301 = http_error_303 = http_error_307 = http_error_308 = http_error_302
+
+
+_opener = urllib.request.build_opener(_NoRedirect)
+
+
 def _retryable(e: Exception) -> bool:
     if isinstance(e, urllib.error.HTTPError):
         return e.code >= 500 or e.code == 429
@@ -102,18 +120,37 @@ def _post(url: str, data: bytes, headers: dict) -> None:
         try:
             req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **headers},
                                          method="POST")
-            urllib.request.urlopen(req, timeout=10).close()
+            _opener.open(req, timeout=10).close()
             return
         except Exception as e:  # noqa: BLE001 - a failed notification must never break the bot
-            # Webhook URLs carry their secret in the path (Slack /services/T../B../<token>, Discord
-            # /api/webhooks/<id>/<token>), and some errors (e.g. "unknown url type") quote the URL.
             log.warning("notification to %s failed (attempt %d/%d): %s", _redact(url), attempt, attempts,
-                        str(e).replace(url, _redact(url)))
+                        _describe(e))
             if attempt == attempts or not _retryable(e):
                 if attempt == attempts:
                     log.warning("notification to %s: giving up after %d attempts", _redact(url), attempts)
                 return
             time.sleep(RETRY_DELAYS[attempt - 1])
+
+
+def _describe(e: Exception) -> str:
+    """Why sending failed, without the exception's own message.
+
+    Webhook URLs carry their secret in the path (Slack /services/T../B../<token>, Discord
+    /api/webhooks/<id>/<token>). Messages may quote any part of the URL ("URL can't contain control
+    characters. '/services/...'", "nonnumeric port: '<password>@host'") or text chosen by the server.
+    """
+    if isinstance(e, urllib.error.HTTPError):
+        try:
+            text = f"HTTP {e.code} {http.HTTPStatus(e.code).phrase}"
+        except ValueError:  # non-standard code, e.g. Cloudflare's 520
+            text = f"HTTP {e.code}"
+        return f"{text} (redirect not followed)" if 300 <= e.code < 400 else text
+    if isinstance(e, urllib.error.URLError) and isinstance(e.reason, Exception):
+        e = e.reason
+    name = type(e).__name__  # e.g. InvalidURL for a URL with a space in it
+    # The system's or TLS library's text for the error, e.g. "Connection refused"
+    detail = e.strerror if isinstance(e, OSError) else None
+    return f"{name}: {detail}" if detail else name
 
 
 def _redact(url: str) -> str:
@@ -125,6 +162,7 @@ def _redact(url: str) -> str:
             host = f"{host}:{parts.port}"
     except ValueError:
         return "<invalid url>"
-    if not parts.scheme or not host:
+    # Without a "/" after the host (e.g. "https://host\services\<token>") the secret parses as part of the host.
+    if not parts.scheme or not re.fullmatch(r"[\w.:-]+", host):
         return "<invalid url>"
     return f"{parts.scheme}://{host}/…"

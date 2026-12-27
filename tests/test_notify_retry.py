@@ -25,7 +25,7 @@ def _setup(monkeypatch, outcomes):
             raise out
         return _Resp()
 
-    monkeypatch.setattr(notify_mod.urllib.request, "urlopen", urlopen)
+    monkeypatch.setattr(notify_mod._opener, "open", urlopen)
     monkeypatch.setattr(notify_mod.time, "sleep", sleeps.append)
     return calls, sleeps
 
@@ -63,7 +63,7 @@ def test_no_retry_on_400(monkeypatch):
 
 
 def test_notify_returns_without_blocking(monkeypatch):
-    monkeypatch.setattr(notify_mod.urllib.request, "urlopen",
+    monkeypatch.setattr(notify_mod._opener, "open",
                         lambda req, timeout: (_ for _ in ()).throw(urllib.error.URLError("down")))
     monkeypatch.setattr(notify_mod, "RETRY_DELAYS", (0.3, 0.3))
     t = time.monotonic()
