@@ -683,6 +683,55 @@ test("a confirmation URL needs one look: home 1.2 s (or 450 ms) later -> booked,
   }
 });
 
+// A confirmation URL alone is held for a moment, as the page may still be loading and say no.
+const REFUSAL = "You already have a reservation confirmed at this time.";
+for (const [way, open] of Object.entries(WAYS)) {
+  const at = (script) => outcome(open(script, { to: "/booking/view/1" }));
+
+  test(`${way}: a refusal up to 1 s after a confirmation URL -> unclear, also if it goes away again`, async () => {
+    for (const ms of [0, 50, 300, 700, 1000]) {
+      for (const stays of [Infinity, 1000]) {
+        const r = await at((t, later) => later(ms, () => {
+          const el = addLine(t.window, REFUSAL);
+          if (stays !== Infinity) later(ms + stays, () => el.remove());
+        }));
+        assertUnclear(r, `after ${ms} ms, for ${stays} ms`);
+      }
+    }
+  });
+
+  test(`${way}: confirmation text beside a late refusal -> booked`, async () => {
+    for (const ms of [50, 3000, 10000]) {
+      assertBooked(await at((t, later) => {
+        later(50, () => addLine(t.window, REFUSAL));
+        later(ms, () => addLine(t.window, "Reservation confirmed", "h1"));
+      }), `text after ${ms} ms`);
+    }
+  });
+
+  test(`${way}: a confirmation URL with its text, home soon after -> booked`, async () => {
+    for (const ms of [100, 300, 450]) {
+      const r = await at((t, later) => { addLine(t.window, "Reservation confirmed", "h1"); later(ms, () => goHome(t)); });
+      assertBooked(r, `home after ${ms} ms`);
+    }
+  });
+
+  test(`${way}: a confirmation URL, then another page within the hold -> booked, with the confirmation's link`, async () => {
+    for (const to of ["/", "/authenticate/login"]) {
+      const r = await at((t, later) => later(500, () => push(t.window, to)));
+      assertBooked(r, to);
+      assert.equal(r.booked, `${ORIGIN}/booking/view/1`);
+    }
+  });
+}
+
+test("throttled tab: a confirmation URL is booked, one with a late refusal is not", async () => {
+  for (const [way, open] of Object.entries(WAYS)) {
+    assertBooked(await outcome(throttled(open(() => {}, { to: "/booking/view/1" }))), way);
+    assertUnclear(await outcome(throttled(open((t, at) => at(500, () => addLine(t.window, REFUSAL)), { to: "/booking/view/1" }))), way);
+  }
+});
+
 test("still on the form's URL: 'Your booking is confirmed' in place counts, conditional wording and questions don't", async () => {
   let t = setup();
   t.wantClicks = 1;
@@ -895,6 +944,27 @@ for (const what of ["nothing pressed", "Stop", "Start in another tab"]) {
         assert.equal(s.clicks, 1);
       });
     }
+  }
+}
+
+// The hold goes on across page loads: what the confirmation URL said isn't lost with its page.
+for (const [what, refusal, type] of [["no refusal", null, "booked"], ["a refusal", REFUSAL, "failed"]]) {
+  for (const seen of ["at once", "during the wait"]) {
+    test(`real bot: a confirmation URL seen ${seen}, ${what}, another page load within the hold -> ${type}, once`, async (ctx) => {
+      const s = realBot(ctx);
+      s.open();
+      await s.clock.run(20000, () => s.clicks > 0);
+      s.open(ORIGIN + (seen === "at once" ? "/booking/view/1" : NEXT), "<div>Loading</div>");
+      if (seen !== "at once") { await s.clock.run(3000); push(s.window, "/booking/view/1"); }
+      await s.clock.run(500);
+      if (refusal) addLine(s.window, refusal);
+      await s.clock.run(500);
+      assert.deepEqual(s.outcomes(), []);
+      s.open(`${ORIGIN}/`, "<h1>Find your table</h1>");
+      await s.clock.run(GIVE_UP_MS);
+      assert.deepEqual(s.outcomes().map((e) => e.type), [type], JSON.stringify(s.outcomes()));
+      assert.equal(s.clicks, 1);
+    });
   }
 }
 

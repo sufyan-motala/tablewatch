@@ -72,16 +72,17 @@ test("the fifth page still gets the full 15 s, however late", async () => {
 for (const replaced of [false, true]) test(`the outcome is reported only after the page count is saved, ${replaced ? "and not for another booking" : "so that a slow save can't undo it"}`, async () => {
   const { site, window } = load("booking-details.html", "https://www.opentable.com/booking/processing");
   window.document.body.innerHTML = "<div>Please wait</div>";
-  let finish, booked = false;
-  const bot = { mode: "book", active: true, check: {}, ui() {}, async event() {}, save: () => new Promise((r) => { finish = r; }),
+  const saves = [];
+  let booked = false;
+  const bot = { mode: "book", active: true, check: {}, ui() {}, async event() {}, save: () => new Promise((r) => { saves.push(r); }),
                 pending: { target: "t", slot: "2099-01-02T19:30", restaurants: ["R"], clicked: true, clickedAt: Date.now(), notes: [] },
                 failed: async () => {}, booked: async () => { booked = true; } };
   const routed = site.routeBooking(bot);
-  window.history.pushState({}, "", "/booking/view/1");  // confirmed at the next look
-  await new Promise((r) => setTimeout(r, 900));
+  window.history.pushState({}, "", "/booking/view/1");  // confirmed once that has held for a while
+  await new Promise((r) => setTimeout(r, 2500));
   assert.equal(booked, false);
   if (replaced) bot.pending = { target: "u", slot: "2099-01-03T19:30", clicked: false };
-  finish();
+  for (const finish of saves) finish();
   await routed;
   assert.equal(booked, !replaced);
 });
@@ -134,6 +135,11 @@ test("pages that keep reloading after the bank still end as one unclear result",
   const r = await visit({ first, every: 2500 });
   assert.match((r && r.failed) || "never reported", /unclear result/);
   assert.ok(r.t >= first + 110000 && r.t <= first + 150000, `after ${r.t} ms`);
+});
+
+test("a confirmation URL that reloads faster than its hold is booked soon", async () => {
+  const r = await visit({ every: 1000, render: (w) => w.history.pushState({}, "", "/booking/view/1") });
+  assert.ok(r && r.booked && r.t <= 5000, JSON.stringify(r));
 });
 
 test("a confirmation already there on the last look is booked", async () => {
