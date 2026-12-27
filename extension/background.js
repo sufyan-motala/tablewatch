@@ -210,6 +210,7 @@ let botP = (async () => {
   return bot;
 })();
 const getBot = () => botP;
+let presses = 0;  // of Start and Stop, so a recovery can tell that one came in while it was busy
 function setBot(bot) {
   botP = Promise.resolve(bot);
   return chrome.storage.local.set({ bot });
@@ -260,6 +261,7 @@ async function handle(msg, sender) {
     case "settle":
       return settle(tabId, msg.ev, msg.clicked);
     case "start": {
+      presses += 1;
       if (bot && bot.tabId != null && bot.tabId !== tabId) {
         chrome.tabs.sendMessage(bot.tabId, { op: "disarmed" }).catch(() => {});
       }
@@ -274,6 +276,7 @@ async function handle(msg, sender) {
       // Keep undelivered "booked" events (disarmed) so the next Start resends them and skips their
       // targets. Other events go: a "failed" sent hours later would raise a stale "book it now" alert.
       if (mine) {
+        presses += 1;
         const booked = keptUnsent(bot).filter((e) => e && e.type === "booked");
         await setBot(booked.length ? { tabId: null, armed: false, st: { unsent: booked } } : null);
       }
@@ -320,6 +323,7 @@ chrome.alarms.onAlarm.addListener((a) => {
 });
 
 async function check() {
+  const before = presses;
   let status;
   try { status = await server("/status"); } catch { return; }  // server down: nothing we can fix
   const bot = await getBot();
@@ -329,7 +333,7 @@ async function check() {
   if (streak < 1) return chrome.storage.local.set({ streak: streak + 1 });
   if (Date.now() - lastRecovery < COOLDOWN_MS) return;
   await chrome.storage.local.set({ streak: 0, lastRecovery: Date.now() });
-  await recover(status, bot);
+  await recover(status, before);
 }
 
 // Like Chrome's "Delete browsing data" for the last hour with these boxes ticked: cookies and other
@@ -348,13 +352,18 @@ async function clearData() {
   }
 }
 
-async function recover(status, bot) {
+async function recover(status, before) {
   const quiet = Math.round((status.browser_last_seen_seconds_ago || 0) / 60);
   const r = await clearData();
   const cleared = r.cleared
     ? "cleared the last hour of browsing data (cookies & site data, cache, downloads, autofill)"
     : `clearing browsing data FAILED (${r.error})`;
-  const tab = bot.tabId != null ? await chrome.tabs.get(bot.tabId).catch(() => null) : null;
+  const bot = await getBot();  // read after the clear: the tab may have been closed or replaced meanwhile
+  const tab = bot && bot.tabId != null ? await chrome.tabs.get(bot.tabId).catch(() => null) : null;
+  // Clearing can take a while. Stop or Start pressed since then wins: restarting would undo it.
+  if (!bot || presses !== before) {
+    return report("warn", `bot tab quiet for ${quiet} min: ${cleared}, but Stop or Start was pressed meanwhile - not restarting it`);
+  }
   const url = await relaunch(bot, tab, status.origins && status.origins[0]);
   // The server sends the ntfy alerts: this one, then "running again" or "didn't restart".
   report("recovered", `bot tab quiet for ${quiet} min: ${cleared}, then ` +

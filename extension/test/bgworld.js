@@ -20,6 +20,7 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
   const openTabs = new Map(tabs.map((t) => [t.id, { ...t }]));
   let nextTab = 1000;
   let setError = null;
+  let clearing = null;  // while set, browsingData.remove waits for it
   const log = { windowsCreated: [], tabUpdates: [], tabMessages: [], fetches: [], browsingData: 0 };
   const timers = [];
   const listeners = { message: [], removed: [], replaced: [], alarm: [], startup: [] };
@@ -72,7 +73,7 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
       create: (name, info) => alarms.set(name, { name, ...info }),
       onAlarm: { addListener: (f) => listeners.alarm.push(f) },
     },
-    browsingData: { remove: async () => { log.browsingData++; } },
+    browsingData: { remove: async () => { log.browsingData++; await clearing; } },
   };
 
   const fetch = async (input, init) => {
@@ -117,8 +118,20 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
     runTimers: async () => { const t = timers.splice(0); for (const { fn } of t) fn(); await flush(); },
     alarm: async (name = "check") => { for (const f of listeners.alarm) f({ name }); await flush(); },
     closeTab: async (id) => { openTabs.delete(id); for (const f of listeners.removed) f(id, {}); await flush(); },
+    replaceTab: async (added, removed) => {
+      openTabs.set(added, { ...openTabs.get(removed), id: added });
+      openTabs.delete(removed);
+      for (const f of listeners.replaced) f(added, removed);
+      await flush();
+    },
     // From now on chrome.storage refuses writes.
     failSets: (message) => { setError = message; },
+    // From now on clearing browsing data takes until the returned function is called.
+    holdClearing: () => {
+      let done;
+      clearing = new Promise((r) => { done = r; });
+      return async () => { clearing = null; done(); await flush(); };
+    },
     ready: () => flush(),
   };
   return world;
