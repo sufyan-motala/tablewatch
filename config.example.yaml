@@ -16,6 +16,7 @@ settings:
   # extension_id: abcdefghijklmnopabcdefghijklmnop  # your tablewatch extension id (chrome://extensions); only it may call the server (or TABLEWATCH_EXTENSION_ID)
 
 # Rules (all checked at startup; a bad value stops the program with a message naming the field):
+#  - Unknown keys are rejected, so a typo (weekday: for weekdays:) can't be ignored silently.
 #  - Write times with a colon, best quoted: "19:30". A number without one (17, 900) is rejected:
 #    write "17:00", "09:00".
 #  - party_size, poll_interval_seconds, jitter_seconds, next_days and release numbers are whole numbers
