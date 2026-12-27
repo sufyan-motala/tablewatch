@@ -21,7 +21,8 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
   let nextTab = 1000;
   let setError = null;
   let clearing = null;  // while set, browsingData.remove waits for it
-  const log = { windowsCreated: [], tabUpdates: [], tabMessages: [], fetches: [], browsingData: 0 };
+  const held = new Map();  // "get inflight", "set bot", "create window": calls that wait for the promise
+  const log = { windowsCreated: [], windowsRemoved: [], tabUpdates: [], tabMessages: [], fetches: [], browsingData: 0 };
   const timers = [];
   const listeners = { message: [], removed: [], replaced: [], alarm: [], startup: [] };
   const alarms = new Map();
@@ -37,11 +38,12 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
       local: {
         get: async (keys) => {
           const ks = keys == null ? Object.keys(store) : Array.isArray(keys) ? keys : [keys];
+          for (const k of ks) await held.get(`get ${k}`);
           const out = {};
           for (const k of ks) if (k in store) out[k] = clone(store[k]);
           return out;
         },
-        set: async (obj) => { if (setError) throw new Error(setError); for (const [k, v] of Object.entries(obj)) store[k] = clone(v); },
+        set: async (obj) => { if (setError) throw new Error(setError); for (const k of Object.keys(obj)) await held.get(`set ${k}`); for (const [k, v] of Object.entries(obj)) store[k] = clone(v); },
         remove: async (keys) => { for (const k of [].concat(keys)) delete store[k]; },
       },
     },
@@ -65,8 +67,10 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
         const id = nextTab++;
         openTabs.set(id, { id, url: opts.url });
         log.windowsCreated.push(opts);
+        await held.get("create window");
         return { id: id + 50000, tabs: [{ id, url: opts.url }] };
       },
+      remove: async (id) => { log.windowsRemoved.push(id); openTabs.delete(id - 50000); },
     },
     alarms: {
       get: (name, cb) => cb(alarms.get(name)),
@@ -131,6 +135,12 @@ function makeWorld({ storage = {}, tabs = [], status = null, server = null } = {
       let done;
       clearing = new Promise((r) => { done = r; });
       return async () => { clearing = null; done(); await flush(); };
+    },
+    // From now on calls named `what` (see `held`) wait until the returned function is called.
+    hold: (what) => {
+      let done;
+      held.set(what, new Promise((r) => { done = r; }));
+      return async () => { held.delete(what); done(); await flush(); };
     },
     ready: () => flush(),
   };
