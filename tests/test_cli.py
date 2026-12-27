@@ -209,3 +209,25 @@ def test_serve_writability_check_leaves_no_probe_behind(tmp_path):
     store = BookedStore(tmp_path / "new" / "booked.json")
     store.check_writable()  # creates the directory, like add() would
     assert list((tmp_path / "new").iterdir()) == []
+
+
+@pytest.mark.parametrize("cmd", ["check", "plan", "serve", "notify-test"])
+def test_a_config_path_that_is_a_directory_gets_a_hint_not_a_traceback(cmd, tmp_path, monkeypatch):
+    # Docker creates an empty directory for a mounted ./config.yaml that doesn't exist yet
+    path = tmp_path / "config.yaml"
+    path.mkdir()
+    with pytest.raises(SystemExit) as e:
+        run(monkeypatch, cmd, "--config", str(path))
+    assert str(path) in str(e.value.code)
+    assert "is a directory" in str(e.value.code)
+    assert "cp config.example.yaml config.yaml" in str(e.value.code)
+
+
+def test_an_unreadable_config_gets_a_message_not_a_traceback(config, monkeypatch):
+    def denied(path):
+        raise PermissionError(13, "Permission denied", str(path))
+
+    monkeypatch.setattr(cli, "load_config", denied)  # chmod wouldn't stop a test run as root
+    with pytest.raises(SystemExit) as e:
+        run(monkeypatch, "check", "--config", str(config))
+    assert e.value.code == f"tablewatch: can't read config file {str(config)!r}: Permission denied"
