@@ -154,6 +154,36 @@ def test_settings_that_are_not_a_mapping_are_not_shown(tmp_path):
     assert "FAKETOKEN" not in str(e.value)
 
 
+@pytest.mark.parametrize("name", ["webhook_url", "ntfy_server"])
+@pytest.mark.parametrize("userinfo", ["FAKEUSER:FAKEPASS", "FAKEUSER", ":FAKEPASS", "FAKEUSER:FAKE@PASS", ""])
+def test_notification_url_with_a_login_is_refused_without_showing_it(tmp_path, name, userinfo):
+    # urllib takes "user:password@host" as the host name, so every alert failed
+    with pytest.raises(ValueError, match=f"settings.{name}: .*user:password@") as e:
+        _one(tmp_path, "next_days: 1", f"{name}: 'https://{userinfo}@ntfy.example.com/x'")
+    for part in ("FAKE", "PASS", "ntfy.example.com"):
+        assert part not in str(e.value)
+
+
+def test_at_sign_after_the_host_is_not_a_login(tmp_path):
+    url = "https://hooks.example.com/@me?to=a@b.example"
+    cfg = _load(tmp_path, f"settings: {{webhook_url: '{url}'}}\ntargets: [{TARGET}, next_days: 1}}]\n")
+    assert cfg.settings.webhook_url == url
+
+
+@pytest.mark.parametrize("name", ["ntfy_token", "webhook_url"])
+@pytest.mark.parametrize("value", [
+    "!!int tk_FAKETOKEN", "!!int 0btk_FAKETOKEN", "!!float tk_FAKETOKEN",  # ValueError quoting the value
+    "!!bool tk_FAKETOKEN",  # KeyError
+    "!!timestamp tk_FAKETOKEN",  # AttributeError
+    "!!int ''", "!!float ''",  # IndexError
+])
+def test_value_that_does_not_fit_its_type_tag_is_not_shown(tmp_path, name, value):
+    with pytest.raises(ValueError, match="invalid value in YAML") as e:
+        _load(tmp_path, f"settings:\n  {name}: {value}\ntargets: [{TARGET}, next_days: 1}}]\n")
+    assert "faketoken" not in str(e.value).lower()
+    assert e.value.__suppress_context__  # nor by a traceback, through the original error
+
+
 @pytest.mark.parametrize("url", ["http://ntfy_server:8080", "http://192.168.1.5:8080/x", "http://[::1]:8080/x",
                                  "http://[fe80::1%eth0]/x", "https://b\u00fccher.example/x"])
 def test_unusual_but_valid_notification_hosts_are_accepted(tmp_path, url):
