@@ -304,6 +304,7 @@ class EventHandler:
 
         match kind:
             case "hello":
+                self.quiet_until = 0.0  # Start was pressed: checking again now, not waiting out a back-off
                 blog.info("browser connected: extension v%s, tab %s", ev.get("version"), ev.get("url"))
             case "round":
                 blog.info("%s: %s checks, mode=%s, script v%s",
