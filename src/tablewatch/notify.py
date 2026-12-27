@@ -37,6 +37,7 @@ class Alert:
 
 
 _queue: queue.Queue[tuple[Settings, Alert]] = queue.Queue()
+failed = 0  # requests given up on since start; `notify-test` compares it before and after
 
 
 def notify(settings: Settings, alert: Alert) -> None:
@@ -97,6 +98,7 @@ def _retryable(e: Exception) -> bool:
 
 
 def _post(url: str, data: bytes, headers: dict) -> None:
+    global failed
     attempts = len(RETRY_DELAYS) + 1
     for attempt in range(1, attempts + 1):
         try:
@@ -110,6 +112,7 @@ def _post(url: str, data: bytes, headers: dict) -> None:
             log.warning("notification to %s failed (attempt %d/%d): %s", _redact(url), attempt, attempts,
                         str(e).replace(url, _redact(url)))
             if attempt == attempts or not _retryable(e):
+                failed += 1
                 if attempt == attempts:
                     log.warning("notification to %s: giving up after %d attempts", _redact(url), attempts)
                 return
