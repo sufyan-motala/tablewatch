@@ -112,6 +112,15 @@ def test_bad_settings_are_readable(tmp_path, settings, match, monkeypatch):
         _one(tmp_path, "next_days: 1", settings)
 
 
+def test_a_timezone_that_is_a_tzdata_directory_is_unknown(tmp_path, monkeypatch):
+    def zone_info(key):  # what older Pythons (3.13.5) raise; newer ones raise ZoneInfoNotFoundError
+        raise IsADirectoryError(21, "Is a directory", key)
+
+    monkeypatch.setattr("tablewatch.config.ZoneInfo", zone_info)
+    with pytest.raises(ValueError, match="unknown timezone 'America'"):
+        _one(tmp_path, "next_days: 1", "timezone: America")
+
+
 @pytest.mark.parametrize("settings, match", [
     ("ntfy_server: ntfy.sh", "settings.ntfy_server"),
     ("ntfy_server: 'ftp://ntfy.sh'", "settings.ntfy_server"),

@@ -46,8 +46,9 @@ def main() -> None:
                          "(cp config.example.yaml config.yaml, or pass --config)") from None
     except IsADirectoryError:  # Docker creates one for a mounted config.yaml that doesn't exist
         raise SystemExit(f"tablewatch: config file {args.config!r} is a directory. Docker creates one when the "
-                         "file is missing: remove it (rmdir config.yaml), then cp config.example.yaml config.yaml "
-                         "and run docker compose up -d --force-recreate") from None
+                         "file is missing: remove it (rmdir config.yaml, or your TABLEWATCH_CONFIG_FILE), create "
+                         "the file (cp config.example.yaml config.yaml), then run "
+                         "docker compose up -d --force-recreate") from None
     except OSError as e:
         raise SystemExit(f"tablewatch: can't read config file {args.config!r}: {e.strerror or e}") from None
     except ValueError as e:  # config.py's errors are written for people

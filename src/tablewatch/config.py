@@ -450,7 +450,7 @@ def load_config(path: str | Path) -> Config:
         raise ValueError(f"settings.mode must be one of {MODES}, got {settings.mode!r}")
     try:
         settings.tz  # noqa: B018 - fail at startup, not on the first plan
-    except (ZoneInfoNotFoundError, ValueError):
+    except (ZoneInfoNotFoundError, ValueError, OSError):  # OSError: a tzdata directory ("America"), older Pythons
         raise ValueError(f"settings.timezone: unknown timezone {settings.timezone!r}, "
                          "expected e.g. America/New_York") from None
     if settings.jitter_seconds < 0:
