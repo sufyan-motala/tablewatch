@@ -361,10 +361,11 @@ async function recover(status, before) {
   const bot = await getBot();  // read after the clear: the tab may have been closed or replaced meanwhile
   const tab = bot && bot.tabId != null ? await chrome.tabs.get(bot.tabId).catch(() => null) : null;
   // Clearing can take a while. Stop or Start pressed since then wins: restarting would undo it.
-  if (!bot || presses !== before) {
+  const url = bot && presses === before
+    ? await relaunch(bot, tab, status.origins && status.origins[0], () => presses !== before) : null;
+  if (!url) {
     return report("warn", `bot tab quiet for ${quiet} min: ${cleared}, but Stop or Start was pressed meanwhile - not restarting it`);
   }
-  const url = await relaunch(bot, tab, status.origins && status.origins[0]);
   // The server sends the ntfy alerts: this one, then "running again" or "didn't restart".
   report("recovered", `bot tab quiet for ${quiet} min: ${cleared}, then ` +
                       `${tab ? `reloaded the bot tab (was ${tab.url})` : "opened a new bot window"} -> ${url}`,
@@ -375,12 +376,21 @@ async function recover(status, before) {
 // kept) and load the resume page, or open a new window if there's no tab: a window of its own avoids
 // background-tab throttling.
 // The tab is registered before the page loads, so content.js knows it's the bot when it starts.
-async function relaunch(bot, tab, fallbackOrigin) {
+// `pressed` (optional): true once Stop or Start was pressed. That wins: returns null, and closes the new window.
+async function relaunch(bot, tab, fallbackOrigin, pressed = () => false) {
   const origin = siteOrigin(bot.st && bot.st.origin) || siteOrigin(fallbackOrigin) || DEFAULT_ORIGIN;
   const url = `${origin}/?tablewatch=resume`;
-  const tabId = tab ? tab.id : (await chrome.windows.create({ url: "about:blank" })).tabs[0].id;
+  const win = tab ? null : await chrome.windows.create({ url: "about:blank" });
+  const tabId = tab ? tab.id : win.tabs[0].id;
+  const giveUp = async () => {
+    if (win) await chrome.windows.remove(win.id).catch(() => {});  // closed by hand already
+    return null;
+  };
   await orphan((e) => e.tabId === tabId, "the bot tab was reloaded before the confirmation showed");
-  await setBot({ tabId, armed: true, st: freshSt(origin, await getBot()) });
+  const now = await getBot();
+  if (pressed()) return giveUp();  // nothing may be awaited between this and setBot
+  await setBot({ tabId, armed: true, st: freshSt(origin, now) });
+  if (pressed()) return giveUp();  // pressed during that write: its own setBot comes after ours
   await chrome.tabs.update(tabId, { url });
   return url;
 }

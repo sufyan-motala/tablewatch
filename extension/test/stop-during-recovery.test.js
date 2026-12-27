@@ -96,3 +96,44 @@ test("Stop and Start in the same tab while the recovery clears data: the new rot
   assert.deepEqual(w.log.tabUpdates, []);
   assert.deepEqual(events.filter((e) => e.type === "recovered"), []);
 });
+
+// The restart itself takes a few steps too (storage writes, opening a window): a press during those also wins.
+const notRestarted = (w, events) => {
+  assert.deepEqual(w.log.tabUpdates, []);
+  assert.deepEqual(events.filter((e) => e.type === "recovered"), []);
+  assert.equal(events.filter((e) => e.type === "warn" && /not restarting/.test(e.message)).length, 1);
+};
+
+for (const step of ["get inflight", "set bot"]) {
+  test(`Stop during the restart ("${step}"): the bot stays stopped`, async () => {
+    const { w, events, finishClearing } = await recovering();
+    const release = w.hold(step);
+    await finishClearing();
+    const stopped = w.send({ op: "stop" }, 5);
+    await w.ready();
+    await release();
+    await stopped;
+    assert.equal(w.store.bot, null);
+    assert.equal((await w.send({ op: "load" }, 5)).bot, false);
+    notRestarted(w, events);
+  });
+}
+
+for (const step of ["create window", "get inflight", "set bot"]) {
+  test(`Start in another tab while a new window opens ("${step}"): the bot stays there, the window is closed`, async () => {
+    const { w, events, finishClearing } = await recovering();
+    await w.closeTab(5);
+    events.length = 0;  // "bot tab was closed"
+    const release = w.hold(step);
+    await finishClearing();
+    const started = w.send({ op: "start", origin: SITE }, 6);
+    await w.ready();
+    await release();
+    await started;
+    assert.equal(w.store.bot.tabId, 6);
+    assert.equal(w.store.bot.armed, true);
+    assert.equal(w.log.windowsCreated.length, 1);
+    assert.equal(w.log.windowsRemoved.length, 1);
+    notRestarted(w, events);
+  });
+}
