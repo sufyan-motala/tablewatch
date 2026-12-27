@@ -151,6 +151,82 @@ test("a note the form already had does not hide the confirmation, even shown twi
   assert.match(await landed(text), /^failed: unclear/);
 });
 
+test("a note of the form stays one with another line after it, or a heading before it", async () => {
+  for (const note of [
+    "We cannot book a reservation for more than 8 guests online",
+    "We cannot book a reservation for more than 8 guests online.",
+    "Please call us: we cannot book a table for the same day",
+    "You already have a reservation",
+  ]) {
+    const { site, window, bot } = world(DETAILS);
+    const form = window.document.querySelector("form");
+    form.insertAdjacentHTML("afterend", html(`${note}\nview the menu`));
+    window.document.querySelector("[data-test='complete-reservation-button']").addEventListener("click", () => {
+      form.nextElementSibling.nextElementSibling.remove();
+      form.nextElementSibling.insertAdjacentHTML("afterend", html("opens at 5 PM\nReservation confirmed"));
+    });
+    await site.routeBooking(bot);
+    assert.equal(bot.outcome, "booked", note);
+    const pending = JSON.parse(JSON.stringify({ refusals: bot.pending.refusals }));
+    for (const shown of [note, `${note}\nadd to calendar`, `A note from the restaurant: ${note}`,
+                         `A note from the restaurant ${note}`, `A note from the restaurant: ${note}\nadd to calendar`,
+                         `${note} Read more`]) {
+      for (const path of ["/booking/result", "/booking/view/1"]) {
+        assert.equal(await landed(`Reservation confirmed\n${shown}`, path, pending), "booked", shown);
+      }
+    }
+    // a refusal the form did not have still counts
+    for (const other of ["You already have a reservation at this time", "You already have\na reservation at this time",
+                         `${note}\nSorry, this table is no longer available`]) {
+      assert.match(await landed(`Reservation confirmed\n${other}`, "/booking/view/1", pending), /^failed: unclear/, `${note} / ${other}`);
+    }
+  }
+});
+
+test("what is not available for another booking does not hide the confirmation", async () => {
+  await Promise.all([
+    "No times available",
+    "No tables available",
+    "No times are available",
+    "Online booking is not available for parties of more than 8",
+    "Online booking is not available for parties of more than 8.",
+    "Online booking is unavailable for large groups",
+    "We cannot book a table for parties of more than 8 online",
+    "We are unable to book a table for large groups",
+    "The online booking is not available for parties of more than 8",
+    "The table is not available until 5 PM",
+    "table is not available until 7:30 PM",
+    "Your table is not available until 7:30 PM.",
+    "The patio table is not available on weekends",
+    "La table n'est pas disponible avant 17 h",
+  ].flatMap((text) => ["/booking/result", "/booking/view/1"].map(async (path) =>
+    assert.equal(await landed(`Reservation confirmed\n${text}`, path), "booked", `${path}: ${text}`))));
+  await Promise.all([
+    "The time you selected is no longer available",
+    "The selected time slot is not available.",
+    "Your requested time is unavailable",
+    "This time is not available for your party size",
+    "This time is not available for parties of 2",
+    "No tables are available for the selected time",
+  ].map(async (text) => assert.match(await landed(`Reservation confirmed\n${text}`, "/booking/view/1"), /^failed: unclear/, text)));
+});
+
+test("a restaurant's name is not a negation", async () => {
+  for (const text of [
+    "The Other Place reservation confirmed",
+    "Another Round reservation confirmed",
+    "No Frills Diner reservation confirmed",
+    "Not Just Burgers reservation confirmed",
+    "Don't Tell Mama booking confirmed",
+  ]) assert.equal(await landed(text), "booked", text);
+  for (const text of [
+    "Another upcoming reservation confirmed",
+    "No OpenTable reservation confirmed",
+    "Could Not Get Your Reservation Confirmed",
+    "Could not get The Other Place reservation confirmed",
+  ]) assert.match(await landed(text), /^failed: unclear/, text);
+});
+
 test("a very long line is read quickly", async () => {
   for (const word of ["not ", "you already have a ", "table ", "reservation not ", "time a "]) {
     const start = Date.now();
