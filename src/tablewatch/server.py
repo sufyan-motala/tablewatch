@@ -187,6 +187,8 @@ def clean_event(ev: dict) -> dict:
     for k in _LIST_FIELDS:
         if k in ev and ev[k] is not None and not isinstance(ev[k], list):
             ev[k] = []
+    if ev.get("acceptable"):  # kept in `alerted`, so a bad item would break later checks too
+        ev["acceptable"] = [_clip(s) for s in ev["acceptable"] if isinstance(s, str)]
     if ev.get("agreed"):
         ev["agreed"] = [b for b in ev["agreed"] if isinstance(b, dict)]
     return ev
