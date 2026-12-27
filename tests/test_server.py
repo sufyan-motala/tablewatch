@@ -5,6 +5,7 @@ import urllib.request
 from datetime import date, datetime, time, timedelta
 
 import pytest
+import yaml
 
 from tablewatch import config as config_mod
 from tablewatch import notify as notify_mod
@@ -638,3 +639,25 @@ def test_one_failing_send_does_not_drop_the_other_alerts(cfg, monkeypatch):
         h._alert("one", "m", 3, "x")
         h._alert("two", "m", 3, "x")
     assert got == ["one", "two"]
+
+
+@pytest.mark.parametrize("wanted", [{"dates": ["2027-02-14"]},
+                                    {"date_range": {"start": "2027-02-13", "end": "2027-02-14"}}])
+def test_release_only_checks_listed_dates(tmp_path, wanted):
+    """`release` + fixed dates must never check (and so book) a date that wasn't listed."""
+    path = tmp_path / "c.yaml"
+    path.write_text(yaml.safe_dump({"settings": {"data_dir": str(tmp_path)}, "targets": [{
+        "name": "v", "url": "https://www.opentable.com/r/x", "party_size": 2,
+        "release": {"days_ahead": 30, "at": "09:00"}, **wanted}]}))
+    cfg = load_config(path)
+    booked = BookedStore(cfg.settings.booked_path)
+    # releases 2027-02-04, not wanted: normal checks of the listed dates go on, no wake or quiet
+    plan = build_plan(cfg, booked, datetime(2027, 1, 5, 9, 1))
+    assert not plan["release"]
+    assert "2027-02-04" not in [c["date"] for c in plan["checks"]]
+    assert plan["checks"]
+    assert build_plan(cfg, booked, datetime(2027, 1, 5, 8, 58))["checks"]
+    # releases 2027-02-14, wanted
+    plan = build_plan(cfg, booked, datetime(2027, 1, 15, 9, 1))
+    assert plan["release"]
+    assert [c["date"] for c in plan["checks"]] == ["2027-02-14"]
