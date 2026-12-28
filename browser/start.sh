@@ -10,8 +10,9 @@ socat TCP-LISTEN:8765,bind=127.0.0.1,fork,reuseaddr TCP:server:8765 &
 sleep 1
 openbox &
 x11vnc -display :99 -forever -shared -nopw -localhost -quiet -rfbport 5900 &
-# VNC has no password, so only noVNC's own page on localhost may connect (local_origin.py).
-PYTHONPATH=/opt/tablewatch websockify --web /usr/share/novnc --auth-plugin local_origin.LocalSameOrigin 6080 localhost:5900 &
+# VNC has no password, so only noVNC's own page on localhost may connect (local_origin.py), and no other page
+# may show it in a frame (novnc_proxy.py, which runs websockify).
+python3 /opt/tablewatch/novnc_proxy.py --web /usr/share/novnc --auth-plugin local_origin.LocalSameOrigin 6080 localhost:5900 &
 
 while true; do
     rm -f /profile/Singleton*  # stale locks from an unclean stop
