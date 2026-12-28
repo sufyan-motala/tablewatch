@@ -244,7 +244,9 @@ On an "Access Denied" or bot-challenge page, a site error page, a page still bla
 site's busy page twice in a row (the first one only backs off 5 min), the bot clears the **last hour** of browsing data and waits **2, 5, 15,
 then every 30 min** while pages stay broken (one good page resets that). If resets keep failing, the
 site is probably objecting to the pace: raise `poll_interval_seconds` / `page_gap_seconds`. Clearing
-cookies can sign you out, which the signed-out check then reports.
+cookies can sign you out, which the signed-out check then reports. Pressing Start ends the wait early: a
+tab that goes quiet after that is reported after the usual 10 minutes, not 10 minutes after the wait
+would have ended.
 
 If the times box keeps showing up with no slots readable in it (twice in a row for the same date), the
 site has probably changed its markup: you get a "can't read slots!" alert (at most every 6 hours) naming
@@ -256,7 +258,7 @@ box at all, or one with only disabled times or a "Notify me" button) never alert
 If the bot tab goes quiet for 10 minutes without Stop (hung, closed, computer asleep), the extension
 clears the last hour of browsing data (cookies and site data, cache, downloads, autofill; history,
 settings and Google sign-in are kept) and reloads the tab, or opens a new window. It then waits at least
-30 minutes before doing that again (Start in any tab ends that server-side wait early, so a tab that dies afterwards is reported at once). A half-done booking is dropped; the next round finds the slot again if
+30 minutes before doing that again. A half-done booking is dropped; the next round finds the slot again if
 it's still open. If the whole browser restarts while watching, the bot resumes within seconds.
 
 The tab is silent while it waits, so with pauses over 5 minutes (`poll_interval_seconds` + `jitter_seconds`,
