@@ -49,7 +49,7 @@ function open(ctx, { held, st = onPage, url = PAGE, setup = () => {}, planFails 
       return { ok: true };
     },
   });
-  const { window } = load("restaurant-open.html", url);
+  const { window, virtualConsole } = load("restaurant-open.html", url);
   ctx.after(() => window.close());
   const timers = new Map();
   const realSet = window.setTimeout.bind(window), realClear = window.clearTimeout.bind(window);
@@ -75,7 +75,7 @@ function open(ctx, { held, st = onPage, url = PAGE, setup = () => {}, planFails 
   window.eval(CONTENT);
   const text = () => window.document.querySelector("#tablewatch-bar span")?.textContent || "";
   return {
-    events, timers, text, world, window, isWaiting: () => waiting.length > 0,
+    events, timers, text, world, window, virtualConsole, isWaiting: () => waiting.length > 0,
     press: () => window.document.querySelector("#tablewatch-bar button").click(),
     release: async () => { waiting.splice(0).forEach((r) => r()); await sleep(50); },
     fire: async () => { const fns = [...timers.values()]; timers.clear(); fns.forEach((f) => f()); await sleep(50); },
@@ -137,7 +137,7 @@ for (const [what, opts] of [
 // jsdom can't navigate; it reports each attempt on its virtual console instead.
 function navigations(t) {
   const seen = [];
-  t.window._virtualConsole.on("jsdomError", (e) => { if (/navigation/.test(e.message)) seen.push(e); });
+  t.virtualConsole.on("jsdomError", (e) => { if (/navigation/.test(e.message)) seen.push(e); });
   return seen;
 }
 

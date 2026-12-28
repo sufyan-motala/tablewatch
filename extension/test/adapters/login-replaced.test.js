@@ -43,7 +43,7 @@ function open(ctx, st, held) {
     sendMessage: (m) => world.send(JSON.parse(JSON.stringify(m)), 1) } };
   window.eval(CONTENT);
   const text = () => window.document.querySelector("#tablewatch-bar span")?.textContent || "";
-  return Object.assign(page, {
+  return Object.assign(page, { window,
     events, timers, text, isWaiting: () => waiting.length > 0,
     press: () => window.document.querySelector("#tablewatch-bar button").click(),
     release: async () => { waiting.splice(0).forEach((r) => r()); await sleep(50); },
@@ -63,7 +63,7 @@ const reports = [
 for (const [what, type, st, begin] of reports) {
   async function pending(ctx) {
     const t = open(ctx, st(), type);
-    if (st().login) await until(() => t.timers.size, "the login poll");
+    if (st().login) await until(() => t.timers.size && t.window.document.readyState === "complete", "the login poll");
     await begin(t);
     await until(t.isWaiting, what);
     t.press();
