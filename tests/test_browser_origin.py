@@ -1,13 +1,19 @@
-"""The Docker browser's noVNC port: only the page it serves itself may open the VNC WebSocket.
+"""The Docker browser's noVNC port: only the page it serves itself may open the VNC WebSocket, and no page
+may show it in a frame.
 
-browser/local_origin.py runs inside the browser image under Debian's websockify, which isn't a dependency
-here, so a stand-in for the one websockify class it uses is enough.
+browser/local_origin.py and browser/novnc_proxy.py run inside the browser image under Debian's websockify,
+which isn't a dependency here, so stand-ins for the few websockify names they use are enough.
 """
 
+import http.client
 import importlib.util
 import re
+import runpy
 import sys
+import threading
 import types
+from functools import partial
+from http.server import HTTPServer, SimpleHTTPRequestHandler
 from pathlib import Path
 
 import pytest
@@ -77,8 +83,52 @@ def test_anything_else_is_refused(allowed, host, origin):
     assert not allowed(host, origin)
 
 
-def test_start_script_uses_the_check():
-    command = re.search(r"^.*\bwebsockify .*$", (BROWSER / "start.sh").read_text(), re.MULTILINE).group()
-    assert "--auth-plugin local_origin.LocalSameOrigin" in command
-    directory = re.search(r"\bPYTHONPATH=(\S+)", command).group(1)
-    assert f"COPY local_origin.py {directory}/" in (BROWSER / "Dockerfile").read_text()
+@pytest.fixture
+def novnc(monkeypatch, tmp_path):
+    """The web server novnc_proxy.py ends up with, serving a stand-in for /usr/share/novnc."""
+    class ProxyRequestHandler(SimpleHTTPRequestHandler):  # websockify's also derives from it
+        def log_message(self, *args):
+            pass
+
+    started = []
+    module = types.ModuleType("websockify.websocketproxy")
+    module.ProxyRequestHandler = ProxyRequestHandler
+    module.websockify_init = lambda: started.append(True)
+    monkeypatch.setitem(sys.modules, "websockify", types.ModuleType("websockify"))
+    monkeypatch.setitem(sys.modules, "websockify.websocketproxy", module)
+    runpy.run_path(str(BROWSER / "novnc_proxy.py"), run_name="__main__")
+    assert started == [True]
+
+    (tmp_path / "vnc.html").write_text("noVNC")
+    (tmp_path / "app").mkdir()
+    with HTTPServer(("127.0.0.1", 0), partial(ProxyRequestHandler, directory=str(tmp_path))) as server:
+        threading.Thread(target=server.serve_forever, daemon=True).start()
+        yield server.server_port
+        server.shutdown()
+
+
+@pytest.mark.parametrize("method, path, status", [
+    ("GET", "/vnc.html?autoconnect=1&resize=scale", 200),
+    ("HEAD", "/vnc.html", 200),
+    ("GET", "/", 200),        # index.html or a listing
+    ("GET", "/app", 301),
+    ("GET", "/missing", 404),
+])
+def test_no_page_may_frame_novnc(novnc, method, path, status):
+    connection = http.client.HTTPConnection("127.0.0.1", novnc, timeout=5)
+    connection.request(method, path)
+    response = connection.getresponse()
+    body = response.read()
+    connection.close()
+    assert response.status == status
+    assert response.headers.get_all("X-Frame-Options") == ["DENY"]
+    assert response.headers.get_all("Content-Security-Policy") == ["frame-ancestors 'none'"]
+    if method == "GET" and path.startswith("/vnc.html"):
+        assert body == b"noVNC"
+
+
+def test_start_script_uses_the_checks():
+    command = re.search(r"^python3 (\S+)/novnc_proxy\.py .*$", (BROWSER / "start.sh").read_text(), re.MULTILINE)
+    assert "--auth-plugin local_origin.LocalSameOrigin" in command.group()
+    # The script's own directory is on sys.path, so the plugin has to sit next to it.
+    assert f"COPY local_origin.py novnc_proxy.py {command.group(1)}/" in (BROWSER / "Dockerfile").read_text()

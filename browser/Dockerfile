@@ -10,7 +10,7 @@ RUN apt-get update && apt-get install -y --no-install-recommends \
     && useradd -m -u 1000 chrome && mkdir /profile && chown chrome /profile
 
 COPY start.sh healthcheck.sh /
-COPY local_origin.py /opt/tablewatch/
+COPY local_origin.py novnc_proxy.py /opt/tablewatch/
 USER chrome
 EXPOSE 6080
 # start period: Xvfb/Chromium take a while on a cold start

@@ -47,9 +47,12 @@ must be added there as well as to `_tab_event`.
   `Origin`, so while the container ran, a page open in the user's own browser could connect to
   `ws://127.0.0.1:6080`, see the signed-in Chromium and control it. `browser/local_origin.py` now refuses
   (403) any connection whose `Origin` isn't the noVNC page's own, or whose `Host` isn't localhost (DNS
-  rebinding). There's still no password: programs running on the same machine can connect. A foreign page can
-  also still show the noVNC page in a frame (no `X-Frame-Options`): it can't read it, but could try to trick
-  the user into clicking in it.
+  rebinding). There's still no password: programs running on the same machine can connect.
+  Tests: `tests/test_browser_origin.py`.
+- **noVNC page in a frame.** A foreign page could show the noVNC page in a frame: it couldn't read it, but could
+  try to trick the user into clicking in it. `browser/novnc_proxy.py` runs websockify with
+  `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` on every response, so it can't
+  be embedded in a dashboard either; open it in its own tab.
   Tests: `tests/test_browser_origin.py`.
 
 ## Checked, no change needed
