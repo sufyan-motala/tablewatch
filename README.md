@@ -244,7 +244,9 @@ On an "Access Denied" or bot-challenge page, a site error page, a page still bla
 site's busy page twice in a row (the first one only backs off 5 min), the bot clears the **last hour** of browsing data and waits **2, 5, 15,
 then every 30 min** while pages stay broken (one good page resets that). If resets keep failing, the
 site is probably objecting to the pace: raise `poll_interval_seconds` / `page_gap_seconds`. Clearing
-cookies can sign you out, which the signed-out check then reports.
+cookies can sign you out, which the signed-out check then reports. Pressing Start ends the wait early: a
+tab that goes quiet after that is reported after the usual 10 minutes, not 10 minutes after the wait
+would have ended.
 
 If the times box keeps showing up with no slots readable in it (twice in a row for the same date), the
 site has probably changed its markup: you get a "can't read slots!" alert (at most every 6 hours) naming
