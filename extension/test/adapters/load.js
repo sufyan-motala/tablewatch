@@ -21,6 +21,6 @@ function load(fixture, url = "https://www.opentable.com/r/some-restaurant-toront
   // lib.js declares `const TW` at top level; expose it so the adapter and the test share it.
   dom.window.eval(read(path.join(EXT, "lib.js")) + "\nwindow.TW = TW;");
   dom.window.eval(read(path.join(EXT, "sites", "opentable.js")));
-  return { window: dom.window, site: dom.window.TW.siteFor(dom.window.location) };
+  return { window: dom.window, virtualConsole: dom.virtualConsole, site: dom.window.TW.siteFor(dom.window.location) };
 }
 module.exports = { load };
