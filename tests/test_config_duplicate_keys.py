@@ -41,3 +41,18 @@ targets:
   - {<<: *more, name: b}
 """)
     assert [t.party_size for t in cfg.targets] == [4, 3]
+
+
+def test_a_second_merge_key_is_refused(tmp_path):
+    """The later `<<` would silently override the earlier one, so an old `mode: book` could win."""
+    with pytest.raises(ValueError) as e:
+        _load(tmp_path, "x-safe: &safe {mode: alert}\nx-old: &old {mode: book}\n"
+                        "settings:\n  <<: *safe\n  <<: *old\n" + TARGET)
+    assert "key '<<' is given twice, on lines 4 and 5" in str(e.value)
+    assert "<<: [*a, *b]" in str(e.value)
+
+
+def test_one_merge_key_with_a_list_is_allowed(tmp_path):
+    cfg = _load(tmp_path, "x-safe: &safe {mode: alert}\nx-old: &old {mode: book}\n"
+                          "settings: {<<: [*safe, *old]}\n" + TARGET)
+    assert cfg.settings.mode == "alert"
