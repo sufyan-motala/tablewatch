@@ -256,7 +256,7 @@ box at all, or one with only disabled times or a "Notify me" button) never alert
 If the bot tab goes quiet for 10 minutes without Stop (hung, closed, computer asleep), the extension
 clears the last hour of browsing data (cookies and site data, cache, downloads, autofill; history,
 settings and Google sign-in are kept) and reloads the tab, or opens a new window. It then waits at least
-30 minutes before doing that again. A half-done booking is dropped; the next round finds the slot again if
+30 minutes before doing that again (Start in any tab ends that server-side wait early, so a tab that dies afterwards is reported at once). A half-done booking is dropped; the next round finds the slot again if
 it's still open. If the whole browser restarts while watching, the bot resumes within seconds.
 
 The tab is silent while it waits, so with pauses over 5 minutes (`poll_interval_seconds` + `jitter_seconds`,
