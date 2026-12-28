@@ -10,7 +10,7 @@ settings:
                                # (env TABLEWATCH_MODE overrides, e.g. TABLEWATCH_MODE=book docker compose up)
   data_dir: /data              # booked.json ledger (/data is the compose volume ./data; CLI --data-dir overrides)
   ntfy_topic: null             # env NTFY_TOPIC overrides; e.g. tablewatch-3f9a1c2b7d4e -> install the ntfy app & subscribe (README: Notifications)
-  # ntfy_server: https://ntfy.sh   # or your self-hosted server
+  # ntfy_server: https://ntfy.sh   # or your self-hosted server; its final URL, redirects are not followed
   # ntfy_token: tk_...             # only for access-controlled topics (env NTFY_TOKEN overrides)
   webhook_url: null            # Slack/Discord incoming webhook
   # extension_id: abcdefghijklmnopabcdefghijklmnop  # your tablewatch extension id (chrome://extensions); only it may call the server (or TABLEWATCH_EXTENSION_ID)
