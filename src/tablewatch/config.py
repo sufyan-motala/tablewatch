@@ -65,13 +65,15 @@ class _Loader(yaml.SafeLoader):
         node = super().compose_mapping_node(anchor)
         seen = {}
         for key, _ in node.value:
-            if not isinstance(key, yaml.ScalarNode) or key.tag == "tag:yaml.org,2002:merge":
+            if not isinstance(key, yaml.ScalarNode):
                 continue
             line = key.start_mark.line + 1
             if (first := seen.get((key.tag, key.value))) is not None:
                 # No YAML mark: its snippet would print the line, and with it a token.
                 where = f"on line {line}" if first == line else f"on lines {first} and {line}"
-                raise DuplicateKey(f"key {key.value!r} is given twice, {where}; keep one")
+                fix = "merge both with `<<: [*a, *b]`, the first winning" \
+                    if key.tag == "tag:yaml.org,2002:merge" else "keep one"
+                raise DuplicateKey(f"key {key.value!r} is given twice, {where}; {fix}")
             seen[key.tag, key.value] = line
         return node
 
