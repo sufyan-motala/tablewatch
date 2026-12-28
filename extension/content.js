@@ -395,11 +395,9 @@
     },
     // The site confirmed the booking (`href`: the confirmation page).
     async booked(href) {
-      const p = st.pending;
+      const p = st.pending, now = st;
       if (!p) return;
-      st.pending = null;
-      const now = st;
-      const mine = await reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+      const mine = await reportBooked(href);
       if (isBot && st !== now) return;  // restarted meanwhile: the new rotation owns the page
       ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
       // Plan from the server now excludes this target; keep going for the rest.
@@ -407,16 +405,33 @@
     },
   };
 
+  // False: this tab isn't the bot any more (reliableEvent).
+  function reportBooked(href) {
+    const p = st.pending;
+    st.pending = null;
+    return reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+  }
+
+  // Booked, or maybe: don't look at the target's other dates later in this round either.
+  function dropOtherDates(target) {
+    if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== target);
+  }
+
   // The final button was pressed and this page can't tell whether it went through: never "book it manually".
   // background.js holds the target and queues the "check your reservations" alert. Keeps `pending` if that
   // fails, so the next page load tries again.
+  // Not unclear if the adapter already saw its confirmation page and only waited for a refusal (TW.confirmedLink).
   async function unclearClick(message) {
     const p = st.pending;
+    const link = TW.confirmedLink(p);
+    if (link) {
+      dropOtherDates(p.target);  // before the report, which saves `st`
+      return void (await reportBooked(link));
+    }
     const r = await send({ op: "settle", ev: { type: "failed", target: p.target, slot: p.slot, href: p.href,
                                                url: location.href, message, clicked_at: p.clickedAt } });
     if (!r.ok) throw new Error(r.error);
-    // Nor its other dates, later in this round.
-    if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== p.target);
+    dropOtherDates(p.target);
     st.pending = null;
   }
 

@@ -683,6 +683,55 @@ test("a confirmation URL needs one look: home 1.2 s (or 450 ms) later -> booked,
   }
 });
 
+// A confirmation URL alone is held for a moment, as the page may still be loading and say no.
+const REFUSAL = "You already have a reservation confirmed at this time.";
+for (const [way, open] of Object.entries(WAYS)) {
+  const at = (script) => outcome(open(script, { to: "/booking/view/1" }));
+
+  test(`${way}: a refusal up to 1 s after a confirmation URL -> unclear, also if it goes away again`, async () => {
+    for (const ms of [0, 50, 300, 700, 1000]) {
+      for (const stays of [Infinity, 1000]) {
+        const r = await at((t, later) => later(ms, () => {
+          const el = addLine(t.window, REFUSAL);
+          if (stays !== Infinity) later(ms + stays, () => el.remove());
+        }));
+        assertUnclear(r, `after ${ms} ms, for ${stays} ms`);
+      }
+    }
+  });
+
+  test(`${way}: confirmation text beside a late refusal -> booked`, async () => {
+    for (const ms of [50, 3000, 10000]) {
+      assertBooked(await at((t, later) => {
+        later(50, () => addLine(t.window, REFUSAL));
+        later(ms, () => addLine(t.window, "Reservation confirmed", "h1"));
+      }), `text after ${ms} ms`);
+    }
+  });
+
+  test(`${way}: a confirmation URL with its text, home soon after -> booked`, async () => {
+    for (const ms of [100, 300, 450]) {
+      const r = await at((t, later) => { addLine(t.window, "Reservation confirmed", "h1"); later(ms, () => goHome(t)); });
+      assertBooked(r, `home after ${ms} ms`);
+    }
+  });
+
+  test(`${way}: a confirmation URL, then another page within the hold -> booked, with the confirmation's link`, async () => {
+    for (const to of ["/", "/authenticate/login"]) {
+      const r = await at((t, later) => later(500, () => push(t.window, to)));
+      assertBooked(r, to);
+      assert.equal(r.booked, `${ORIGIN}/booking/view/1`);
+    }
+  });
+}
+
+test("throttled tab: a confirmation URL is booked, one with a late refusal is not", async () => {
+  for (const [way, open] of Object.entries(WAYS)) {
+    assertBooked(await outcome(throttled(open(() => {}, { to: "/booking/view/1" }))), way);
+    assertUnclear(await outcome(throttled(open((t, at) => at(500, () => addLine(t.window, REFUSAL)), { to: "/booking/view/1" }))), way);
+  }
+});
+
 test("still on the form's URL: 'Your booking is confirmed' in place counts, conditional wording and questions don't", async () => {
   let t = setup();
   t.wantClicks = 1;
@@ -781,11 +830,11 @@ test("the adapter itself asks for a wait of several seconds after the page chang
 const CONTENT = fs.readFileSync(path.join(__dirname, "..", "..", "content.js"), "utf8")
   .replaceAll("location.assign(", "window.__twNavigate(");
 
-function realBot(ctx) {
+function realBot(ctx, looks = [["t", "2099-01-02"], ["u", "2099-01-02"]]) {
   const clock = makeClock();
   const events = [];
   const plan = { mode: "book", not_before: "", page_gap_ms: [6e6, 6e6], round_gap_ms: [6e6, 6e6],
-                 checks: ["t", "u"].map((target) => ({ target, date: "2099-01-02", url: `${ORIGIN}/r/${target}` })) };
+                 checks: looks.map(([target, date]) => ({ target, date, url: `${ORIGIN}/r/${target}` })) };
   const pending = { target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1`, restaurants: ["Some Restaurant"], clicked: false };
   const world = makeWorld({
     storage: { bot: { tabId: 1, armed: true, st: { armed: true, plan, idx: 0, origin: ORIGIN, pending, unsent: [] } } },
@@ -898,6 +947,85 @@ for (const what of ["nothing pressed", "Stop", "Start in another tab"]) {
   }
 }
 
+// The hold goes on across page loads: what the confirmation URL said isn't lost with its page.
+for (const [what, refusal, type] of [["no refusal", null, "booked"], ["a refusal", REFUSAL, "failed"]]) {
+  for (const seen of ["at once", "during the wait"]) {
+    test(`real bot: a confirmation URL seen ${seen}, ${what}, another page load within the hold -> ${type}, once`, async (ctx) => {
+      const s = realBot(ctx);
+      s.open();
+      await s.clock.run(20000, () => s.clicks > 0);
+      s.open(ORIGIN + (seen === "at once" ? "/booking/view/1" : NEXT), "<div>Loading</div>");
+      if (seen !== "at once") { await s.clock.run(3000); push(s.window, "/booking/view/1"); }
+      await s.clock.run(500);
+      if (refusal) addLine(s.window, refusal);
+      await s.clock.run(500);
+      assert.deepEqual(s.outcomes(), []);
+      s.open(`${ORIGIN}/`, "<h1>Find your table</h1>");
+      await s.clock.run(GIVE_UP_MS);
+      assert.deepEqual(s.outcomes().map((e) => e.type), [type], JSON.stringify(s.outcomes()));
+      assert.equal(s.clicks, 1);
+    });
+  }
+}
+
+// Nor with a page that would end the booking as unclear: the form again, a block or busy page, or no page at all.
+const DENIED = "<h1>Access Denied</h1><p>Reference errors.edgesuite.net</p>";
+const LOST = {
+  "the form again": (s) => s.open(DETAILS),
+  "Access Denied": (s) => s.open(`${ORIGIN}/`, DENIED),
+  "the busy page": (s) => s.open("https://cdn.otstatic.com/busy.html", "<h1>We are busy</h1>"),
+  "the tab closed": async (s) => { s.clock.drop(s.window); await s.world.closeTab(1); },
+};
+for (const [then, lose] of Object.entries(LOST)) {
+  for (const what of ["nothing pressed", "Stop", "Start in another tab"]) {
+    for (const [refusal, type] of [[null, "booked"], [REFUSAL, "failed"]]) {
+      test(`real bot, ${what}: a confirmation URL${refusal ? " with a refusal" : ""}, ${then} within the hold -> ${type}, once`, async (ctx) => {
+        const s = realBot(ctx);
+        s.open();
+        await s.clock.run(20000, () => s.clicks > 0);
+        s.open(`${ORIGIN}/booking/view/1`, "<div>Loading</div>");
+        await s.clock.run(500);
+        await s.interrupt[what]();
+        if (refusal) addLine(s.window, refusal);
+        await s.clock.run(500);
+        assert.deepEqual(s.outcomes(), []);
+        await lose(s);
+        await s.clock.run(GIVE_UP_MS);
+        assert.deepEqual(s.outcomes().map((e) => e.type), [type], JSON.stringify(s.outcomes()));
+        if (type === "booked") assert.equal(s.outcomes()[0].href, `${ORIGIN}/booking/view/1`);
+        assert.equal(s.clicks, 1);
+      });
+    }
+  }
+}
+
+test("real bot: a refusal on the form that is back within the hold -> not booked, once, and not clicked again", async (ctx) => {
+  const s = realBot(ctx);
+  s.open();
+  await s.clock.run(20000, () => s.clicks > 0);
+  s.open(`${ORIGIN}/booking/view/1`, "<div>Loading</div>");
+  await s.clock.run(500);
+  s.open(DETAILS);
+  await s.clock.run(300);
+  addLine(s.window, REFUSAL);
+  await s.clock.run(GIVE_UP_MS);
+  assert.deepEqual(s.outcomes().map((e) => e.type), ["failed"], JSON.stringify(s.outcomes()));
+  assert.equal(s.clicks, 1);
+});
+
+test("real bot: Access Denied within the hold still clears the browsing data and backs off", async (ctx) => {
+  const s = realBot(ctx);
+  s.open();
+  await s.clock.run(20000, () => s.clicks > 0);
+  s.open(`${ORIGIN}/booking/view/1`, "<div>Loading</div>");
+  await s.clock.run(500);
+  s.open(`${ORIGIN}/`, DENIED);
+  await s.clock.run(5000);
+  assert.deepEqual(s.outcomes().map((e) => e.type), ["booked"]);
+  assert.ok(s.world.log.browsingData > 0);
+  assert.match(s.bar(), /cleared browsing data .*retrying in/);
+});
+
 test("real bot: the page is replaced by another load during the wait -> booked from the last page, once", async (ctx) => {
   const s = realBot(ctx);
   s.open();
@@ -911,4 +1039,33 @@ test("real bot: the page is replaced by another load during the wait -> booked f
   await s.clock.run(GIVE_UP_MS);
   assert.deepEqual(s.outcomes().map((e) => e.type), ["booked"]);
   assert.equal(s.clicks, 1);
+});
+
+// Its text and URL first seen at the last look, and gone at the second one: booked by the URL, but through the "unclear"
+// way out, which goes on with the round. The target's next date must not be booked too.
+test("real bot: a confirmation seen only at the last look -> booked, and the round skips the target's other dates", async (ctx) => {
+  const wrong = [];
+  let lastLook = 0;
+  for (let ms = 14000; ms <= 16000; ms += 100) {
+    const s = realBot(ctx, [["t", "2099-01-02"], ["t", "2099-01-03"], ["u", "2099-01-02"]]);
+    s.open();
+    await s.clock.run(20000, () => s.clicks > 0);
+    s.open(ORIGIN + NEXT, WAIT_PAGE);
+    await s.clock.run(ms);
+    if (s.outcomes().length) continue;  // over before the confirmation
+    push(s.window, "/booking/view/1");
+    const line = addLine(s.window, CONFIRMED, "h1");
+    await s.clock.run(500);
+    push(s.window, "/");
+    line.remove();
+    await s.clock.run(5000);
+    const got = s.outcomes().map((e) => `${e.type} ${e.target}`);
+    if (got[0] !== "booked t" || got.length !== 1) continue;  // never seen: unclear
+    const { idx, plan } = s.world.store.bot.st;
+    if (idx === 0) continue;  // the usual way: a new round follows
+    lastLook++;
+    if (plan.checks[idx].target !== "u") wrong.push(`${ms} ms: next is ${plan.checks[idx].target} ${plan.checks[idx].date}`);
+  }
+  assert.ok(lastLook > 0, "no start hit the last look");
+  assert.deepEqual(wrong, []);
 });

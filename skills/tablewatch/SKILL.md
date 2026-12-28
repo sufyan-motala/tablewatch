@@ -79,7 +79,7 @@ doesn't, say so and ask the user to run the commands, or to use `docker compose 
 2. Edit `config.yaml` under `targets:` following `config.example.yaml`. Dates are one of:
    `next_days` (rolling window, good for cancellations), `dates`, or `date_range`
    (+ optional `weekdays`). The `url` must start with `https://`. Times are restaurant-local; `preferred` must sit inside the window.
-   Unknown keys are refused, so keep notes in `#` comments.
+   Unknown keys, and a key given twice in the same block, are refused, so keep notes in `#` comments.
 3. For restaurants that release new dates at a fixed time ("opens 60 days ahead at 9:00 a.m."), add a
    `release:` block (`days_ahead`, `at`, `retry_seconds`, `for_minutes`, optional `delay_seconds`:
    default 2, at most 3600). See the README section

@@ -24,6 +24,7 @@
   // many URLs, so one that changes on every reload ends too (and the pending booking stays small).
   const RESULT_URLS = 10;
   const COPY_HOLD_MS = 1000;  // a second copy of a line of the form must stay this long
+  const URL_HOLD_MS = 1500;  // a confirmation URL without the text: a refusal can render after the URL
 
   // ---------------------------------------------------------------- restaurant page
   const pagePath = () => location.pathname.replace(/\/$/, "");
@@ -163,9 +164,28 @@
     return !(fr ? RE_FR_CONDITIONAL : RE_BOOKING_CONDITIONAL).test(before) &&
       !(fr ? RE_FR_CONDITION_NEXT : RE_BOOKING_CONDITION_NEXT).test(next);
   }
+  // A refusal can hold the words of a confirmation: "You already have a reservation confirmed at this time". Such a
+  // sentence confirms nothing, and makes a confirmation URL alone not enough. It never hides a confirmation elsewhere
+  // on the page: a real booking called unclear can be booked twice. So keep this a short list of whole sentences, up to
+  // their end or a comma or dash, about this booking only; any other wording is not a refusal. A condition makes it a
+  // policy: "No card? Your reservation is not confirmed.", "... is not confirmed - until the deposit is paid". So never
+  // start after ":" or "?", nor stop before a condition; "is not confirmed" must end its sentence.
+  const RE_REFUSED = new RegExp(String.raw`(?<=^|[.!] )(?:(?:sorry|oops|unfortunately|we['’]re sorry|désolé),? )?(?:` + [
+    String.raw`you(?:['’]ve| have)? already (?:have|got|made|booked) an?(?:other)? (?:confirmed )?(?:reservation|booking)(?: confirmed)? (?:at|for) (?:this|that|the same) time`,
+    String.raw`we (?:could not|couldn['’]t|(?:were not|weren['’]t) able to|were unable to) (?:(?:complete|confirm|make) your (?:reservation|booking)|get your (?:reservation|booking) confirmed)`,
+    String.raw`your (?:reservation|booking) (?:could not be|couldn['’]t be|was not|wasn['’]t) (?:confirmed|completed)`,
+    String.raw`your (?:reservation|booking) (?:is not|isn['’]t) (?:confirmed|completed)(?=$|[.!])`,
+    String.raw`vous avez déjà une (?:autre )?réservation (?:confirmée )?à cette heure`,
+    String.raw`votre réservation n['’](?:est pas confirmée(?=$|[.!])|a pas (?:été|pu être) confirmée)`,
+  ].join("|") + String.raw`)(?=$|[.!]|(?:,| [-–—]) (?!(?:until|till|unless|if|when|once|without|before|after|as long as|tant que?|sauf|si|avant|sans)(?!\p{L})))`, "giu");
+  const textLines = () => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim());
+  const refused = () => textLines().some((l) => l.search(RE_REFUSED) >= 0);
+
   // After a sign-in, "You're all set, Sam!" is about the account: only wording that names the booking counts.
-  const confirmedLines = (signedIn = false) => (document.body.innerText || "").split("\n").map((l) => l.replace(/\s+/g, " ").trim())
-    .filter((l) => [...l.matchAll(RE_CONFIRMED)].some((m) => !(signedIn && /all set/i.test(m[0])) && confirms(l, m)));
+  const confirmedLines = (signedIn = false) => textLines().filter((line) => {
+    const l = line.replace(RE_REFUSED, "");
+    return [...l.matchAll(RE_CONFIRMED)].some((m) => !(signedIn && /all set/i.test(m[0])) && confirms(l, m));
+  });
   // Signing in has confirmations of its own ("You're all set!", /authenticate/confirm-code): never a booking.
   // They can also show on the page it leads to, so the pending booking remembers (`p.signIn`, kept across page loads).
   // Not a restaurant's page, whatever its name: /r/design-inn.
@@ -174,35 +194,48 @@
   const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
     (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.
+  // "url" is kept in `p.byUrl`, also once the page moves on: only a refusal shown since then takes it back, for good.
   function confirmed(bot, p) {
     if (onLoginPage()) {
       if (!p.signIn) { p.signIn = true; bot.save(); }
-      return null;
+      return TW.confirmedLink(p) ? "url" : null;
     }
-    if (confirmedUrl(p)) return "url";
     const now = confirmedLines(p.signIn), notes = p.notes || [];
     const count = (list, line) => list.filter((l) => l === line).length;
     const more = now.filter((l) => count(now, l) > count(notes, l));
-    return !more.length ? null : more.some((l) => !notes.includes(l)) ? "text" : "copy";
+    if (!p.byUrl && confirmedUrl(p)) p.byUrl = { at: Date.now(), href: location.href };
+    if (TW.confirmedLink(p) && !p.refused && refused()) p.byUrl = { ...p.byUrl, refused: true };
+    if (more.some((l) => !notes.includes(l))) return "text";
+    if (TW.confirmedLink(p)) return "url";
+    return more.length ? "copy" : null;
   }
 
-  // Wait for a confirmation: "confirmed" at once on a confirmation URL, else when the text holds for two looks in a row,
-  // and a "copy" for COPY_HOLD_MS (while the page changes, a note of the form can briefly be there twice). "stopped" if
+  // Wait for a confirmation. Its link once the text holds for two looks in a row, a "copy" for COPY_HOLD_MS (while the
+  // page changes, a note of the form can briefly be there twice) or a confirmation URL for URL_HOLD_MS. "stopped" if
   // `stop()` or the pending booking is gone, null if the time is up.
   async function waitConfirmed(bot, p, ms, stop = () => false) {
     let since = null;  // when the text was first seen
-    const look = () => {
+    let last = null, saved = null;
+    const look = (held = false) => {
       if (bot.pending !== p) return "stopped";
-      const now = confirmed(bot, p);
-      const sure = now === "url" || (now && since !== null && (now === "text" || Date.now() - since >= COPY_HOLD_MS));
-      since = now ? since ?? Date.now() : null;
-      return sure ? "confirmed" : stop() ? "stopped" : null;
+      const { byUrl } = p;
+      const now = last = confirmed(bot, p);
+      if (p.byUrl !== byUrl) saved = bot.save();  // the next page load goes on from it
+      if (now === "url" && (held || Date.now() - p.byUrl.at >= URL_HOLD_MS)) return p.byUrl.href;
+      const text = now && now !== "url";
+      const sure = text && since !== null && (now === "text" || Date.now() - since >= COPY_HOLD_MS);
+      since = text ? since ?? Date.now() : null;
+      return sure ? location.href : stop() ? "stopped" : null;
     };
-    const result = (await TW.waitFor(look, ms)) || look();
-    if (result || since === null) return result;
-    // Only there at the end (or Chrome slowed this tab's timers): look twice here too.
-    await TW.sleep(COPY_HOLD_MS + 100);
-    return look();
+    let result = (await TW.waitFor(look, ms)) || look();
+    if (!result && last) {
+      // Only there at the end (or Chrome slowed this tab's timers): look twice here too.
+      const url = last === "url";
+      await TW.sleep((url ? URL_HOLD_MS : COPY_HOLD_MS) + 100);
+      result = look(url);
+    }
+    await saved;  // a slow one must not land after the report's own save and bring the pending booking back
+    return bot.pending === p ? result : "stopped";
   }
 
   // After the click, once the page has changed. The confirmation can render well after the URL: give it time, as a
@@ -222,8 +255,8 @@
     const result = await waitConfirmed(bot, p, reloading ? 0 : RESULT_WAIT_MS);
     await saved;  // a slow one must not land after the report's own save and bring the pending booking back
     if (bot.pending !== p) return;
-    if (result === "confirmed") return bot.booked(location.href);
     if (!result) return notConfirmed(bot, p);
+    if (result !== "stopped") return bot.booked(result);
   }
 
   // Does the booking page name the same restaurant? Its headings hold the name
@@ -841,6 +874,7 @@
     if (!bot.active) return;  // stopped (or moved to another tab) while the form loaded
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
+    p.refused = refused();  // the form's own note, so it says nothing about the result
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
     const late = chargeNotice(partySize, p.restaurants);
@@ -853,8 +887,8 @@
     // Success shows a confirmation (full page load -> routeBooking, or in-page -> detected here).
     // Report it right away: the page may move on, and the confirmation with it.
     const result = await waitConfirmed(bot, p, CONFIRM_WAIT_MS, () => location.pathname !== formPath);
-    if (result === "confirmed") return bot.booked(location.href);
     if (result === "stopped") return readResult(bot, p);
+    if (result) return bot.booked(result);
     return bot.failed("clicked Complete but still on form - needs card/checkbox/login?");
   }
 
@@ -938,8 +972,12 @@
     routeBooking(bot) {
       const p = bot.pending;
       const path = location.pathname;
-      // A page that loaded with the confirmation needs no second look: nothing of the form is left on it.
-      if (p.clicked && path !== FORM_PATH) return confirmed(bot, p) ? bot.booked(location.href) : readResult(bot, p);
+      // A page that loaded with the confirmation needs no second look: nothing of the form is left on it. Its URL alone does,
+      // also if the form is back before the hold is over.
+      if (p.clicked && (path !== FORM_PATH || TW.confirmedLink(p))) {
+        const now = confirmed(bot, p);
+        return now && now !== "url" ? bot.booked(location.href) : readResult(bot, p);
+      }
       if (path === FORM_PATH) {  // never click Complete twice for one slot
         return p.clicked ? bot.failed("still on booking form after submitting") : completeBooking(bot);
       }
