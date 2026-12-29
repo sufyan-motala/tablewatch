@@ -126,7 +126,7 @@ All in [`config.example.yaml`](config.example.yaml). Per target:
 A misspelt or unknown key (`weekday:`, `earlist:`) in `settings`, a target, its `release` or its `date_range` stops startup
 with a message naming it, instead of being ignored. So does a setting written outside `settings`, or a misspelt `settings` or
 `targets` when the real one is missing. Other top-level keys are left alone, so you can keep YAML anchors there.
-A key given twice in the same block (two `mode:` lines) also stops startup, anywhere in the file.
+A key given twice in the same block (two `mode:` lines) also stops startup, anywhere in the file; so does a second `<<` merge key in one mapping (put every merge in one `<<: [*a, *b]`).
 
 Write times with a colon, best quoted (`"19:30"`; unquoted `19:30` works too). A number without one (`17`,
 `900`) is rejected: write `"17:00"`, `"09:00"`. `party_size`, `poll_interval_seconds` and the other counts must be whole
