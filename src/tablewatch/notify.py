@@ -18,6 +18,7 @@ import time
 import urllib.error
 import urllib.parse
 import urllib.request
+from collections.abc import Callable
 from dataclasses import dataclass, field
 
 from .config import Settings
@@ -36,6 +37,7 @@ class Alert:
     tags: list[str] = field(default_factory=list)  # ntfy emoji shortcodes, e.g. "tada"
     click: str | None = None  # opened when the notification is tapped
     actions: list[tuple[str, str]] = field(default_factory=list)  # (button label, url)
+    on_sent: Callable[[], None] | None = None  # called once it reached a channel (or the log, if there is none)
 
 
 _queue: queue.Queue[tuple[Settings, Alert]] = queue.Queue()
@@ -47,6 +49,8 @@ def notify(settings: Settings, alert: Alert) -> None:
     log.info("NOTIFY [p%d] %s: %s %s", alert.priority, alert.title, alert.message, alert.click or "")
     if settings.ntfy_topic or settings.webhook_url:
         _queue.put((settings, alert))
+    elif alert.on_sent:
+        alert.on_sent()
 
 
 def flush() -> None:
@@ -58,7 +62,8 @@ def _worker() -> None:
     while True:
         settings, alert = _queue.get()
         try:
-            send(settings, alert)
+            if send(settings, alert) and alert.on_sent:
+                alert.on_sent()
         finally:
             _queue.task_done()
 
@@ -81,7 +86,9 @@ def _link(url: str) -> str:
     return re.sub(r"[<>\[\]]", lambda m: urllib.parse.quote(m[0]), url)
 
 
-def send(settings: Settings, alert: Alert) -> None:
+def send(settings: Settings, alert: Alert) -> bool:
+    """True if at least one channel took it."""
+    sent = False
     if settings.ntfy_topic:
         body = {"topic": settings.ntfy_topic, "title": alert.title, "message": alert.message,
                 "priority": alert.priority, "tags": alert.tags}
@@ -93,7 +100,7 @@ def send(settings: Settings, alert: Alert) -> None:
         headers = {"Content-Type": "application/json"}
         if settings.ntfy_token:
             headers["Authorization"] = f"Bearer {settings.ntfy_token}"
-        _post(settings.ntfy_server.rstrip("/"), json.dumps(body).encode(), headers)
+        sent = _post(settings.ntfy_server.rstrip("/"), json.dumps(body).encode(), headers)
     if settings.webhook_url:
         links = "\n".join(f"{label}: {_link(url)}" for label, url in alert.actions) or _link(alert.click or "")
 
@@ -103,7 +110,8 @@ def send(settings: Settings, alert: Alert) -> None:
         # Slack reads text; Discord reads content and allowed_mentions (none: no @everyone)
         body = json.dumps({"text": text(_slack), "content": text(_discord),
                            "allowed_mentions": {"parse": []}}).encode()
-        _post(settings.webhook_url, body, {"Content-Type": "application/json"})
+        sent = _post(settings.webhook_url, body, {"Content-Type": "application/json"}) or sent
+    return sent
 
 
 # Seconds to wait before each retry: 3 attempts in all. Runs on the worker thread; tests may zero it.
@@ -136,7 +144,7 @@ def _retryable(e: Exception) -> bool:
     return isinstance(e, (urllib.error.URLError, OSError))  # network errors, timeouts; not bad config (ValueError)
 
 
-def _post(url: str, data: bytes, headers: dict) -> None:
+def _post(url: str, data: bytes, headers: dict) -> bool:
     global failed
     attempts = len(RETRY_DELAYS) + 1
     for attempt in range(1, attempts + 1):
@@ -144,7 +152,7 @@ def _post(url: str, data: bytes, headers: dict) -> None:
             req = urllib.request.Request(url, data=data, headers={"User-Agent": USER_AGENT, **headers},
                                          method="POST")
             _opener.open(req, timeout=10).close()
-            return
+            return True
         except Exception as e:  # noqa: BLE001 - a failed notification must never break the bot
             log.warning("notification to %s failed (attempt %d/%d): %s", _redact(url), attempt, attempts,
                         _describe(e))
@@ -152,8 +160,9 @@ def _post(url: str, data: bytes, headers: dict) -> None:
                 failed += 1
                 if attempt == attempts:
                     log.warning("notification to %s: giving up after %d attempts", _redact(url), attempts)
-                return
+                return False
             time.sleep(RETRY_DELAYS[attempt - 1])
+    return False
 
 
 def _describe(e: Exception) -> str:

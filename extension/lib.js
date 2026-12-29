@@ -115,10 +115,12 @@ TW.stripSuffix = (name, suffix) => {
 // retry will fix it) count as poison; anything else that fails (network, 5xx, 403 auth/config, 404, 408,
 // 429...) keeps the event and stops, to retry next flush. A poison event is dropped with a warning (else
 // it would block everything behind it), except "booked": that one stays queued (it keeps the withoutBooked
-// guard against a double booking) and is skipped for the rest of this flush, loudly. Only one flush runs
+// guard against a double booking) and is skipped for the rest of this flush, loudly. So is a "booked" the
+// server couldn't save (507: disk full, ...), until it can. Only one flush runs
 // at a time: a concurrent call joins the running one, which re-reads the queue each step, so it also
 // sends anything queued meanwhile.
 TW.POISON_STATUS = new Set([400, 413]);
+TW.UNSAVED_STATUS = 507;
 TW.flushQueue = function (ctx) {
   if (ctx.flushing) return ctx.flushing;
   // Without a send to wait for, `finally` below would run before `ctx.flushing` is assigned, leaving it set
@@ -132,7 +134,8 @@ TW.flushQueue = function (ctx) {
         const ev = ctx.queue().find((e) => !held.has(e));
         if (!ev) return;
         const r = await ctx.send(ev);
-        if (!r.ok && !TW.POISON_STATUS.has(r.status)) return;
+        const unsaved = ev.type === "booked" && r.status === TW.UNSAVED_STATUS;
+        if (!r.ok && !unsaved && !TW.POISON_STATUS.has(r.status)) return;
         if (!r.ok && ev.type === "booked") {
           warn(`server rejected a "booked" event (HTTP ${r.status}); keeping it queued:`, ev);
           held.add(ev);

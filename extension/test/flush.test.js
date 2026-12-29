@@ -33,9 +33,9 @@ test("403 (auth/config) and retryable 4xx keep the event queued", async () => {
   }
 });
 
-test("a rejected booked event is never dropped (warned, skipped, later events still go out)", async () => {
+for (const status of [400, 507]) test(`a booked event refused with ${status} is never dropped (warned, skipped, later events still go out)`, async () => {
   const sent = [];
-  const { st, ctx } = mk([{ id: 1, type: "booked", target: "t" }, { id: 2 }], async (ev) => { sent.push(ev.id); return ev.id === 1 ? { ok: false, status: 400 } : { ok: true }; });
+  const { st, ctx } = mk([{ id: 1, type: "booked", target: "t" }, { id: 2 }], async (ev) => { sent.push(ev.id); return ev.id === 1 ? { ok: false, status } : { ok: true }; });
   let warned = 0; ctx.warn = () => warned++;
   await TW.flushQueue(ctx);
   assert.deepStrictEqual(sent, [1, 2]);

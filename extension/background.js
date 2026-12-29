@@ -108,18 +108,21 @@ async function unknownOutcome({ pending: p }, why) {
 }
 let flushing = null;
 const POISON_STATUS = new Set([400, 413]);  // as TW.POISON_STATUS: malformed/too big, no retry fixes it
+const UNSAVED_STATUS = 507;  // as TW.UNSAVED_STATUS: the server couldn't save a "booked" (disk full, ...)
 function flushOwed() {
   flushing = flushing || (async () => {
     // Like TW.flushQueue: any other failure (server down or refusing) stops here, to retry later. A 400/413
     // drops the event (else it would block everything behind it, and hold its target forever), except
-    // "booked": that one is never dropped; it stays queued (holding its target) and is skipped this flush.
+    // "booked": that one is never dropped; it stays queued (holding its target) and is skipped this flush,
+    // also when the server couldn't save it (507).
     const skip = new Set();
     for (let ev; (ev = (await update("owed", (l) => l)).find((e) => !skip.has(JSON.stringify(e)))); ) {
       const sent = JSON.stringify(ev);
       try {
         await server("/event", ev);
       } catch (e) {
-        if (!POISON_STATUS.has(e.status)) throw e;
+        const unsaved = ev.type === "booked" && e.status === UNSAVED_STATUS;
+        if (!unsaved && !POISON_STATUS.has(e.status)) throw e;
         if (ev.type === "booked") {
           console.warn(`[tablewatch] server rejected a "booked" event (HTTP ${e.status}); keeping it queued:`, ev);
           skip.add(sent);

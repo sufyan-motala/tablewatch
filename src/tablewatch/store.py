@@ -1,10 +1,17 @@
-"""Tiny JSON ledger of completed bookings so we never double-book a target."""
+"""Tiny JSON files: the ledger of completed bookings, so we never double-book a target, and the alerts about
+bookings that haven't been sent yet."""
 from __future__ import annotations
 
 import json
+import logging
 import os
+import threading
 from datetime import datetime
 from pathlib import Path
+
+from .notify import Alert
+
+log = logging.getLogger(__name__)
 
 
 class LedgerError(ValueError):
@@ -28,10 +35,19 @@ def _load(path: Path) -> dict:
     return data
 
 
+def _write(path: Path, data: dict) -> None:
+    """Replace the file in one step: killed halfway, the old one is still whole."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    tmp = path.with_suffix(".tmp")
+    tmp.write_text(json.dumps(data, indent=2))
+    tmp.replace(path)
+
+
 class BookedStore:
     def __init__(self, path: Path):
         self.path = path
         self.data: dict = _load(path)
+        self.unsaved = False  # the last write failed: `data` has a booking the file doesn't
 
     def slot(self, name: str) -> str:
         """The booked slot as recorded, or "?" for a hand-edited entry without one."""
@@ -57,7 +73,53 @@ class BookedStore:
 
     def add(self, name: str, when: datetime) -> None:
         self.data[name] = {"slot": when.isoformat(), "booked_at": datetime.now().isoformat()}
-        self.path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = self.path.with_suffix(".tmp")
-        tmp.write_text(json.dumps(self.data, indent=2))
-        tmp.replace(self.path)
+        self.save()
+
+    def save(self) -> None:
+        self.unsaved = True
+        _write(self.path, self.data)
+        self.unsaved = False
+
+
+class AlertStore:
+    """Alerts that must reach the user even if the server is killed before they're sent: the browser reports a
+    booking once, so nothing else would bring them back. Kept from before the event is answered until sent."""
+
+    def __init__(self, path: Path):
+        self.path = path
+        self.lock = threading.Lock()  # sent() runs on the notify thread
+        try:
+            self.data: dict = _load(path)
+        except LedgerError as e:  # not worth refusing to start for
+            log.warning("ignoring unsent alerts: %s", e)
+            self.data = {}
+
+    def add(self, key: str, alert: Alert) -> None:
+        with self.lock:
+            self.data[key] = {"title": alert.title, "message": alert.message, "priority": alert.priority,
+                              "tags": alert.tags}
+            self._save()
+        alert.on_sent = lambda: self.sent(key)
+
+    def sent(self, key: str) -> None:
+        with self.lock:
+            if self.data.pop(key, None) is not None:
+                self._save()
+
+    def unsent(self) -> list[Alert]:
+        with self.lock:
+            entries = list(self.data.items())
+        alerts = []
+        for key, a in entries:
+            try:
+                alerts.append(Alert(str(a["title"]), str(a["message"]), int(a["priority"]), list(a["tags"]),
+                                    on_sent=lambda key=key: self.sent(key)))
+            except (KeyError, TypeError, ValueError):
+                log.warning("ignoring a malformed alert in %s", self.path)
+        return alerts
+
+    def _save(self) -> None:
+        try:
+            _write(self.path, self.data)
+        except OSError as e:  # the alert is still sent, unless the server is killed first
+            log.warning("writing %s failed: %s", self.path, e)
