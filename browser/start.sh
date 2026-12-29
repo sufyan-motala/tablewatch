@@ -9,10 +9,13 @@ Xvfb :99 -screen 0 1280x900x24 -nolisten tcp &
 socat TCP-LISTEN:8765,bind=127.0.0.1,fork,reuseaddr TCP:server:8765 &
 sleep 1
 openbox &
-x11vnc -display :99 -forever -shared -nopw -localhost -quiet -rfbport 5900 &
+# No TCP port, only a Unix socket: x11vnc's own port accepts WebSockets from any Origin, so a page in Chromium
+# here could skip noVNC's check below. Both ports must be 0: with only -rfbport 0 it still listens on [::]:5900.
+# (-localhost would refuse the socket's clients; the socket file is only writable by this user.)
+x11vnc -display :99 -forever -shared -nopw -quiet -rfbport 0 -rfbportv6 0 -unixsock /tmp/x11vnc.sock &
 # VNC has no password, so only noVNC's own page on localhost may connect (local_origin.py), and no other page
 # may show it in a frame (novnc_proxy.py, which runs websockify).
-python3 /opt/tablewatch/novnc_proxy.py --web /usr/share/novnc --auth-plugin local_origin.LocalSameOrigin 6080 localhost:5900 &
+python3 /opt/tablewatch/novnc_proxy.py --web /usr/share/novnc --auth-plugin local_origin.LocalSameOrigin --unix-target=/tmp/x11vnc.sock 6080 &
 
 while true; do
     rm -f /profile/Singleton*  # stale locks from an unclean stop

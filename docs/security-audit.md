@@ -49,6 +49,10 @@ must be added there as well as to `_tab_event`.
   (403) any connection whose `Origin` isn't the noVNC page's own, or whose `Host` isn't localhost (DNS
   rebinding). There's still no password: programs running on the same machine can connect.
   Tests: `tests/test_browser_origin.py`.
+- **x11vnc's own port.** x11vnc also accepts WebSockets on its VNC port, from any `Origin`, so a page open in
+  the container's Chromium could skip the check above by connecting to `ws://127.0.0.1:5900` (never published
+  to the host). x11vnc now listens only on a Unix socket, which web pages can't open.
+  Tests: `tests/test_browser_origin.py`.
 - **noVNC page in a frame.** A foreign page could show the noVNC page in a frame: it couldn't read it, but could
   try to trick the user into clicking in it. `browser/novnc_proxy.py` runs websockify with
   `X-Frame-Options: DENY` and `Content-Security-Policy: frame-ancestors 'none'` on every response, so it can't
