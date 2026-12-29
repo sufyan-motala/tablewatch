@@ -132,3 +132,13 @@ def test_start_script_uses_the_checks():
     assert "--auth-plugin local_origin.LocalSameOrigin" in command.group()
     # The script's own directory is on sys.path, so the plugin has to sit next to it.
     assert f"COPY local_origin.py novnc_proxy.py {command.group(1)}/" in (BROWSER / "Dockerfile").read_text()
+
+
+def test_x11vnc_has_no_tcp_port():
+    """x11vnc's port takes WebSockets from any Origin, so only a Unix socket keeps pages in Chromium out."""
+    lines = (BROWSER / "start.sh").read_text().splitlines()
+    x11vnc = next(line for line in lines if line.startswith("x11vnc ")).split()
+    proxy = next(line for line in lines if "novnc_proxy.py --web" in line).split()
+    assert x11vnc[x11vnc.index("-rfbport") + 1] == "0"
+    assert x11vnc[x11vnc.index("-rfbportv6") + 1] == "0"  # otherwise it still listens on [::]:5900
+    assert f"--unix-target={x11vnc[x11vnc.index('-unixsock') + 1]}" in proxy
