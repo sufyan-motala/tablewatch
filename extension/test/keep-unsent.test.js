@@ -266,3 +266,29 @@ test("tests never reach the network beyond stubbed loopback", async () => {
   await w.runTimers();
   for (const u of w.log.fetches) assert.match(u, /^http:\/\/127\.0\.0\.1:8765\//);
 });
+
+test("an owed booked the server couldn't save (507) stays queued, holds its target, and doesn't block the rest", async () => {
+  let full = true;
+  const got = [];
+  const checks = [{ target: "foo" }, { target: "baz" }];
+  const w = makeWorld({
+    storage: { owed: [{ type: "booked", target: "foo", slot: "s", late: true },
+                      { type: "failed", unknown: true, target: "bar", slot: "s", late: true }] },
+    tabs: [{ id: 5, url: `${SITE}/` }],
+    server: (path, body) => {
+      if (path === "/plan") return { checks };
+      if (body.type === "booked" && full) throw Object.assign(new Error("507"), { status: 507 });
+      got.push(body.target);
+      return { ok: true };
+    },
+  });
+  await w.ready();
+  const plan = await w.send({ op: "api", path: "/plan" }, 5);
+  assert.deepEqual(plan.data.checks, [{ target: "baz" }]);
+  assert.deepEqual(got, ["bar"]);
+  assert.deepEqual(w.store.owed.map((e) => e.target), ["foo"]);
+  full = false;
+  await w.alarm();
+  assert.deepEqual(got, ["bar", "foo"]);
+  assert.deepEqual(w.store.owed, []);
+});

@@ -189,7 +189,7 @@ to it).
 | ------------------------------------------- | ---------------------------------------------------------------------------- | ---------- |
 | 🍴 **Opening at …** (`book`)                | an acceptable slot appeared; booking it now (or not, in the hour after a "Book manually" alert: book it yourself) | high (**urgent** if not booking it) |
 | 🎉 **Booked …!**                            | booking confirmed; the target is no longer watched                           | high       |
-| 🎉 **Booked …!** (urgent variant)          | the booking went through but `booked.json` couldn't be written; the alert says so. Fix the data directory or remove the target, or a restart could book it again | **urgent** |
+| 🎉 **Booked …!** (urgent variant)          | the booking went through but `booked.json` couldn't be written; the alert says so. Fix the data directory or remove the target, or a restart could book it again. The extension keeps the booking and resends it each round until it's saved | **urgent** |
 | ⚠️ **Check your reservations**              | the booking button was pressed but the outcome is unclear (no confirmation, odd, broken or busy page, tab closed, browser restarted); it may be booked, and the target isn't checked for the rest of the hour | **urgent** |
 | ⚠️ **Book … manually!**                     | a slot is open but booking failed before the booking button was pressed (checkbox, seating, slot taken, ...)          | **urgent** |
 | 🚨 **Table open at …** (`alert`)            | an acceptable slot appeared                                                  | **urgent** |
@@ -215,6 +215,8 @@ alerted, and that target isn't checked until it's in (for at most an hour; after
 of that hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends
 them, also across browser restarts, stale recovery and Start (Stop keeps only the `booked` ones); a 400/413
 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
+The server keeps **Booked** and **Check your reservations** alerts in `data/alerts.json` until they are sent, and
+sends what's left there when it starts. After a crash one may arrive twice.
 
 ## Use it from Hermes
 

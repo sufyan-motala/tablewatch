@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from .config import Config, Release, Target
 from . import sites
 from .notify import DEFAULT, HIGH, LOW, URGENT, Alert, notify
-from .store import BookedStore
+from .store import AlertStore, BookedStore
 
 log = logging.getLogger("tablewatch")
 blog = logging.getLogger("tablewatch.browser")  # what the extension reports
@@ -220,6 +220,7 @@ class EventHandler:
 
     def __init__(self, cfg: Config, booked: BookedStore):
         self.cfg, self.booked = cfg, booked
+        self.unsent = AlertStore(booked.path.with_name("alerts.json"))
         self.stale_after = stale_after(cfg)
         self.lock = threading.Lock()
         self._tl = threading.local()  # alerts queued while the lock is held, sent after it's released
@@ -242,10 +243,21 @@ class EventHandler:
         self.activity: dict[str, dict] = {t.name: {"last_poll": None, "last_error": None}
                                           for t in cfg.targets}
 
-    def _alert(self, title: str, message: str, priority: int, tag: str, **kw) -> None:
-        """Queue an alert. It is sent by `_LockedAlerts.__exit__` once `self.lock` is released, so a slow or
-        blocked notifier can never hold up /status or the next event."""
+    def resend_alerts(self) -> None:
+        """At startup: the alerts about bookings that the last run didn't get to send."""
+        for alert in self.unsent.unsent():
+            notify(self.cfg.settings, alert)
+
+    def _alert(self, title: str, message: str, priority: int, tag: str, keep: str | None = None, **kw) -> None:
+        """Queue an alert. `keep`: a key to store it under until it's sent, so a crash can't lose it.
+        It is sent by `_LockedAlerts.__exit__` once `self.lock` is released, so a slow or blocked notifier can
+        never hold up /status or the next event."""
         alert = Alert(title, message, priority, [tag], **kw)
+        if keep:
+            self.unsent.add(keep, alert)
+        self._queue(alert)
+
+    def _queue(self, alert: Alert) -> None:
         outbox = getattr(self._tl, "outbox", None)
         if outbox is None:
             notify(self.cfg.settings, alert)  # not under the lock: send now
@@ -368,7 +380,7 @@ class EventHandler:
                 self._alert_once(f"unknown {ev.get('clicked_at')}", name, slot, f"Check your reservations: {name}",
                                  f"{_fmt(slot)}: the booking button was pressed, but {msg}. It may be booked - "
                                  "check before booking it yourself; if it is, remove the target now (it's watched again within an hour).",
-                                 URGENT, "warning")
+                                 URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}")
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
                 # The hold itself is in the extension (background.js, `manual`), and only book mode has one.
@@ -388,19 +400,30 @@ class EventHandler:
                         when = datetime.fromisoformat(slot)
                     except ValueError:  # still record it: the ledger is what stops a double booking
                         when = datetime.now()
-                    unsaved = ""
+                    t = self._target(name)
+                    terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
+                    alert = Alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
+                                  f"Check your email for the confirmation.{terms}",
+                                  HIGH, ["tada"])  # no click URL: ntfy topics may be public
+                    # Before the ledger: killed after it, a resent "booked" is a repeat and alerts nobody.
+                    self.unsent.add(f"booked {name} {slot}", alert)
                     try:
                         self.booked.add(name, when)  # no URL: it can carry a booking token
                     except OSError as e:  # the booking is real: still tell the user, and that it isn't saved
                         log.error("BOOKED %s but writing %s failed: %s", name, self.booked.path, e)
-                        unsaved = (f"\nCouldn't save it to {self.booked.path.name} ({e.strerror or e}): after a "
-                                   f"restart tablewatch could book {name} again. Remove the target or fix the data "
-                                   "directory now.")
-                    t = self._target(name)
-                    terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
-                    self._alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
-                                f"Check your email for the confirmation.{terms}{unsaved}",
-                                URGENT if unsaved else HIGH, "tada")  # no click URL: ntfy topics may be public
+                        alert.priority = URGENT
+                        alert.message += (f"\nCouldn't save it to {self.booked.path.name} ({e.strerror or e}): after a "
+                                          f"restart tablewatch could book {name} again. Remove the target or fix "
+                                          "the data directory now.")
+                    self._queue(alert)
+                elif self.booked.unsaved:  # resent because of that: the disk may have room again
+                    try:
+                        self.booked.save()
+                        log.info("%s saved after all", self.booked.path)
+                    except OSError as e:
+                        log.error("writing %s still fails: %s", self.booked.path, e)
+                if self.booked.unsaved:  # the extension keeps the event (see do_POST), and the target out of every plan
+                    return {"ok": True, "booked": True, "saved": False}
             case "blocked":
                 blog.warning("%s busy page - browser backing off 5 min", sites.label(ev.get("site"), "site"))
                 if _time.time() - self.last_blocked_alert > BLOCKED_ALERT_EVERY:
@@ -676,7 +699,9 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
                 return self._send(400, {"error": "bad json"})
             if not isinstance(ev, dict):
                 return self._send(400, {"error": "event must be a JSON object"})
-            self._send(200, events.handle(ev))
+            result = events.handle(ev)
+            # 507: the extension keeps a "booked" queued and resends it, also after a restart.
+            self._send(507 if result.get("saved") is False else 200, result)
 
         def log_message(self, fmt, *args):  # access log only at DEBUG
             log.debug(fmt, *args)
@@ -714,6 +739,7 @@ def _log_startup(cfg: Config, booked: BookedStore, host: str, port: int) -> None
 
 def serve(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> None:
     httpd, events = make_server(cfg, host, port)
+    events.resend_alerts()
 
     def watchdog():
         while True:
