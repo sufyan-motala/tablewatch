@@ -295,3 +295,15 @@ test("a confirmation next to conditional wording on the same line, or repeating 
     assert.ok(t.bot.outcome.booked, after);
   }
 });
+
+test("book mode: a charge notice seen only on the first read (gone before the click) still blocks Complete", async () => {
+  const t = setup();
+  const note = t.window.document.createElement("p");
+  note.textContent = "Your card will be charged $95 per person.";
+  t.window.document.body.append(note);
+  t.bot.event = async (e) => { t.bot.events.push(e); if (e.type === "booking_page") note.remove(); };
+  await t.run();
+  assert.match(t.bot.events.find((e) => e.type === "booking_page").charge, /charged \$95/);
+  assert.equal(t.bot.completeClicks, 0);
+  assert.match(t.bot.outcome.failed, /may charge you now/);
+});

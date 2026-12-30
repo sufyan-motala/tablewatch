@@ -494,3 +494,14 @@ test("the same with Stop as the click is taken back: not clicked, nothing held, 
   assert.deepEqual(s.world.store.inflight, []);
   assert.deepEqual(s.server.events.filter((e) => e.type === "failed"), []);
 });
+
+test("a 'booked' still waiting to reach the server keeps its target out of the round", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const st = s.world.store.bot.st;
+  delete st.pending;
+  st.unsent = [{ type: "booked", target: "t", slot: "2099-01-02T19:30", href: `${DETAILS}?x=1` }];
+  s.server.down = true;  // takes no events, but answers /plan with "t" still in it
+  const page = s.open("signed-in.html", `${ORIGIN}/?tablewatch=resume`);
+  await until(() => page.navigations.length, "the first restaurant of the round");
+  assert.equal(page.navigations[0], `${ORIGIN}/r/u`);
+});
