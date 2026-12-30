@@ -302,9 +302,19 @@ async function handle(msg, sender) {
 }
 
 // Tab ids are reused after a browser restart.
+const RESTARTED = "the browser restarted before the confirmation showed";
 chrome.runtime.onStartup.addListener(() => {
-  orphan(() => true, "the browser restarted before the confirmation showed").catch(console.error);
+  orphan(() => true, RESTARTED).catch(console.error);
 });
+// Chromium doesn't fire onStartup for a --load-extension extension (browser/start.sh), so also look on every
+// worker start for clicks whose tab is gone.
+(async () => {
+  const gone = [];
+  for (const e of await update("inflight", (l) => l)) {
+    if (!e.orphan && !(await chrome.tabs.get(e.tabId).catch(() => null))) gone.push(e.tabId);
+  }
+  if (gone.length) await orphan((e) => gone.includes(e.tabId), RESTARTED);
+})().catch(console.error);
 chrome.tabs.onRemoved.addListener(async (tabId) => {
   await orphan((e) => e.tabId === tabId, "the tab was closed before the confirmation showed");
   const bot = await getBot();
