@@ -410,7 +410,10 @@ class EventHandler:
                 # The extension books nothing for the target for an hour after an alert, not after a repeat.
                 return {"ok": True, "booked": self.booked.has(name), "alerted": alerted}
             case "booked":
-                blog.info("%s: BOOKED", at)  # no URL: it can carry a booking token
+                # `unverified`: the only sign was text that may not be a confirmation. Recorded all the same, so the
+                # target is never booked twice; only what the user is told differs.
+                unverified = bool(ev.get("unverified"))
+                blog.info("%s: BOOKED%s", at, " (UNVERIFIED)" if unverified else "")  # no URL: it can carry a token
                 if slot:
                     self.unsent.mark_booked(f"unknown {name} {slot}")
                 if not self.booked.has(name):
@@ -420,13 +423,21 @@ class EventHandler:
                         when = datetime.now()
                     t = self._target(name)
                     terms = f"\nRestaurant terms you agreed to: {ev['terms']}" if ev.get("terms") else ""
-                    alert = Alert(f"Booked {name}!", f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}. "
-                                  f"Check your email for the confirmation.{terms}",
-                                  HIGH, ["tada"])  # no click URL: ntfy topics may be public
+                    who = f"{_fmt(slot)}{f' for {t.party_size}' if t else ''}"
+                    if unverified:
+                        alert = Alert(f"Check your reservations: {name}",
+                                      f"{who}: the booking button was pressed, but the only sign of a confirmation was "
+                                      "text on a restaurant page, which may be a review. You may NOT have a table: "
+                                      "check your reservations or email. tablewatch won't try this target again; if "
+                                      f"there is no booking, delete it from {self.booked.path.name} and restart.{terms}",
+                                      URGENT, ["warning"])
+                    else:
+                        alert = Alert(f"Booked {name}!", f"{who}. Check your email for the confirmation.{terms}",
+                                      HIGH, ["tada"])  # no click URL: ntfy topics may be public
                     # Before the ledger: killed after it, a resent "booked" is a repeat and alerts nobody.
                     self.unsent.add(f"booked {name} {slot}", alert)
                     try:
-                        self.booked.add(name, when)  # no URL: it can carry a booking token
+                        self.booked.add(name, when, unverified)  # no URL: it can carry a booking token
                     except OSError as e:  # the booking is real: still tell the user, and that it isn't saved
                         log.error("BOOKED %s but writing %s failed: %s", name, self.booked.path, e)
                         alert.priority = URGENT

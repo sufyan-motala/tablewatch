@@ -103,7 +103,7 @@ Then add the site to `extension/manifest.json`, as its own content-script entry:
 | `bot.skip()` | drop the slot quietly (e.g. the booking page is for a different restaurant); it goes behind the date's other acceptable ones for up to an hour |
 | `bot.signIn()` | the site wants a sign-in before the booking form: pause until the user signed in, then look again. Asked again within 24 hours, it's `bot.failed()` |
 | `bot.rehearsed()` | rehearse mode reached the final button |
-| `bot.booked(href)` | the site confirmed it: recorded, the target stops being watched |
+| `bot.booked(href)` | the site confirmed it: recorded, the target stops being watched. Set `bot.pending.unverified` first if the sign could be something else: still recorded, but the user is told to check |
 
 ## Rules every adapter must keep
 

@@ -73,8 +73,10 @@ class BookedStore:
                               "make the data directory writable by it (Docker: set TABLEWATCH_UID/TABLEWATCH_GID "
                               "in .env to `id -u`/`id -g`, or chown the data directory)") from None
 
-    def add(self, name: str, when: datetime) -> None:
+    def add(self, name: str, when: datetime, unverified: bool = False) -> None:
         self.data[name] = {"slot": when.isoformat(), "booked_at": datetime.now().isoformat()}
+        if unverified:  # shown in /status, so nothing passes it on as a sure booking
+            self.data[name]["unverified"] = True
         self.save()
 
     def save(self) -> None:
