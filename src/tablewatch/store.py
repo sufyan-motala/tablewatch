@@ -90,7 +90,7 @@ class BookedStore:
 # is kept across restarts, but a start always leaves the last wait: the network may not be up yet.
 RESEND_AFTER = (1, 5, 15, 60, 240)
 
-ALSO_BOOKED = "A booking for this slot was also reported - check you don't have two."
+ALSO_BOOKED = "A booking for this target was also reported - check you don't have two."
 
 
 def fmt_time(ts: float, tz: tzinfo) -> str:
@@ -127,10 +127,10 @@ class AlertStore:
         self._track(key, alert)
 
     def mark_booked(self, prefix: str) -> None:
-        """A booking was reported for the slot of these alerts (`prefix`: their key without its last word). They
-        may be about another click on it, so they are still sent, with ALSO_BOOKED added."""
+        """A booking was reported for the target of these alerts (`prefix`: their key without its last two words,
+        slot and click). They may be about another click, on any slot, so they are still sent, with ALSO_BOOKED added."""
         with self.lock:
-            entries = [a for k, a in self.data.items() if k.rpartition(" ")[0] == prefix and isinstance(a, dict)]
+            entries = [a for k, a in self.data.items() if k.rsplit(" ", 2)[0] == prefix and isinstance(a, dict)]
             for a in entries:
                 a["also_booked"] = True
             if entries:

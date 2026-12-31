@@ -248,17 +248,10 @@ class EventHandler:
         for alert in self.unsent.unsent():
             notify(self.cfg.settings, alert)
 
-    def _booked_at(self, name: str, slot: str) -> bool:
-        """The ledger has a booking of the target at this very slot."""
-        try:
-            return self.booked.slot(name) == datetime.fromisoformat(slot).isoformat()
-        except ValueError:
-            return False
-
     def _alert(self, title: str, message: str, priority: int, tag: str, keep: str | None = None,
                also_booked: bool = False, **kw) -> None:
         """Queue an alert. `keep`: a key to store it under until it's sent, so a crash can't lose it.
-        `also_booked`: a booking for its slot was already reported (only with `keep`).
+        `also_booked`: a booking for its target was already reported (only with `keep`).
         It is sent by `_LockedAlerts.__exit__` once `self.lock` is released, so a slow or blocked notifier can
         never hold up /status or the next event."""
         alert = Alert(title, message, priority, [tag], **kw)
@@ -396,7 +389,7 @@ class EventHandler:
                                  "check before booking it yourself; if it is, remove the target now "
                                  f"(it may be watched again {again}).",
                                  URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}",
-                                 also_booked=self._booked_at(name, slot))
+                                 also_booked=self.booked.has(name))
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
                 # The hold itself is in the extension (background.js, `manual`), and only book mode has one.
@@ -414,8 +407,7 @@ class EventHandler:
                 # target is never booked twice; only what the user is told differs.
                 unverified = bool(ev.get("unverified"))
                 blog.info("%s: BOOKED%s", at, " (UNVERIFIED)" if unverified else "")  # no URL: it can carry a token
-                if slot:
-                    self.unsent.mark_booked(f"unknown {name} {slot}")
+                self.unsent.mark_booked(f"unknown {name}")
                 if not self.booked.has(name):
                     try:
                         when = datetime.fromisoformat(slot)
