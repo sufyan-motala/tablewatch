@@ -248,13 +248,22 @@ class EventHandler:
         for alert in self.unsent.unsent():
             notify(self.cfg.settings, alert)
 
-    def _alert(self, title: str, message: str, priority: int, tag: str, keep: str | None = None, **kw) -> None:
+    def _booked_at(self, name: str, slot: str) -> bool:
+        """The ledger has a booking of the target at this very slot."""
+        try:
+            return self.booked.slot(name) == datetime.fromisoformat(slot).isoformat()
+        except ValueError:
+            return False
+
+    def _alert(self, title: str, message: str, priority: int, tag: str, keep: str | None = None,
+               also_booked: bool = False, **kw) -> None:
         """Queue an alert. `keep`: a key to store it under until it's sent, so a crash can't lose it.
+        `also_booked`: a booking for its slot was already reported (only with `keep`).
         It is sent by `_LockedAlerts.__exit__` once `self.lock` is released, so a slow or blocked notifier can
         never hold up /status or the next event."""
         alert = Alert(title, message, priority, [tag], **kw)
         if keep:
-            self.unsent.add(keep, alert)
+            self.unsent.add(keep, alert, also_booked)
         self._queue(alert)
 
     def _queue(self, alert: Alert) -> None:
@@ -386,7 +395,8 @@ class EventHandler:
                                  f"{_fmt(slot)}: the booking button was pressed, but {msg}. It may be booked - "
                                  "check before booking it yourself; if it is, remove the target now "
                                  f"(it may be watched again {again}).",
-                                 URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}")
+                                 URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}",
+                                 also_booked=self._booked_at(name, slot))
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
                 # The hold itself is in the extension (background.js, `manual`), and only book mode has one.
@@ -401,6 +411,8 @@ class EventHandler:
                 return {"ok": True, "booked": self.booked.has(name), "alerted": alerted}
             case "booked":
                 blog.info("%s: BOOKED", at)  # no URL: it can carry a booking token
+                if slot:
+                    self.unsent.mark_booked(f"unknown {name} {slot}")
                 if not self.booked.has(name):
                     try:
                         when = datetime.fromisoformat(slot)
@@ -412,8 +424,7 @@ class EventHandler:
                                   f"Check your email for the confirmation.{terms}",
                                   HIGH, ["tada"])  # no click URL: ntfy topics may be public
                     # Before the ledger: killed after it, a resent "booked" is a repeat and alerts nobody.
-                    # It answers an unsent "Check your reservations" for the slot, which would contradict it.
-                    self.unsent.add(f"booked {name} {slot}", alert, replaces=f"unknown {name} {slot}" if slot else None)
+                    self.unsent.add(f"booked {name} {slot}", alert)
                     try:
                         self.booked.add(name, when)  # no URL: it can carry a booking token
                     except OSError as e:  # the booking is real: still tell the user, and that it isn't saved

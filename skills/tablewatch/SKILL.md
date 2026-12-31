@@ -61,6 +61,7 @@ and `stopped`. Report it in plain words:
 - A "Check your reservations" alert: the booking button was pressed but the outcome is unknown. They must
   check their reservations or email before booking by hand; if it's booked, remove the target now (the
   alert says from when it may be watched again). An alert that starts with "Delayed" was sent late: go by the time in it.
+  If it says a booking for the slot was also reported, they may have two tables: they must check, and cancel one if so.
 - A "Book … manually!" alert: a slot is open but tablewatch couldn't book it (the button was not pressed).
   The user can book it from the link. In `book` mode nothing is booked for that target, on any date, for an
   hour after the alert (a slot that opens meanwhile gets an "Opening" alert only); then tablewatch goes on with its other slots. If the user books by hand, remove the target

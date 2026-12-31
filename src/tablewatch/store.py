@@ -88,6 +88,8 @@ class BookedStore:
 # is kept across restarts, but a start always leaves the last wait: the network may not be up yet.
 RESEND_AFTER = (1, 5, 15, 60, 240)
 
+ALSO_BOOKED = "A booking for this slot was also reported - check you don't have two."
+
 
 def fmt_time(ts: float, tz: tzinfo) -> str:
     return datetime.fromtimestamp(ts, tz).strftime("%a %b %d %I:%M %p")
@@ -105,7 +107,6 @@ class AlertStore:
     def __init__(self, path: Path, tz: tzinfo):
         self.path, self.tz = path, tz
         self.lock = threading.Lock()  # sent() and failed() run on the notify thread
-        self.replaced: set[str] = set()  # keys dropped by add(replaces=...); one may still be in the send queue
         self.waiting: dict[str, tuple[float, Alert]] = {}  # key -> (when to try again, the alert)
         try:
             self.data: dict = _load(path)
@@ -113,27 +114,35 @@ class AlertStore:
             log.warning("ignoring unsent alerts: %s", e)
             self.data = {}
 
-    def add(self, key: str, alert: Alert, replaces: str | None = None) -> None:
-        """`replaces`: a key without its last word. The unsent alert it matches is dropped, in the same write. If
-        it matches several, none is: only one of them is answered by the new alert, and it isn't known which."""
+    def add(self, key: str, alert: Alert, also_booked: bool = False) -> None:
+        """`also_booked`: see mark_booked()."""
         with self.lock:
-            old = [k for k in self.data if k.rpartition(" ")[0] == replaces] if replaces else []
-            if len(old) == 1:
-                del self.data[old[0]]
-                self.waiting.pop(old[0], None)
-                self.replaced.add(old[0])
-            self.replaced.discard(key)
-            before = self.data.get(key)  # reported again after a restart: keep its time and count
+            before = self.data.get(key)  # reported again after a restart: keep its time, count and mark
             self.data[key] = {"created": time.time(), "tries": 0, **(before if isinstance(before, dict) else {}),
                               "title": alert.title, "message": alert.message, "priority": alert.priority,
-                              "tags": alert.tags}
+                              "tags": alert.tags} | ({"also_booked": True} if also_booked else {})
             self._save()
         self._track(key, alert)
 
+    def mark_booked(self, prefix: str) -> None:
+        """A booking was reported for the slot of these alerts (`prefix`: their key without its last word). They
+        may be about another click on it, so they are still sent, with ALSO_BOOKED added."""
+        with self.lock:
+            entries = [a for k, a in self.data.items() if k.rpartition(" ")[0] == prefix and isinstance(a, dict)]
+            for a in entries:
+                a["also_booked"] = True
+            if entries:
+                self._save()
+
     def _track(self, key: str, alert: Alert) -> Alert:
         alert.on_sent, alert.on_failed = lambda: self.sent(key), lambda: self.failed(key, alert)
-        alert.obsolete = lambda: key in self.replaced
+        alert.note = lambda: self._note(key)
         return alert
+
+    def _note(self, key: str) -> str:
+        with self.lock:
+            entry = self.data.get(key)
+            return ALSO_BOOKED if isinstance(entry, dict) and entry.get("also_booked") else ""
 
     def _late(self, entry: dict, alert: Alert) -> Alert:
         """A copy to send now that says how old it is. The original stays as is, for the next try."""

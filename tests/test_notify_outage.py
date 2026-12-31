@@ -115,6 +115,8 @@ def test_the_unsaved_booking_warning_survives_the_retry(events, channel, minutes
 
 
 CHECK_TITLE = "Check your reservations"
+ALSO_BOOKED = "A booking for this slot was also reported - check you don't have two."
+OTHER_SLOT = "2099-01-06T19:00"
 
 
 def restart(events):
@@ -125,18 +127,31 @@ def restart(events):
     return again
 
 
-def test_booked_replaces_the_waiting_unknown_outcome(events, channel, minutes):
+def checks(channel):
+    return [t for t in channel.texts if CHECK_TITLE in t]
+
+
+@pytest.mark.parametrize("restarted", [False, True])
+def test_booked_keeps_an_earlier_unclear_click_on_its_slot(events, channel, minutes, restarted):
+    """The slot was clicked again after the first click's hold, and only that click is known to have booked: the
+    first may be a second booking, and its alert is all the user will hear of it."""
     events.handle(UNKNOWN)
     notify_mod.flush()
+    minutes(events, 61)
+    events.handle(BOOKED)
+    notify_mod.flush()
+    if restarted:
+        events = restart(events)  # still down
     channel.down = False
-    events.handle(BOOKED)  # the outcome turned up after all
-    minutes(events, 60)
-    restart(events)
-    assert len(channel.texts) == 1 and "Booked a!" in channel.texts[0]
-    assert unsent(events) == {}
+    minutes(events, 300)
+    [check] = checks(channel)
+    assert check.count(ALSO_BOOKED) == 1
+    [booked] = [t for t in channel.texts if "Booked a!" in t]
+    assert ALSO_BOOKED not in booked
+    assert len(channel.texts) == 2 and unsent(events) == {}
 
 
-def test_booked_replaces_an_unknown_outcome_already_in_the_send_queue(events, channel, monkeypatch):
+def test_an_unknown_outcome_already_in_the_send_queue_gets_the_note(events, channel, monkeypatch):
     channel.down, queued = False, []
     with monkeypatch.context() as m:
         m.setattr(notify_mod._queue, "put", queued.append)
@@ -145,33 +160,56 @@ def test_booked_replaces_an_unknown_outcome_already_in_the_send_queue(events, ch
     for item in queued:
         notify_mod._queue.put(item)
     notify_mod.flush()
-    assert len(channel.texts) == 1 and "Booked a!" in channel.texts[0]
+    [check] = checks(channel)
+    assert ALSO_BOOKED in check and len(channel.texts) == 2
 
 
-def test_booked_keeps_unknown_outcomes_it_does_not_answer(events, channel, minutes):
-    other_slot = UNKNOWN | {"slot": "2099-01-06T19:00"}
-    events.handle(other_slot)
+def test_an_unknown_outcome_reported_after_the_booking_gets_the_note(events, channel, minutes):
+    events.handle(BOOKED)
+    events.handle(UNKNOWN)
+    events.handle(UNKNOWN | {"slot": OTHER_SLOT})
+    notify_mod.flush()
+    events = restart(events)
+    channel.down = False
+    minutes(events, 300)
+    assert [ALSO_BOOKED in t for t in checks(channel)] == [True, False]
+
+
+def test_only_unknown_outcomes_of_the_booked_target_and_slot_get_the_note(events, channel, minutes):
+    events.handle(UNKNOWN)
+    events.handle(UNKNOWN | {"clicked_at": 2})
+    events.handle(UNKNOWN | {"slot": OTHER_SLOT})
     events.handle(UNKNOWN | {"target": "a b"})
     notify_mod.flush()
     events.handle(BOOKED)
-    # Already booked, so this one alerts nobody: the other slot's "check" is all the user will hear of it.
-    events.handle(BOOKED | {"slot": other_slot["slot"]})
     notify_mod.flush()
     channel.down = False
     minutes(events, 60)
-    assert sum(CHECK_TITLE in t for t in channel.texts) == 2
+    assert [ALSO_BOOKED in t for t in checks(channel)] == [True, True, False, False]
 
 
-def test_booked_keeps_two_unknown_clicks_on_its_slot(events, channel, minutes):
-    """It answers one of them, and nothing says which: the other may be a second booking."""
-    events.handle(UNKNOWN)
-    events.handle(UNKNOWN | {"clicked_at": 2})
-    notify_mod.flush()
+def test_a_booking_that_alerts_nobody_still_adds_the_note(events, channel, minutes):
+    """The target is already booked at another slot, so nothing else tells the user about this one."""
     events.handle(BOOKED)
+    events.handle(UNKNOWN | {"slot": OTHER_SLOT})
     notify_mod.flush()
+    events.handle(BOOKED | {"slot": OTHER_SLOT})
     channel.down = False
     minutes(events, 60)
-    assert sum(CHECK_TITLE in t for t in channel.texts) == 2
+    [check] = checks(channel)
+    assert ALSO_BOOKED in check
+
+
+def test_an_older_versions_unknown_outcome_gets_the_note(events, channel, minutes):
+    entry = {"title": "Check your reservations: a", "message": "old", "priority": 5, "tags": ["warning"]}
+    events.unsent.path.write_text(json.dumps({f"unknown a {SLOT} 1": entry, f"unknown a {SLOT} 2": "edited"}))
+    events = restart(events)
+    events.handle(BOOKED)
+    events = restart(events)
+    channel.down = False
+    minutes(events, 300)
+    [check] = checks(channel)
+    assert "old" in check and ALSO_BOOKED in check
 
 
 @EVENTS

@@ -217,9 +217,9 @@ them, also across browser restarts, stale recovery and Start (Stop keeps only th
 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
 The server keeps **Booked** and **Check your reservations** alerts in `data/alerts.json` until they are sent. If
 no channel takes one, it tries again after about 1, 5, 15, 60 and 240 more minutes. A restart tries at once and goes on
-with the waits that are left (at least the last one). A late alert says when it's from, and a **Booked** alert replaces an unsent
-**Check your reservations** for the same slot. After a crash, or if a slow channel delivered it without answering in time, one may
-arrive more than once.
+with the waits that are left (at least the last one). A late alert says when it's from. A **Check your reservations** alert
+sent after a booking was reported for the same slot says so: it may be about another click, so check you don't have two tables.
+After a crash, or if a slow channel delivered it without answering in time, one may arrive more than once.
 
 ## Use it from Hermes
 
