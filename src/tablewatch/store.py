@@ -45,6 +45,14 @@ def _write(path: Path, data: dict) -> None:
     tmp.replace(path)
 
 
+def _minute(slot: object) -> datetime | None:
+    """A slot to the minute, so one booking written two ways compares equal; None if it isn't a date and time."""
+    try:
+        return datetime.fromisoformat(str(slot)).replace(tzinfo=None, second=0, microsecond=0)
+    except ValueError:
+        return None
+
+
 class BookedStore:
     def __init__(self, path: Path):
         self.path = path
@@ -58,6 +66,26 @@ class BookedStore:
 
     def has(self, name: str) -> bool:
         return name in self.data
+
+    def another_booking(self, name: str, slot: str) -> list[tuple[str, bool]]:
+        """If `slot` is one not yet reported for this booked target: all of its (slot, unverified), that one last.
+        Else [], also when either slot can't be read, as they may then be the same booking."""
+        entry = self.data.get(name)
+        if not isinstance(entry, dict):
+            return []
+        also = entry.get("also")
+        known = [entry, *(a for a in also if isinstance(a, dict))] if isinstance(also, list) else [entry]
+        new = _minute(slot)
+        if new is None or _minute(entry.get("slot")) is None or any(_minute(b.get("slot")) == new for b in known):
+            return []
+        return [*((str(b.get("slot")), bool(b.get("unverified"))) for b in known), (new.isoformat(), False)]
+
+    def add_also(self, name: str, slot: str, unverified: bool = False) -> None:
+        """Note a further booking of a target. The first one stays the record."""
+        also = self.data[name].get("also")
+        booking = {"slot": slot, **({"unverified": True} if unverified else {})}
+        self.data[name]["also"] = [*(also if isinstance(also, list) else []), booking]
+        self.save()
 
     def check_writable(self) -> None:
         """Fail at startup, not at the first booking: add() runs after a real booking, and if it can't

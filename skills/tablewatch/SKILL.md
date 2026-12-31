@@ -57,7 +57,7 @@ and `stopped`. Report it in plain words:
   <http://localhost:6080>.
 - `stopped: true`: the user pressed Stop. Don't restart it for them.
 - A "Sign in" alert or log line (signed out, or the site asked to sign in before the booking form): they must log in to the booking site in the browser at :6080.
-- `booked` lists targets already booked; those are no longer watched. An entry with `unverified: true` may not
+- `booked` lists targets already booked; those are no longer watched. An entry with `also` (further slots reported booked for that target) means they may hold more than one table: tell them to check and cancel the extras. An entry with `unverified: true` may not
   be a real booking (its alert says "Check your reservations"): don't tell the user they have a table. They must
   check; if there is none, delete the entry from `data/booked.json` and restart (ask first).
 - A "Check your reservations" alert for a target not listed in `booked`: the booking button was pressed but the outcome is unknown. They must

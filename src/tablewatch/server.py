@@ -437,6 +437,8 @@ class EventHandler:
                                           f"restart tablewatch could book {name} again. Remove the target or fix "
                                           "the data directory now.")
                     self._queue(alert)
+                elif bookings := self.booked.another_booking(name, slot):
+                    self._on_another_booking(name, bookings, unverified, ev.get("terms"))
                 elif self.booked.unsaved:  # resent because of that: the disk may have room again
                     try:
                         self.booked.save()
@@ -463,6 +465,33 @@ class EventHandler:
                 blog.warning("unknown event type %r: %s", kind, ev)
                 return {"ok": False, "error": f"unknown event type {kind!r}"}
         return {"ok": True, "booked": self.booked.has(name)}
+
+    def _on_another_booking(self, name: str, bookings: list[tuple[str, bool]], unverified: bool,
+                            terms: str | None) -> None:
+        """A booked target was booked again at another slot: the user may hold two tables. `bookings`: see
+        BookedStore.another_booking(); `unverified` is about the last one."""
+        slot = bookings[-1][0]
+        slots = " and ".join(_fmt(s) for s, _ in bookings)
+        blog.warning("%s %s: ANOTHER BOOKING%s for a booked target", name, slot, " (UNVERIFIED)" if unverified else "")
+        two = len(bookings) == 2
+        if unverified or any(u for _, u in bookings):
+            title = f"Check your reservations: {name}"
+            message = (f"You may have {'two' if two else 'several'} tables: {slots}. At least one was seen only as "
+                       "text that may be a review, so check your reservations or email, and if "
+                       f"{'both are' if two else 'more than one is'} there, cancel {'one' if two else 'the extras'}.")
+        else:
+            title = f"{'Two' if two else 'Several'} bookings at {name}!"
+            message = (f"{slots} {'both' if two else 'all'} appear booked. Check your email and "
+                       f"cancel {'one' if two else 'all but one'}.")
+        if terms:
+            message += f"\nRestaurant terms you agreed to for {_fmt(slot)}: {terms}"
+        alert = Alert(title, message, URGENT, ["warning"])
+        self.unsent.add(f"second {name} {slot}", alert)  # before the ledger, as for the first booking
+        try:
+            self.booked.add_also(name, slot, unverified)
+        except OSError as e:  # the extension resends it (see do_POST); it's in memory, so that stays silent
+            log.error("writing %s failed: %s", self.booked.path, e)
+        self._queue(alert)
 
     def _record_activity(self, kind: str | None, name: str, ev: dict) -> None:
         """Per-target last poll and last error for /status. Unknown target names are ignored.
