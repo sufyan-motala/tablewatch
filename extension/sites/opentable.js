@@ -198,7 +198,10 @@
   // the user is told to check. Not "unclear": that target is watched again after an hour.
   const textMayBeReview = (p) => !TW.confirmedLink(p) &&
     !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
-  const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
+  // Outside /booking/ only a whole part of the path counts, as a restaurant's address can hold the word:
+  // /r/confirmation, /the-confirmation-room.
+  const RE_CONFIRMED_PATH = /\/booking\/(?:view|.*confirm)|\/(?:(?:booking|reservation)-)?confirm(?:ed|ation)?(?:\/|$)/i;
+  const confirmedUrl = (p) => RE_CONFIRMED_PATH.test(location.pathname) && !onRestaurantPage() &&
     (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.
   // "url" is kept in `p.byUrl`, also once the page moves on: only a refusal shown since then takes it back, for good.
