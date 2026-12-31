@@ -9,9 +9,10 @@ import pytest
 from tablewatch import config as config_mod
 from tablewatch import notify as notify_mod
 from tablewatch import server as server_mod
+from tablewatch import store as store_mod
 from tablewatch.config import Config, Settings, _parse_target, load_config
 from tablewatch.server import EventHandler, build_plan
-from tablewatch.store import BookedStore
+from tablewatch.store import AlertStore, BookedStore
 
 
 def _target(**kw):
@@ -649,3 +650,93 @@ def test_one_failing_send_does_not_drop_the_other_alerts(cfg, monkeypatch):
         h._alert("one", "m", 3, "x")
         h._alert("two", "m", 3, "x")
     assert got == ["one", "two"]
+
+
+def _booked_ev(slot, **kw):
+    return {"type": "booked", "target": "a", "slot": slot, **kw}
+
+
+@pytest.fixture
+def alerts(monkeypatch):
+    calls = []
+    monkeypatch.setattr(server_mod, "notify", lambda s, alert: calls.append(alert))
+    return calls
+
+
+def test_second_booking_at_another_slot_alerts_once(cfg, alerts):
+    """A's click times out, B is booked, then A's confirmation turns up: two tables, and the user must hear."""
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    a, b = "2026-07-01T19:00", "2026-07-02T20:00"
+    h.handle({"type": "failed", "unknown": True, "target": "a", "slot": a, "message": "no confirmation was seen",
+              "clicked_at": 1, "late": True})
+    h.handle(_booked_ev(b))
+    alerts.clear()
+
+    h.handle(_booked_ev(a, late=True))
+    assert len(alerts) == 1
+    assert "both appear booked" in alerts[0].message and "cancel one" in alerts[0].message
+    assert "Jul 01" in alerts[0].message and "Jul 02" in alerts[0].message
+
+    # Repeats of either slot stay silent, also after a restart.
+    h.handle(_booked_ev(a, late=True))
+    h.handle(_booked_ev(b))
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle(_booked_ev(a))
+    h.handle(_booked_ev(b))
+    assert len(alerts) == 1
+    assert h.booked.slot("a") == "2026-07-02T20:00:00"  # the first booking stays the record
+
+
+@pytest.mark.parametrize("first, second", [(True, False), (False, True), (True, True)])
+def test_second_booking_seen_only_as_page_text_is_not_called_sure(cfg, alerts, first, second):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle(_booked_ev("2026-07-01T19:00", unverified=first))
+    alerts.clear()
+    h.handle(_booked_ev("2026-07-01T20:00", unverified=second))  # same day, another time
+    assert len(alerts) == 1
+    assert "appear booked" not in alerts[0].message
+    assert "may" in alerts[0].message and "check your reservations" in alerts[0].message
+
+
+def test_second_booking_with_a_failed_save_alerts_once_and_is_saved_on_resend(cfg, alerts, monkeypatch):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle(_booked_ev("2026-07-01T19:00"))
+    alerts.clear()
+
+    def full(*a):
+        raise OSError(28, "No space left on device")
+
+    ev = _booked_ev("2026-07-02T20:00")
+    with monkeypatch.context() as m:
+        m.setattr(store_mod, "_write", full)
+        assert h.handle(ev) == {"ok": True, "booked": True, "saved": False}
+        assert h.handle(ev)["saved"] is False  # resent by the extension: still one alert
+    assert h.handle(ev) == {"ok": True, "booked": True}
+    assert len(alerts) == 1
+    assert BookedStore(cfg.settings.booked_path).data["a"]["also"] == [{"slot": "2026-07-02T20:00:00"}]
+
+
+def test_second_booking_alert_is_kept_until_sent(cfg, alerts):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle(_booked_ev("2026-07-01T19:00"))
+    h.handle(_booked_ev("2026-07-02T20:00"))
+    kept = AlertStore(cfg.settings.booked_path.with_name("alerts.json"), cfg.settings.tz).unsent()
+    assert [a.title for a in kept] == ["Booked a!", "Two bookings at a!"]
+
+
+def test_third_booking_lists_every_slot(cfg, alerts):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    for day in (1, 2, 3):
+        h.handle(_booked_ev(f"2026-07-0{day}T19:00"))
+    assert len(alerts) == 3
+    assert all(f"Jul 0{day}" in alerts[-1].message for day in (1, 2, 3))
+    assert "all appear booked" in alerts[-1].message
+
+
+@pytest.mark.parametrize("first, second", [("2026-07-01T19:00", ""), ("2026-07-01T19:00", "soon"),
+                                           ("soon", "soon"), ("2026-07-01T19:00", "2026-07-01T19:00:00")])
+def test_a_slot_that_may_be_the_same_booking_stays_silent(cfg, alerts, first, second):
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    h.handle(_booked_ev(first))
+    h.handle(_booked_ev(second))
+    assert len(alerts) == 1
