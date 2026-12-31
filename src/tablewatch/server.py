@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from .config import Config, Release, Target
 from . import sites
 from .notify import DEFAULT, HIGH, LOW, URGENT, Alert, notify
-from .store import AlertStore, BookedStore
+from .store import AlertStore, BookedStore, fmt_time
 
 log = logging.getLogger("tablewatch")
 blog = logging.getLogger("tablewatch.browser")  # what the extension reports
@@ -220,7 +220,7 @@ class EventHandler:
 
     def __init__(self, cfg: Config, booked: BookedStore):
         self.cfg, self.booked = cfg, booked
-        self.unsent = AlertStore(booked.path.with_name("alerts.json"))
+        self.unsent = AlertStore(booked.path.with_name("alerts.json"), cfg.settings.tz)
         self.stale_after = stale_after(cfg)
         self.lock = threading.Lock()
         self._tl = threading.local()  # alerts queued while the lock is held, sent after it's released
@@ -376,10 +376,16 @@ class EventHandler:
                                  click=href, actions=self._book_actions(name, slot, href))
             case "failed" if ev.get("unknown"):  # clicked, then lost sight: it may well be booked
                 blog.warning("%s: booking outcome UNKNOWN: %s", at, msg)
+                # The extension holds the target for an hour from the click (background.js, INFLIGHT_MS). As a clock
+                # time: the alert may arrive hours late.
+                now, clicked = _time.time(), ev.get("clicked_at")
+                ends = (min(now * 1000, max(0, clicked)) / 1000 if isinstance(clicked, (int, float)) else now) + 3600
+                again = f"from {fmt_time(ends, self.cfg.settings.tz)}" if ends > now else "already"
                 # Once per click, not per slot: the slot may be clicked again after the hour's hold.
                 self._alert_once(f"unknown {ev.get('clicked_at')}", name, slot, f"Check your reservations: {name}",
                                  f"{_fmt(slot)}: the booking button was pressed, but {msg}. It may be booked - "
-                                 "check before booking it yourself; if it is, remove the target now (it's watched again within an hour).",
+                                 "check before booking it yourself; if it is, remove the target now "
+                                 f"(it may be watched again {again}).",
                                  URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}")
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
@@ -406,7 +412,8 @@ class EventHandler:
                                   f"Check your email for the confirmation.{terms}",
                                   HIGH, ["tada"])  # no click URL: ntfy topics may be public
                     # Before the ledger: killed after it, a resent "booked" is a repeat and alerts nobody.
-                    self.unsent.add(f"booked {name} {slot}", alert)
+                    # It answers an unsent "Check your reservations" for the slot, which would contradict it.
+                    self.unsent.add(f"booked {name} {slot}", alert, replaces=f"unknown {name} {slot}" if slot else None)
                     try:
                         self.booked.add(name, when)  # no URL: it can carry a booking token
                     except OSError as e:  # the booking is real: still tell the user, and that it isn't saved

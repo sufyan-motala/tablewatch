@@ -7,7 +7,8 @@ import logging
 import os
 import threading
 import time
-from datetime import datetime
+from dataclasses import replace
+from datetime import datetime, tzinfo
 from pathlib import Path
 
 from .notify import Alert
@@ -83,18 +84,28 @@ class BookedStore:
 
 
 # Minutes to wait before each new try of an alert that no channel took; then not until the next start. Bounded,
-# because a slow endpoint may have delivered an alert that timed out here: every try can be a repeat.
+# because a slow endpoint may have delivered an alert that timed out here: every try can be a repeat. The count
+# is kept across restarts, but a start always leaves the last wait: the network may not be up yet.
 RESEND_AFTER = (1, 5, 15, 60, 240)
+
+
+def fmt_time(ts: float, tz: tzinfo) -> str:
+    return datetime.fromtimestamp(ts, tz).strftime("%a %b %d %I:%M %p")
+
+
+def _tries(entry: dict) -> int:
+    n = entry.get("tries")  # missing in files from older versions
+    return max(0, n) if isinstance(n, int) else 0
 
 
 class AlertStore:
     """Alerts that must reach the user even if the server is killed before they're sent: the browser reports a
     booking once, so nothing else would bring them back. Kept from before the event is answered until sent."""
 
-    def __init__(self, path: Path):
-        self.path = path
+    def __init__(self, path: Path, tz: tzinfo):
+        self.path, self.tz = path, tz
         self.lock = threading.Lock()  # sent() and failed() run on the notify thread
-        self.tries: dict[str, int] = {}  # key -> how often it was given up on
+        self.replaced: set[str] = set()  # keys dropped by add(replaces=...); one may still be in the send queue
         self.waiting: dict[str, tuple[float, Alert]] = {}  # key -> (when to try again, the alert)
         try:
             self.data: dict = _load(path)
@@ -102,16 +113,35 @@ class AlertStore:
             log.warning("ignoring unsent alerts: %s", e)
             self.data = {}
 
-    def add(self, key: str, alert: Alert) -> None:
+    def add(self, key: str, alert: Alert, replaces: str | None = None) -> None:
+        """`replaces`: a key without its last word. The unsent alert it matches is dropped, in the same write. If
+        it matches several, none is: only one of them is answered by the new alert, and it isn't known which."""
         with self.lock:
-            self.data[key] = {"title": alert.title, "message": alert.message, "priority": alert.priority,
+            old = [k for k in self.data if k.rpartition(" ")[0] == replaces] if replaces else []
+            if len(old) == 1:
+                del self.data[old[0]]
+                self.waiting.pop(old[0], None)
+                self.replaced.add(old[0])
+            self.replaced.discard(key)
+            before = self.data.get(key)  # reported again after a restart: keep its time and count
+            self.data[key] = {"created": time.time(), "tries": 0, **(before if isinstance(before, dict) else {}),
+                              "title": alert.title, "message": alert.message, "priority": alert.priority,
                               "tags": alert.tags}
             self._save()
         self._track(key, alert)
 
     def _track(self, key: str, alert: Alert) -> Alert:
         alert.on_sent, alert.on_failed = lambda: self.sent(key), lambda: self.failed(key, alert)
+        alert.obsolete = lambda: key in self.replaced
         return alert
+
+    def _late(self, entry: dict, alert: Alert) -> Alert:
+        """A copy to send now that says how old it is. The original stays as is, for the next try."""
+        try:
+            note = f"Delayed: this is from {fmt_time(entry['created'], self.tz)}."
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):  # an older version's file, or edited
+            note = "Delayed: this is from before tablewatch last started, so any time limit in it may be over."
+        return replace(alert, message=f"{note} {alert.message}")
 
     def sent(self, key: str) -> None:
         with self.lock:
@@ -121,25 +151,27 @@ class AlertStore:
 
     def failed(self, key: str, alert: Alert) -> None:
         with self.lock:
-            n = self.tries.get(key, 0)
-            if key in self.data and n < len(RESEND_AFTER):
-                self.tries[key] = n + 1
+            if key in self.data and (n := _tries(self.data[key])) < len(RESEND_AFTER):
+                self.data[key]["tries"] = n + 1
                 self.waiting[key] = (time.time() + RESEND_AFTER[n] * 60, alert)
+                self._save()
 
     def due(self) -> list[Alert]:
         """The alerts to try again now. Each is handed out once per failure, so never while still queued."""
         with self.lock:
             keys = [k for k, (at, _) in self.waiting.items() if at <= time.time()]
-            return [self.waiting.pop(k)[1] for k in keys]
+            return [self._late(self.data[k], self.waiting.pop(k)[1]) for k in keys]
 
     def unsent(self) -> list[Alert]:
+        """At startup: everything the last run left."""
         with self.lock:
             entries = list(self.data.items())
         alerts = []
         for key, a in entries:
             try:
-                alerts.append(self._track(key, Alert(str(a["title"]), str(a["message"]), int(a["priority"]),
-                                                     list(a["tags"]))))
+                alert = self._track(key, Alert(str(a["title"]), str(a["message"]), int(a["priority"]), list(a["tags"])))
+                a["tries"] = min(_tries(a), len(RESEND_AFTER) - 1)
+                alerts.append(self._late(a, alert))
             except (KeyError, TypeError, ValueError):
                 log.warning("ignoring a malformed alert in %s", self.path)
         return alerts

@@ -39,6 +39,7 @@ class Alert:
     actions: list[tuple[str, str]] = field(default_factory=list)  # (button label, url)
     on_sent: Callable[[], None] | None = None  # called once it reached a channel (or the log, if there is none)
     on_failed: Callable[[], None] | None = None  # called once every channel has given up on it
+    obsolete: Callable[[], bool] | None = None  # asked just before sending: True drops it
 
 
 _queue: queue.Queue[tuple[Settings, Alert]] = queue.Queue()
@@ -63,6 +64,8 @@ def _worker() -> None:
     while True:
         settings, alert = _queue.get()
         try:
+            if alert.obsolete and alert.obsolete():
+                continue
             done = alert.on_sent if send(settings, alert) else alert.on_failed
             if done:
                 done()
