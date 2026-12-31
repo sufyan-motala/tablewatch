@@ -427,7 +427,7 @@ class EventHandler:
                     if unverified:
                         alert = Alert(f"Check your reservations: {name}",
                                       f"{who}: the booking button was pressed, but the only sign of a confirmation was "
-                                      "text on a restaurant page, which may be a review. You may NOT have a table: "
+                                      "text on another page, which may be a review. You may NOT have a table: "
                                       "check your reservations or email. tablewatch won't try this target again; if "
                                       f"there is no booking, delete it from {self.booked.path.name} and restart.{terms}",
                                       URGENT, ["warning"])

@@ -50,7 +50,7 @@ async function reload(from, path, html) {
   return t.bot.outcome;
 }
 
-for (const path of [RESTAURANT, `/fr-CA${RESTAURANT}`]) {
+for (const path of [RESTAURANT, `/fr-CA${RESTAURANT}`, "/some-restaurant-toronto", "/restaurant/profile/12345"]) {
   test(`a review on ${path}, reached in place after the click, is booked but unverified`, async () => {
     const t = await click(DETAILS, goTo(path, REVIEW));
     assert.deepEqual(t.bot.outcome, { booked: ORIGIN + path, unverified: true });

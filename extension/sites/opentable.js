@@ -192,10 +192,11 @@
   // Not a restaurant's page, whatever its name: /r/design-inn.
   const onRestaurantPage = () => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?r\//i.test(location.pathname);
   const onLoginPage = () => /authenticate|login|sign-?in/i.test(location.pathname) && !onRestaurantPage();
-  // Text alone on a restaurant's page other than the one Complete was clicked on (`p.formPath`; the form can open on
-  // one) may be a review. It may also be the real confirmation, so it still counts as booked (never tried again), but
+  // Text alone on a page other than the one Complete was clicked on (`p.formPath`), and not under /booking/, may be a
+  // review: restaurants have custom addresses as well as /r/.... It may also be the real confirmation, so it still counts as booked (never tried again), but
   // the user is told to check. Not "unclear": that target is watched again after an hour.
-  const onlyRestaurantText = (p) => !TW.confirmedLink(p) && !!p.formPath && onRestaurantPage() && pagePath() !== p.formPath;
+  const onlyOtherPageText = (p) => !TW.confirmedLink(p) && !!p.formPath && pagePath() !== p.formPath &&
+    !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
   const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
     (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.
@@ -210,7 +211,7 @@
     const more = now.filter((l) => count(now, l) > count(notes, l));
     if (!p.byUrl && confirmedUrl(p)) p.byUrl = { at: Date.now(), href: location.href };
     if (TW.confirmedLink(p) && !p.refused && refused()) p.byUrl = { ...p.byUrl, refused: true };
-    p.unverified = onlyRestaurantText(p);
+    p.unverified = onlyOtherPageText(p);
     if (more.some((l) => !notes.includes(l))) return "text";
     if (TW.confirmedLink(p)) return "url";
     return more.length ? "copy" : null;
