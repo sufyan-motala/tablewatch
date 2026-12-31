@@ -87,3 +87,20 @@ for (const path of ["/confirmation", "/confirmation-details", "/booking/confirma
                      { booked: ORIGIN + path, unverified: false });
   });
 }
+
+// These names come from a heading or without the city, so OpenTable's own path can equal one: "Confirmation" at
+// /r/confirmation-toronto. Such a path is never the restaurant's address.
+for (const [name, path] of [["Confirmation", "/confirmation?rid=1"], ["Confirmation", "/en-CA/confirmation/123"], ["Confirmed", "/confirmed"],
+                            ["Booking", "/booking/view/1"], ["Booking", "/fr-CA/booking/view/1"], ["Booking", "/booking/confirmation"],
+                            ["Booking Confirmation", "/booking-confirmation"], ["Confirmation Page", "/confirmation-page"],
+                            ["Confirmation Details", "/confirmation-details"], ["Reservation Confirmation", "/reservation-confirmation/123"]]) {
+  for (const signIn of path.includes("/booking/") ? [false, true] : [false]) {
+    test(`${path}: a confirmation URL for a restaurant named "${name}"${signIn ? ", after a sign-in" : ""} -> booked`, async () => {
+      const slug = `${name.toLowerCase().replace(/ /g, "-")}-toronto`;
+      const t = open(path, { ...pending(`/r/${slug}`, true), restaurants: [name, slug.replace(/-/g, " ")], signIn });
+      t.window.document.body.innerHTML = "<div>Loading</div>";
+      await t.site.routeBooking(t.bot);
+      assert.deepEqual(t.bot.outcome, { booked: ORIGIN + path, unverified: false });
+    });
+  }
+}
