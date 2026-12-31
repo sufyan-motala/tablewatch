@@ -64,6 +64,17 @@ def test_plan(cfg):
     assert [c["target"] for c in plan["checks"]] == ["b"]
 
 
+def test_unverified_booked_is_recorded_for_good_but_says_to_check(cfg, sent):
+    """Text that may be a review: held like any booking (never booked twice), never announced as one."""
+    h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
+    ev = {"type": "booked", "target": "a", "slot": "2026-11-10T19:00", "unverified": True}
+    assert h.handle(ev)["booked"]
+    h.handle(ev)
+    assert sent == ["Check your reservations: a"]
+    assert json.loads(cfg.settings.booked_path.read_text())["a"]["unverified"] is True
+    assert BookedStore(cfg.settings.booked_path).has("a")
+
+
 def test_events(cfg, sent):
     h = EventHandler(cfg, BookedStore(cfg.settings.booked_path))
     ev = {"type": "found", "target": "a", "slot": "2026-11-10T19:00", "href": "h"}

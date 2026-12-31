@@ -505,3 +505,13 @@ test("a 'booked' still waiting to reach the server keeps its target out of the r
   await until(() => page.navigations.length, "the first restaurant of the round");
   assert.equal(page.navigations[0], `${ORIGIN}/r/u`);
 });
+
+test("an unverified booking reaches the server marked so, and the bar says to check", async (ctx) => {
+  const s = setup(); ctx.after(s.close);
+  const t = await clicked(s);
+  t.window.history.pushState({}, "", "/r/some-restaurant");
+  t.window.document.body.insertAdjacentHTML("beforeend", "<p>Reservation confirmed quickly and we were seated.</p>");
+  await until(() => s.booked().length, "the booked report");
+  assert.equal(s.booked()[0].unverified, true);
+  await until(() => /check your reservations/.test(t.window.document.querySelector("#tablewatch-bar span").textContent), "the warning");
+});

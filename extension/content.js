@@ -399,9 +399,11 @@
       if (!p) return;
       const mine = await reportBooked(href);
       if (isBot && st !== now) return;  // restarted meanwhile: the new rotation owns the page
-      ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
+      if (p.unverified) ui(`${p.target} ${p.slot} may be booked - check your reservations`, "#ffb3b3");
+      else ui(`BOOKED ${p.target} ${p.slot} 🎉`, "#00e5ff");
       // Plan from the server now excludes this target; keep going for the rest.
-      if (mine) later(15000, "booked! continuing with other targets in", startRound);
+      const done = p.unverified ? "check your reservations!" : "booked!";
+      if (mine) later(15000, `${done} continuing with other targets in`, startRound, p.unverified ? "#ffb3b3" : undefined);
     },
   };
 
@@ -409,7 +411,8 @@
   function reportBooked(href) {
     const p = st.pending;
     st.pending = null;
-    return reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms });
+    return reliableEvent({ type: "booked", target: p.target, slot: p.slot, href, terms: p.terms,
+                           unverified: p.unverified || undefined });
   }
 
   // Booked, or maybe: don't look at the target's other dates later in this round either.
