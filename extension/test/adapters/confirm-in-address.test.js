@@ -9,7 +9,8 @@ const DETAILS = "/booking/details";
 const NOTHING = "<h1>Some Restaurant</h1><p>Make a reservation</p>";
 const REVIEW = "<p>Great evening. Reservation confirmed quickly and we were seated on time.</p>";
 const ADDRESSES = ["/r/the-confirmation-room-toronto", "/fr-CA/r/confirmed-bistro", "/r/confirmation", "/the-confirmation-room",
-                   "/confirmed-bistro-toronto", "/en-CA/the-confirmation-room"];
+                   "/confirmed-bistro-toronto", "/en-CA/the-confirmation-room", "/r/confirmation/menu", "/fr-CA/r/confirmation-page/",
+                   "/confirmation-page-bistro"];
 
 // A page at `path` with the adapter, short waits, and a bot holding `pending`.
 function open(path, pending) {
@@ -67,7 +68,10 @@ for (const path of ADDRESSES) {
 // A real confirmation called unclear can be booked twice, so these must keep counting without any text.
 for (const path of ["/booking/confirmation?rid=1", "/booking/view/1", "/en-CA/booking/confirmation", "/fr-CA/booking/view/1",
                     "/booking/confirm", "/booking/reservation-confirmed", "/confirmation?rid=1", "/en-CA/confirmation",
-                    "/confirmation/123", "/reservation/confirmed", "/booking-confirmation", "/reservation-confirmation/123"]) {
+                    "/confirmation/123", "/reservation/confirmed", "/booking-confirmation", "/reservation-confirmation/123",
+                    "/r/some-restaurant/confirmation", "/r/some-restaurant/booking/confirmation", "/r/some-restaurant/booking/view/1",
+                    "/en-CA/r/some-restaurant/confirmation", "/r/the-confirmation-room/confirmation", "/confirm-reservation",
+                    "/confirm-booking", "/confirmation-page", "/reservations-confirmation", "/confirmation.html"]) {
   test(`${path}: a confirmation URL -> booked`, async () => {
     assert.deepEqual(await loaded(path, "<div>Loading</div>"), { booked: ORIGIN + path, unverified: false });
   });

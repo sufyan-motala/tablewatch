@@ -199,10 +199,12 @@
   const textMayBeReview = (p) => !TW.confirmedLink(p) &&
     !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
   // Outside /booking/ only a whole part of the path counts, as a restaurant's address can hold the word:
-  // /r/confirmation, /the-confirmation-room.
-  const RE_CONFIRMED_PATH = /\/booking\/(?:view|.*confirm)|\/(?:(?:booking|reservation)-)?confirm(?:ed|ation)?(?:\/|$)/i;
-  const confirmedUrl = (p) => RE_CONFIRMED_PATH.test(location.pathname) && !onRestaurantPage() &&
-    (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
+  // /the-confirmation-room. In /r/<name>/... the name never counts, what follows it does: /r/<name>/confirmation.
+  const RE_CONFIRMED_PATH = /\/booking\/(?:view|.*confirm)|\/(?:(?:bookings?|reservations?)-)?confirm(?:ed|ation)?(?:-(?:page|bookings?|reservations?))?(?:\.[a-z]+)?(?:\/|$)/i;
+  const confirmedUrl = (p) => {
+    const path = location.pathname.replace(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?r\/[^/]+/i, "");
+    return RE_CONFIRMED_PATH.test(path) && (!p.signIn || /\/booking\//i.test(path));  // not /account/confirm-email
+  };
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.
   // "url" is kept in `p.byUrl`, also once the page moves on: only a refusal shown since then takes it back, for good.
   function confirmed(bot, p) {
