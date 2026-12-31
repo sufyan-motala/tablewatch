@@ -9,10 +9,9 @@ const click = (slot = SLOT, clickedAt = Date.now()) => ({ tabId: 2, at: Date.now
   pending: { target: "t", slot, clicked: true, clickedAt } });
 const booked = { type: "booked", target: "t", slot: SLOT, late: true };
 
-function setup({ entry = click(), reply = () => ({ ok: true }) } = {}) {
-  const events = [];
+function setup({ entry = click(), reply = () => ({ ok: true }), storage = { inflight: [entry] }, events = [] } = {}) {
   const world = makeWorld({
-    storage: { inflight: [entry] }, tabs: [{ id: 2, url: "https://www.opentable.com/" }],
+    storage, tabs: [{ id: 2, url: "https://www.opentable.com/" }],
     server: (p, body) => {
       if (p === "/plan") return { checks: [{ target: "t" }] };
       if (body) events.push(body);  // not GET /status
@@ -48,6 +47,50 @@ test("nor when the hour runs out with the tab still open", async () => {
   world.store.inflight[0].at -= 2 * 60 * 60 * 1000;
   await world.alarm();
   assert.deepEqual(events.map((e) => e.type), ["booked"]);
+});
+
+// Chrome stops an idle worker after 30 s; the next event starts a new one, with only what was stored.
+const removed = {
+  "storage works again when the server has it": async (world) => {
+    await world.ready();
+    world.failSets("disk full");
+    assert.equal((await world.send({ op: "settle", clicked: true, ev: booked }, 2)).ok, false);
+    world.failSets(null);
+    await world.send({ op: "api", path: "/event", body: booked }, 2);
+  },
+  "storage works again by the next alarm": async (world) => {
+    await report(world);
+    await world.alarm();
+  },
+};
+const later = {
+  "closing the tab": (world) => world.closeTab(2),
+  "the hour running out": async (world) => {
+    for (const e of world.store.inflight) e.at -= 2 * 60 * 60 * 1000;
+    await world.alarm();
+  },
+};
+for (const [when, run] of Object.entries(removed)) {
+  for (const [what, end] of Object.entries(later)) {
+    test(`${when}: ${what} sends nothing more after a worker restart`, async () => {
+      const { world, events } = setup();
+      await run(world);
+      const { world: restarted } = setup({ storage: world.store, events });
+      await restarted.ready();
+      await end(restarted);
+      assert.deepEqual(events.map((e) => e.type), ["booked"]);
+      assert.deepEqual(restarted.store.inflight, []);
+    });
+  }
+}
+
+test("storage still refusing at the alarm: queued events go out anyway", async () => {
+  const { world, events } = setup();
+  await report(world);
+  world.store.owed = [{ type: "failed", unknown: true, late: true, target: "other", slot: SLOT }];
+  world.failSets("disk full");
+  await world.alarm();
+  assert.deepEqual(events.map((e) => e.target), ["t", "other"]);
 });
 
 for (const status of [500, 507]) {
