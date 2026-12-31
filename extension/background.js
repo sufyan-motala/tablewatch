@@ -98,10 +98,21 @@ async function orphan(which, why) {
   });
   for (const e of lost) await unknownOutcome(e, why);
 }
+// Clicks whose "booked" the server has, sent by the page itself after "settle" failed: storage may still be
+// refusing writes, so the entry stays (holding its target) and only its alert is dropped. In memory only: a
+// restarted worker alerts again.
+const answered = new Set();
+const clickKey = (p) => JSON.stringify([p.target, p.slot, p.clickedAt]);
+async function noteAnswered(tabId, ev) {
+  for (const e of await update("inflight", (l) => l)) {
+    if (sameClick(e, tabId, ev.target) && e.pending.slot === ev.slot) answered.add(clickKey(e.pending));
+  }
+}
 // Queued like "booked" until the server has it: it may be a real booking the ledger doesn't know.
 // Booked if its confirmation page was seen (as TW.confirmedLink) and only a refusal still waited for; unverified if
 // it was text that may be something else (`p.byText`).
 async function unknownOutcome({ pending: p }, why) {
+  if (answered.has(clickKey(p))) return;
   const outcome = p.byUrl && !p.byUrl.refused ? { type: "booked", href: p.byUrl.href, terms: p.terms }
     : p.byText ? { type: "booked", href: p.byText.href, terms: p.terms, unverified: true }
     : { type: "failed", unknown: true, message: why, clicked_at: p.clickedAt };
@@ -294,8 +305,12 @@ async function handle(msg, sender) {
     case "api":
       if (!API[`${msg.body ? "POST" : "GET"} ${msg.path}`]) return { ok: false, error: `api ${msg.path} not allowed` };
       try {
-        return { ok: true, data: msg.path === "/plan" ? await plan()
-          : msg.path === "/event" ? await sendEvent(msg.body) : await server(msg.path, msg.body) };
+        const data = msg.path === "/plan" ? await plan()
+          : msg.path === "/event" ? await sendEvent(msg.body) : await server(msg.path, msg.body);
+        if (msg.path === "/event" && msg.body.type === "booked") {
+          await noteAnswered(tabId, msg.body).catch((e) => console.warn("[tablewatch]", e.message));
+        }
+        return { ok: true, data };
       }
       catch (e) { return { ok: false, error: e.message, status: e.status }; }
     default:
