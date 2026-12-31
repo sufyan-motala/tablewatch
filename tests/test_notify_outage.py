@@ -115,7 +115,7 @@ def test_the_unsaved_booking_warning_survives_the_retry(events, channel, minutes
 
 
 CHECK_TITLE = "Check your reservations"
-ALSO_BOOKED = "A booking for this slot was also reported - check you don't have two."
+ALSO_BOOKED = "A booking for this target was also reported - check you don't have two."
 OTHER_SLOT = "2099-01-06T19:00"
 
 
@@ -132,13 +132,14 @@ def checks(channel):
 
 
 @pytest.mark.parametrize("restarted", [False, True])
-def test_booked_keeps_an_earlier_unclear_click_on_its_slot(events, channel, minutes, restarted):
-    """The slot was clicked again after the first click's hold, and only that click is known to have booked: the
-    first may be a second booking, and its alert is all the user will hear of it."""
+@pytest.mark.parametrize("booked_slot", [SLOT, "2099-01-05T20:00", OTHER_SLOT])
+def test_booked_keeps_an_earlier_unclear_click_on_its_target(events, channel, minutes, restarted, booked_slot):
+    """The target was clicked again after the first click's hold (any of its slots), and only that click is known to
+    have booked: the first may be a second booking, and its alert is all the user will hear of it."""
     events.handle(UNKNOWN)
     notify_mod.flush()
     minutes(events, 61)
-    events.handle(BOOKED)
+    events.handle(BOOKED | {"slot": booked_slot})
     notify_mod.flush()
     if restarted:
         events = restart(events)  # still down
@@ -172,10 +173,10 @@ def test_an_unknown_outcome_reported_after_the_booking_gets_the_note(events, cha
     events = restart(events)
     channel.down = False
     minutes(events, 300)
-    assert [ALSO_BOOKED in t for t in checks(channel)] == [True, False]
+    assert [ALSO_BOOKED in t for t in checks(channel)] == [True, True]
 
 
-def test_only_unknown_outcomes_of_the_booked_target_and_slot_get_the_note(events, channel, minutes):
+def test_only_unknown_outcomes_of_the_booked_target_get_the_note(events, channel, minutes):
     events.handle(UNKNOWN)
     events.handle(UNKNOWN | {"clicked_at": 2})
     events.handle(UNKNOWN | {"slot": OTHER_SLOT})
@@ -185,7 +186,7 @@ def test_only_unknown_outcomes_of_the_booked_target_and_slot_get_the_note(events
     notify_mod.flush()
     channel.down = False
     minutes(events, 60)
-    assert [ALSO_BOOKED in t for t in checks(channel)] == [True, True, False, False]
+    assert [ALSO_BOOKED in t for t in checks(channel)] == [True, True, True, False]
 
 
 def test_a_booking_that_alerts_nobody_still_adds_the_note(events, channel, minutes):
