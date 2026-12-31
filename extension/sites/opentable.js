@@ -192,10 +192,10 @@
   // Not a restaurant's page, whatever its name: /r/design-inn.
   const onRestaurantPage = () => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?r\//i.test(location.pathname);
   const onLoginPage = () => /authenticate|login|sign-?in/i.test(location.pathname) && !onRestaurantPage();
-  // Text alone on a page other than the one Complete was clicked on (`p.formPath`), and not under /booking/, may be a
-  // review: restaurants have custom addresses as well as /r/.... It may also be the real confirmation, so it still counts as booked (never tried again), but
+  // Text alone outside /booking/ may be a review: restaurants have custom addresses as well as /r/..., and the form can
+  // open in place on one. It may also be the real confirmation, so it still counts as booked (never tried again), but
   // the user is told to check. Not "unclear": that target is watched again after an hour.
-  const onlyOtherPageText = (p) => !TW.confirmedLink(p) && !!p.formPath && pagePath() !== p.formPath &&
+  const onlyOtherPageText = (p) => !TW.confirmedLink(p) &&
     !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
   const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
     (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
@@ -883,7 +883,6 @@
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
     p.refused = refused();  // the form's own note, so it says nothing about the result
-    p.formPath = pagePath();
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
     const late = chargeNotice(partySize, p.restaurants);

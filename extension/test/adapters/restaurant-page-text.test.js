@@ -1,5 +1,5 @@
-// After the Complete click, a restaurant's page other than the one the click was made on holds reviews and notes that
-// were never on the form: their words are no proof of a booking. They may still be a real confirmation, so the result
+// After the Complete click, a restaurant's page holds reviews and notes (also the page the form opened on in place, once
+// the form is closed): their words are no proof of a booking. They may still be a real confirmation, so the result
 // stays "booked" (the target is never tried again), marked `unverified` so the user is told to check. Synthetic pages
 // only: nothing real is contacted or booked.
 const test = require("node:test");
@@ -62,19 +62,24 @@ for (const path of [RESTAURANT, `/fr-CA${RESTAURANT}`, "/some-restaurant-toronto
   });
 }
 
-test("a confirmation in place on the restaurant page the form opened on is verified", async () => {
+test("text in place on the restaurant page the form opened on is booked but unverified", async () => {
   const t = await click(RESTAURANT, (w) => { w.document.body.innerHTML = CONFIRMATION; });
-  assert.deepEqual(t.bot.outcome, { booked: ORIGIN + RESTAURANT, unverified: false });
+  assert.deepEqual(t.bot.outcome, { booked: ORIGIN + RESTAURANT, unverified: true });
+});
+
+test("a review back after the form closed in place is booked but unverified", async () => {
+  const t = await click(RESTAURANT, (w) => { w.document.body.innerHTML = REVIEW; });
+  assert.deepEqual(t.bot.outcome, { booked: ORIGIN + RESTAURANT, unverified: true });
 });
 
 test("so is one on a load of that same page, with or without a trailing slash", async () => {
   const t = await click(RESTAURANT, () => {});
   for (const path of [RESTAURANT, `${RESTAURANT}/`, `${RESTAURANT}?ref=1`]) {
-    assert.deepEqual(await reload(t, path, CONFIRMATION), { booked: ORIGIN + path, unverified: false });
+    assert.deepEqual(await reload(t, path, REVIEW), { booked: ORIGIN + path, unverified: true });
   }
 });
 
-test("and text on a page that isn't a restaurant's", async () => {
+test("text on a page under /booking/ is verified", async () => {
   const t = await click(DETAILS, () => {});
   assert.deepEqual(await reload(t, "/booking/almost-there", CONFIRMATION),
     { booked: `${ORIGIN}/booking/almost-there`, unverified: false });
