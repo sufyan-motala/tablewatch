@@ -423,11 +423,13 @@
   // The final button was pressed and this page can't tell whether it went through: never "book it manually".
   // background.js holds the target and queues the "check your reservations" alert. Keeps `pending` if that
   // fails, so the next page load tries again.
-  // Not unclear if the adapter already saw its confirmation page and only waited for a refusal (TW.confirmedLink).
+  // Not unclear if the adapter already saw its confirmation page and only waited for a refusal (TW.confirmedLink),
+  // or text that may be one (`p.byText`): booked, but unverified.
   async function unclearClick(message) {
     const p = st.pending;
-    const link = TW.confirmedLink(p);
+    const link = TW.confirmedLink(p) || (p.byText && p.byText.href);
     if (link) {
+      p.unverified = !TW.confirmedLink(p);
       dropOtherDates(p.target);  // before the report, which saves `st`
       return void (await reportBooked(link));
     }

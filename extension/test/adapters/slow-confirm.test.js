@@ -1069,3 +1069,59 @@ test("real bot: a confirmation seen only at the last look -> booked, and the rou
   assert.ok(lastLook > 0, "no start hit the last look");
   assert.deepEqual(wrong, []);
 });
+
+// Text on a restaurant's page may be a review, or the real confirmation just before its URL: a short wait tells. What
+// it said isn't lost meanwhile either.
+const RESTAURANT = "/r/some-restaurant";
+for (const [way, open] of Object.entries(WAYS)) {
+  const at = async (script) => {
+    const t = open((t, later) => { addLine(t.window, CONFIRMED, "h1"); script(t, later); }, { to: RESTAURANT });
+    const p = t.bot.pending;
+    const r = await outcome(t);
+    assertBooked(r);
+    return { ...r, unverified: p.unverified };
+  };
+
+  test(`${way}: text on a restaurant page, then a confirmation URL -> verified`, async () => {
+    for (const ms of [100, 700, 2500]) {
+      for (const keepText of [true, false]) {
+        const r = await at((t, later) => later(ms, () => {
+          push(t.window, "/booking/view/1");
+          if (!keepText) t.window.document.body.innerHTML = "<div>Loading</div>";
+        }));
+        assert.equal(r.unverified, false, `URL after ${ms} ms, text kept: ${keepText}`);
+        assert.equal(r.booked, `${ORIGIN}/booking/view/1`);
+      }
+    }
+  });
+
+  test(`${way}: text on a restaurant page and no confirmation URL -> unverified, after a short wait`, async () => {
+    const clear = (t) => { t.window.document.body.innerHTML = "<div>Menu</div>"; };
+    for (const [what, script] of [["text stays", () => {}], ["text goes", (t, later) => later(1000, () => clear(t))],
+                                  ["another page", (t, later) => later(1000, () => { push(t.window, NEXT); clear(t); })]]) {
+      const r = await at(script);
+      assert.equal(r.unverified, true, what);
+      assert.equal(r.booked, ORIGIN + RESTAURANT, what);
+      assert.ok(r.after <= 4500, `${what}: ${r.after} ms`);
+    }
+  });
+}
+
+for (const [then, lose] of Object.entries({ ...LOST, "another page load": (s) => s.open(`${ORIGIN}/`, "<h1>Find your table</h1>") })) {
+  for (const what of ["nothing pressed", "Stop"]) {
+    test(`real bot, ${what}: text on a restaurant page, ${then} within the wait -> booked but unverified, once`, async (ctx) => {
+      const s = realBot(ctx);
+      s.open();
+      await s.clock.run(20000, () => s.clicks > 0);
+      s.open(ORIGIN + RESTAURANT, `<h1>${CONFIRMED}</h1>`);
+      await s.clock.run(500);
+      await s.interrupt[what]();
+      await s.clock.run(500);
+      assert.deepEqual(s.outcomes(), []);
+      await lose(s);
+      await s.clock.run(GIVE_UP_MS);
+      assert.deepEqual(s.outcomes().map((e) => [e.type, e.unverified, e.href]), [["booked", true, ORIGIN + RESTAURANT]]);
+      assert.equal(s.clicks, 1);
+    });
+  }
+}

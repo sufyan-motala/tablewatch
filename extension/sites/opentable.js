@@ -25,6 +25,7 @@
   // loads: the first can reload before it has confirmed.
   const RESULT_URLS = 10;
   const COPY_HOLD_MS = 1000;  // a second copy of a line of the form must stay this long
+  const REVIEW_HOLD_MS = 3000;  // text that may be a review: the confirmation URL can follow it
   const URL_HOLD_MS = 1500;  // a confirmation URL without the text: a refusal can render after the URL
 
   // ---------------------------------------------------------------- restaurant page
@@ -192,10 +193,10 @@
   // Not a restaurant's page, whatever its name: /r/design-inn.
   const onRestaurantPage = () => /^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?r\//i.test(location.pathname);
   const onLoginPage = () => /authenticate|login|sign-?in/i.test(location.pathname) && !onRestaurantPage();
-  // Text alone on a page other than the one Complete was clicked on (`p.formPath`), and not under /booking/, may be a
-  // review: restaurants have custom addresses as well as /r/.... It may also be the real confirmation, so it still counts as booked (never tried again), but
+  // Text alone outside /booking/ may be a review: restaurants have custom addresses as well as /r/..., and the form can
+  // open in place on one. It may also be the real confirmation, so it still counts as booked (never tried again), but
   // the user is told to check. Not "unclear": that target is watched again after an hour.
-  const onlyOtherPageText = (p) => !TW.confirmedLink(p) && !!p.formPath && pagePath() !== p.formPath &&
+  const textMayBeReview = (p) => !TW.confirmedLink(p) &&
     !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
   const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
     (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
@@ -211,7 +212,7 @@
     const more = now.filter((l) => count(now, l) > count(notes, l));
     if (!p.byUrl && confirmedUrl(p)) p.byUrl = { at: Date.now(), href: location.href };
     if (TW.confirmedLink(p) && !p.refused && refused()) p.byUrl = { ...p.byUrl, refused: true };
-    p.unverified = onlyOtherPageText(p);
+    p.unverified = textMayBeReview(p);
     if (more.some((l) => !notes.includes(l))) return "text";
     if (TW.confirmedLink(p)) return "url";
     return more.length ? "copy" : null;
@@ -220,9 +221,12 @@
   // Wait for a confirmation. Its link once the text holds for two looks in a row, a "copy" for COPY_HOLD_MS (while the
   // page changes, a note of the form can briefly be there twice) or a confirmation URL for URL_HOLD_MS. "stopped" if
   // `stop()` or the pending booking is gone, null if the time is up.
+  // Text that may be a review waits REVIEW_HOLD_MS for something better. It is kept in `p.byText`, also once the page
+  // moves on: whatever comes next, the target is never tried again.
   async function waitConfirmed(bot, p, ms, stop = () => false) {
     let since = null;  // when the text was first seen
     let last = null, saved = null;
+    const unverified = () => { p.unverified = true; return p.byText.href; };
     const look = (held = false) => {
       if (bot.pending !== p) return "stopped";
       const { byUrl } = p;
@@ -232,7 +236,13 @@
       const text = now && now !== "url";
       const sure = text && since !== null && (now === "text" || Date.now() - since >= COPY_HOLD_MS);
       since = text ? since ?? Date.now() : null;
-      return sure ? location.href : stop() ? "stopped" : null;
+      if (sure && !p.unverified) return location.href;
+      if (sure && !p.byText) {
+        p.byText = { at: Date.now(), href: location.href };
+        saved = bot.save();
+      }
+      if (p.byText && (!now || p.unverified) && Date.now() - p.byText.at >= REVIEW_HOLD_MS) return unverified();
+      return stop() ? "stopped" : null;
     };
     let result = (await TW.waitFor(look, ms)) || look();
     if (!result && last) {
@@ -241,6 +251,7 @@
       await TW.sleep((url ? URL_HOLD_MS : COPY_HOLD_MS) + 100);
       result = look(url);
     }
+    if (!result && p.byText) result = unverified();
     await saved;  // a slow one must not land after the report's own save and bring the pending booking back
     return bot.pending === p ? result : "stopped";
   }
@@ -883,7 +894,6 @@
     // Stored before clicking (never click Complete twice for one slot); false if stopped meanwhile.
     p.notes = confirmedLines();
     p.refused = refused();  // the form's own note, so it says nothing about the result
-    p.formPath = pagePath();
     if (!(await bot.confirming())) return;
     // The total can also render while the click is being recorded: nothing is awaited between this look and the click.
     const late = chargeNotice(partySize, p.restaurants);
@@ -983,9 +993,11 @@
       const path = location.pathname;
       // A page that loaded with the confirmation needs no second look: nothing of the form is left on it. Its URL alone does,
       // also if the form is back before the hold is over.
-      if (p.clicked && (path !== FORM_PATH || TW.confirmedLink(p))) {
-        const now = confirmed(bot, p);
-        return now && now !== "url" ? bot.booked(location.href) : readResult(bot, p);
+      if (p.clicked && (path !== FORM_PATH || TW.confirmedLink(p) || p.byText)) {
+        const now = confirmed(bot, p), text = now && now !== "url";
+        if (text && !p.unverified) return bot.booked(location.href);
+        if (text) p.byText = p.byText || { at: Date.now(), href: location.href };  // readResult saves it
+        return readResult(bot, p);
       }
       if (path === FORM_PATH) {  // never click Complete twice for one slot
         return p.clicked ? bot.failed("still on booking form after submitting") : completeBooking(bot);
