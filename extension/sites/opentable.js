@@ -21,7 +21,8 @@
   const RESULT_LIMIT_MS = 120000;
   const RESULT_PAGES = 5;
   // Past both, a URL not seen since the click is the flow moving on, not the loop: it gets the full wait. Only this
-  // many URLs, so one that changes on every reload ends too (and the pending booking stays small).
+  // many URLs, so one that changes on every reload ends too (and the pending booking stays small). Each counts for two
+  // loads: the first can reload before it has confirmed.
   const RESULT_URLS = 10;
   const COPY_HOLD_MS = 1000;  // a second copy of a line of the form must stay this long
   const URL_HOLD_MS = 1500;  // a confirmation URL without the text: a refusal can render after the URL
@@ -248,7 +249,8 @@
     p.waited = (p.waited || 0) + Math.min(now - (p.lastPageAt ?? now), RESULT_WAIT_MS);
     p.lastPageAt = now;
     const urls = p.urls || (p.urls = []);
-    const fresh = urls.length < RESULT_URLS && !urls.includes(location.href);
+    const seen = urls.filter((u) => u === location.href).length;
+    const fresh = seen ? seen < 2 : new Set(urls).size < RESULT_URLS;
     if (fresh) urls.push(location.href);
     const saved = bot.save();
     const reloading = !fresh && p.pages > RESULT_PAGES && p.waited > RESULT_LIMIT_MS;

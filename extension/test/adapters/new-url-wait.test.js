@@ -49,7 +49,25 @@ for (const ms of [1000, 14000]) {
   });
 }
 
-test("a URL seen before gets no new wait", async () => {
+// The new URL's first page goes before it has confirmed: the same URL once more gets the full wait too.
+for (const ms of [1000, 14000]) {
+  test(`a new URL that reloads once before confirming: confirmation ${ms / 1000} s after the reload is booked`, async () => {
+    const r = await visit({ url: (n) => (n <= 13 ? "/booking/processing" : "/booking/almost-there"), every: 10000, last: 15,
+                            render: (w, at, n) => { if (n === 15) at(ms, () => confirm(w)); } });
+    assert.ok(r.booked && r.n === 15, JSON.stringify(r));
+  });
+}
+
+for (const every of [1000, 14000]) {
+  test(`new URLs that each load twice (every ${every / 1000} s) still end as one unclear result`, async () => {
+    const r = await visit({ url: (n) => `/booking/processing?try=${Math.ceil(n / 2)}`, every });
+    assert.match(r.failed || "never reported", /unclear result/);
+    assert.ok(r.t <= 6 * 60000, `after ${r.t} ms`);
+    assert.ok(JSON.stringify(r.pending).length < 3000, `pending booking grew to ${JSON.stringify(r.pending).length}`);
+  });
+}
+
+test("URLs loaded twice already get no new wait", async () => {
   const r = await visit({ url: (n) => (n % 2 ? "/booking/a" : "/booking/b"), every: 10000 });
   assert.match(r.failed || "never reported", /unclear result/);
   assert.ok(r.t >= 110000 && r.t <= 150000, `after ${r.t} ms`);
