@@ -215,8 +215,9 @@ alerted, and that target isn't checked until it's in (for at most an hour; after
 of that hour). The extension keeps `booked` and `failed` events it couldn't deliver and resends
 them, also across browser restarts, stale recovery and Start (Stop keeps only the `booked` ones); a 400/413
 reply from the server drops a `failed` event (it can never succeed) but never a `booked` one.
-The server keeps **Booked** and **Check your reservations** alerts in `data/alerts.json` until they are sent, and
-sends what's left there when it starts. After a crash one may arrive twice.
+The server keeps **Booked** and **Check your reservations** alerts in `data/alerts.json` until they are sent. If
+no channel takes one, it tries again after about 1, 5, 15, 60 and 240 more minutes, and once more whenever it starts. After a crash, or
+if a slow channel delivered it without answering in time, one may arrive more than once.
 
 ## Use it from Hermes
 

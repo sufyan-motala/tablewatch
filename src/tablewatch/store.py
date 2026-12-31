@@ -6,6 +6,7 @@ import json
 import logging
 import os
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -81,13 +82,20 @@ class BookedStore:
         self.unsaved = False
 
 
+# Minutes to wait before each new try of an alert that no channel took; then not until the next start. Bounded,
+# because a slow endpoint may have delivered an alert that timed out here: every try can be a repeat.
+RESEND_AFTER = (1, 5, 15, 60, 240)
+
+
 class AlertStore:
     """Alerts that must reach the user even if the server is killed before they're sent: the browser reports a
     booking once, so nothing else would bring them back. Kept from before the event is answered until sent."""
 
     def __init__(self, path: Path):
         self.path = path
-        self.lock = threading.Lock()  # sent() runs on the notify thread
+        self.lock = threading.Lock()  # sent() and failed() run on the notify thread
+        self.tries: dict[str, int] = {}  # key -> how often it was given up on
+        self.waiting: dict[str, tuple[float, Alert]] = {}  # key -> (when to try again, the alert)
         try:
             self.data: dict = _load(path)
         except LedgerError as e:  # not worth refusing to start for
@@ -99,12 +107,30 @@ class AlertStore:
             self.data[key] = {"title": alert.title, "message": alert.message, "priority": alert.priority,
                               "tags": alert.tags}
             self._save()
-        alert.on_sent = lambda: self.sent(key)
+        self._track(key, alert)
+
+    def _track(self, key: str, alert: Alert) -> Alert:
+        alert.on_sent, alert.on_failed = lambda: self.sent(key), lambda: self.failed(key, alert)
+        return alert
 
     def sent(self, key: str) -> None:
         with self.lock:
+            self.waiting.pop(key, None)
             if self.data.pop(key, None) is not None:
                 self._save()
+
+    def failed(self, key: str, alert: Alert) -> None:
+        with self.lock:
+            n = self.tries.get(key, 0)
+            if key in self.data and n < len(RESEND_AFTER):
+                self.tries[key] = n + 1
+                self.waiting[key] = (time.time() + RESEND_AFTER[n] * 60, alert)
+
+    def due(self) -> list[Alert]:
+        """The alerts to try again now. Each is handed out once per failure, so never while still queued."""
+        with self.lock:
+            keys = [k for k, (at, _) in self.waiting.items() if at <= time.time()]
+            return [self.waiting.pop(k)[1] for k in keys]
 
     def unsent(self) -> list[Alert]:
         with self.lock:
@@ -112,8 +138,8 @@ class AlertStore:
         alerts = []
         for key, a in entries:
             try:
-                alerts.append(Alert(str(a["title"]), str(a["message"]), int(a["priority"]), list(a["tags"]),
-                                    on_sent=lambda key=key: self.sent(key)))
+                alerts.append(self._track(key, Alert(str(a["title"]), str(a["message"]), int(a["priority"]),
+                                                     list(a["tags"]))))
             except (KeyError, TypeError, ValueError):
                 log.warning("ignoring a malformed alert in %s", self.path)
         return alerts

@@ -38,6 +38,7 @@ class Alert:
     click: str | None = None  # opened when the notification is tapped
     actions: list[tuple[str, str]] = field(default_factory=list)  # (button label, url)
     on_sent: Callable[[], None] | None = None  # called once it reached a channel (or the log, if there is none)
+    on_failed: Callable[[], None] | None = None  # called once every channel has given up on it
 
 
 _queue: queue.Queue[tuple[Settings, Alert]] = queue.Queue()
@@ -62,8 +63,9 @@ def _worker() -> None:
     while True:
         settings, alert = _queue.get()
         try:
-            if send(settings, alert) and alert.on_sent:
-                alert.on_sent()
+            done = alert.on_sent if send(settings, alert) else alert.on_failed
+            if done:
+                done()
         finally:
             _queue.task_done()
 

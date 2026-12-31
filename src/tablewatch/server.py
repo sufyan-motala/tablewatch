@@ -587,7 +587,10 @@ class EventHandler:
         return _time.time() - max(self.last_seen, self.quiet_until) > self.stale_after
 
     def check_stale(self) -> None:
-        """Runs every minute: alert when the tab goes quiet, and when it doesn't come back."""
+        """Runs every minute: alert when the tab goes quiet, and when it doesn't come back. Also tries the
+        alerts about bookings again that no channel took (ntfy or the network was down)."""
+        for alert in self.unsent.due():
+            notify(self.cfg.settings, alert)
         with self._locked():
             now = _time.time()
             if self.stale_at is None and self.is_stale():
