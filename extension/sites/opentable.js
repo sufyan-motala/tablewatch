@@ -198,8 +198,17 @@
   // the user is told to check. Not "unclear": that target is watched again after an hour.
   const textMayBeReview = (p) => !TW.confirmedLink(p) &&
     !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
-  const confirmedUrl = (p) => /confirm|\/booking\/view/i.test(location.pathname) &&
-    (!p.signIn || /\/booking\//i.test(location.pathname));  // not /account/confirm-email
+  // A restaurant's address can hold the word: /r/<name>, or a custom one of the pending restaurant (its slug is in
+  // `p.restaurants`). That part never counts, what follows it does: /r/<name>/confirmation. Any other path with the
+  // word counts, as a real confirmation called unclear could be booked twice. So does one made only of the words of
+  // OpenTable's own paths, even if the restaurant is named that: "Confirmation" or "Booking".
+  const RE_SITE_PATH = /^(?:(?:booking|reservation|experience|confirm(?:ed|ation)?|page|detail|view)s?-?)+$/i;
+  const confirmedUrl = (p) => {
+    const [start, r, name] = location.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(r\/)?([^/]+)/i) || [""];
+    const own = r || !RE_SITE_PATH.test(name) && (p.restaurants || []).some((n) => TW.norm(n) === TW.norm(name));
+    const path = own ? location.pathname.slice(start.length) : location.pathname;
+    return /confirm|\/booking\/view/i.test(path) && (!p.signIn || /\/booking\//i.test(path));  // not /account/confirm-email
+  };
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.
   // "url" is kept in `p.byUrl`, also once the page moves on: only a refusal shown since then takes it back, for good.
   function confirmed(bot, p) {
