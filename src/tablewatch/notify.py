@@ -19,7 +19,7 @@ import urllib.error
 import urllib.parse
 import urllib.request
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 
 from .config import Settings
 
@@ -38,15 +38,23 @@ class Alert:
     click: str | None = None  # opened when the notification is tapped
     actions: list[tuple[str, str]] = field(default_factory=list)  # (button label, url)
     on_sent: Callable[[], None] | None = None  # called once it reached a channel (or the log, if there is none)
+    on_failed: Callable[[], None] | None = None  # called once every channel has given up on it
+    note: Callable[[], str] | None = None  # asked just before sending: text to add to the message, or ""
 
 
 _queue: queue.Queue[tuple[Settings, Alert]] = queue.Queue()
 failed = 0  # requests given up on since start; `notify-test` compares it before and after
 
 
+def _noted(alert: Alert) -> Alert:
+    """The alert with its note as of now. A copy: a later try asks again."""
+    note = alert.note() if alert.note else ""
+    return replace(alert, message=f"{alert.message} {note}") if note else alert
+
+
 def notify(settings: Settings, alert: Alert) -> None:
     """Log the alert and queue it for sending."""
-    log.info("NOTIFY [p%d] %s: %s %s", alert.priority, alert.title, alert.message, alert.click or "")
+    log.info("NOTIFY [p%d] %s: %s %s", alert.priority, alert.title, _noted(alert).message, alert.click or "")
     if settings.ntfy_topic or settings.webhook_url:
         _queue.put((settings, alert))
     elif alert.on_sent:
@@ -62,8 +70,9 @@ def _worker() -> None:
     while True:
         settings, alert = _queue.get()
         try:
-            if send(settings, alert) and alert.on_sent:
-                alert.on_sent()
+            done = alert.on_sent if send(settings, _noted(alert)) else alert.on_failed
+            if done:
+                done()
         finally:
             _queue.task_done()
 

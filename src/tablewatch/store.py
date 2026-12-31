@@ -6,7 +6,9 @@ import json
 import logging
 import os
 import threading
-from datetime import datetime
+import time
+from dataclasses import replace
+from datetime import datetime, tzinfo
 from pathlib import Path
 
 from .notify import Alert
@@ -81,39 +83,104 @@ class BookedStore:
         self.unsaved = False
 
 
+# Minutes to wait before each new try of an alert that no channel took; then not until the next start. Bounded,
+# because a slow endpoint may have delivered an alert that timed out here: every try can be a repeat. The count
+# is kept across restarts, but a start always leaves the last wait: the network may not be up yet.
+RESEND_AFTER = (1, 5, 15, 60, 240)
+
+ALSO_BOOKED = "A booking for this slot was also reported - check you don't have two."
+
+
+def fmt_time(ts: float, tz: tzinfo) -> str:
+    return datetime.fromtimestamp(ts, tz).strftime("%a %b %d %I:%M %p")
+
+
+def _tries(entry: dict) -> int:
+    n = entry.get("tries")  # missing in files from older versions
+    return max(0, n) if isinstance(n, int) else 0
+
+
 class AlertStore:
     """Alerts that must reach the user even if the server is killed before they're sent: the browser reports a
     booking once, so nothing else would bring them back. Kept from before the event is answered until sent."""
 
-    def __init__(self, path: Path):
-        self.path = path
-        self.lock = threading.Lock()  # sent() runs on the notify thread
+    def __init__(self, path: Path, tz: tzinfo):
+        self.path, self.tz = path, tz
+        self.lock = threading.Lock()  # sent() and failed() run on the notify thread
+        self.waiting: dict[str, tuple[float, Alert]] = {}  # key -> (when to try again, the alert)
         try:
             self.data: dict = _load(path)
         except LedgerError as e:  # not worth refusing to start for
             log.warning("ignoring unsent alerts: %s", e)
             self.data = {}
 
-    def add(self, key: str, alert: Alert) -> None:
+    def add(self, key: str, alert: Alert, also_booked: bool = False) -> None:
+        """`also_booked`: see mark_booked()."""
         with self.lock:
-            self.data[key] = {"title": alert.title, "message": alert.message, "priority": alert.priority,
-                              "tags": alert.tags}
+            before = self.data.get(key)  # reported again after a restart: keep its time, count and mark
+            self.data[key] = {"created": time.time(), "tries": 0, **(before if isinstance(before, dict) else {}),
+                              "title": alert.title, "message": alert.message, "priority": alert.priority,
+                              "tags": alert.tags} | ({"also_booked": True} if also_booked else {})
             self._save()
-        alert.on_sent = lambda: self.sent(key)
+        self._track(key, alert)
+
+    def mark_booked(self, prefix: str) -> None:
+        """A booking was reported for the slot of these alerts (`prefix`: their key without its last word). They
+        may be about another click on it, so they are still sent, with ALSO_BOOKED added."""
+        with self.lock:
+            entries = [a for k, a in self.data.items() if k.rpartition(" ")[0] == prefix and isinstance(a, dict)]
+            for a in entries:
+                a["also_booked"] = True
+            if entries:
+                self._save()
+
+    def _track(self, key: str, alert: Alert) -> Alert:
+        alert.on_sent, alert.on_failed = lambda: self.sent(key), lambda: self.failed(key, alert)
+        alert.note = lambda: self._note(key)
+        return alert
+
+    def _note(self, key: str) -> str:
+        with self.lock:
+            entry = self.data.get(key)
+            return ALSO_BOOKED if isinstance(entry, dict) and entry.get("also_booked") else ""
+
+    def _late(self, entry: dict, alert: Alert) -> Alert:
+        """A copy to send now that says how old it is. The original stays as is, for the next try."""
+        try:
+            note = f"Delayed: this is from {fmt_time(entry['created'], self.tz)}."
+        except (KeyError, TypeError, ValueError, OverflowError, OSError):  # an older version's file, or edited
+            note = "Delayed: this is from before tablewatch last started, so any time limit in it may be over."
+        return replace(alert, message=f"{note} {alert.message}")
 
     def sent(self, key: str) -> None:
         with self.lock:
+            self.waiting.pop(key, None)
             if self.data.pop(key, None) is not None:
                 self._save()
 
+    def failed(self, key: str, alert: Alert) -> None:
+        with self.lock:
+            if key in self.data and (n := _tries(self.data[key])) < len(RESEND_AFTER):
+                self.data[key]["tries"] = n + 1
+                self.waiting[key] = (time.time() + RESEND_AFTER[n] * 60, alert)
+                self._save()
+
+    def due(self) -> list[Alert]:
+        """The alerts to try again now. Each is handed out once per failure, so never while still queued."""
+        with self.lock:
+            keys = [k for k, (at, _) in self.waiting.items() if at <= time.time()]
+            return [self._late(self.data[k], self.waiting.pop(k)[1]) for k in keys]
+
     def unsent(self) -> list[Alert]:
+        """At startup: everything the last run left."""
         with self.lock:
             entries = list(self.data.items())
         alerts = []
         for key, a in entries:
             try:
-                alerts.append(Alert(str(a["title"]), str(a["message"]), int(a["priority"]), list(a["tags"]),
-                                    on_sent=lambda key=key: self.sent(key)))
+                alert = self._track(key, Alert(str(a["title"]), str(a["message"]), int(a["priority"]), list(a["tags"])))
+                a["tries"] = min(_tries(a), len(RESEND_AFTER) - 1)
+                alerts.append(self._late(a, alert))
             except (KeyError, TypeError, ValueError):
                 log.warning("ignoring a malformed alert in %s", self.path)
         return alerts

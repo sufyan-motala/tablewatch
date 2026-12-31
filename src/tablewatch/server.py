@@ -26,7 +26,7 @@ from urllib.parse import urlsplit
 from .config import Config, Release, Target
 from . import sites
 from .notify import DEFAULT, HIGH, LOW, URGENT, Alert, notify
-from .store import AlertStore, BookedStore
+from .store import AlertStore, BookedStore, fmt_time
 
 log = logging.getLogger("tablewatch")
 blog = logging.getLogger("tablewatch.browser")  # what the extension reports
@@ -220,7 +220,7 @@ class EventHandler:
 
     def __init__(self, cfg: Config, booked: BookedStore):
         self.cfg, self.booked = cfg, booked
-        self.unsent = AlertStore(booked.path.with_name("alerts.json"))
+        self.unsent = AlertStore(booked.path.with_name("alerts.json"), cfg.settings.tz)
         self.stale_after = stale_after(cfg)
         self.lock = threading.Lock()
         self._tl = threading.local()  # alerts queued while the lock is held, sent after it's released
@@ -248,13 +248,22 @@ class EventHandler:
         for alert in self.unsent.unsent():
             notify(self.cfg.settings, alert)
 
-    def _alert(self, title: str, message: str, priority: int, tag: str, keep: str | None = None, **kw) -> None:
+    def _booked_at(self, name: str, slot: str) -> bool:
+        """The ledger has a booking of the target at this very slot."""
+        try:
+            return self.booked.slot(name) == datetime.fromisoformat(slot).isoformat()
+        except ValueError:
+            return False
+
+    def _alert(self, title: str, message: str, priority: int, tag: str, keep: str | None = None,
+               also_booked: bool = False, **kw) -> None:
         """Queue an alert. `keep`: a key to store it under until it's sent, so a crash can't lose it.
+        `also_booked`: a booking for its slot was already reported (only with `keep`).
         It is sent by `_LockedAlerts.__exit__` once `self.lock` is released, so a slow or blocked notifier can
         never hold up /status or the next event."""
         alert = Alert(title, message, priority, [tag], **kw)
         if keep:
-            self.unsent.add(keep, alert)
+            self.unsent.add(keep, alert, also_booked)
         self._queue(alert)
 
     def _queue(self, alert: Alert) -> None:
@@ -376,11 +385,18 @@ class EventHandler:
                                  click=href, actions=self._book_actions(name, slot, href))
             case "failed" if ev.get("unknown"):  # clicked, then lost sight: it may well be booked
                 blog.warning("%s: booking outcome UNKNOWN: %s", at, msg)
+                # The extension holds the target for an hour from the click (background.js, INFLIGHT_MS). As a clock
+                # time: the alert may arrive hours late.
+                now, clicked = _time.time(), ev.get("clicked_at")
+                ends = (min(now * 1000, max(0, clicked)) / 1000 if isinstance(clicked, (int, float)) else now) + 3600
+                again = f"from {fmt_time(ends, self.cfg.settings.tz)}" if ends > now else "already"
                 # Once per click, not per slot: the slot may be clicked again after the hour's hold.
                 self._alert_once(f"unknown {ev.get('clicked_at')}", name, slot, f"Check your reservations: {name}",
                                  f"{_fmt(slot)}: the booking button was pressed, but {msg}. It may be booked - "
-                                 "check before booking it yourself; if it is, remove the target now (it's watched again within an hour).",
-                                 URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}")
+                                 "check before booking it yourself; if it is, remove the target now "
+                                 f"(it may be watched again {again}).",
+                                 URGENT, "warning", keep=f"unknown {name} {slot} {ev.get('clicked_at')}",
+                                 also_booked=self._booked_at(name, slot))
             case "failed":
                 blog.warning("%s: booking failed: %s  %s", at, msg, href or "")
                 # The hold itself is in the extension (background.js, `manual`), and only book mode has one.
@@ -395,6 +411,8 @@ class EventHandler:
                 return {"ok": True, "booked": self.booked.has(name), "alerted": alerted}
             case "booked":
                 blog.info("%s: BOOKED", at)  # no URL: it can carry a booking token
+                if slot:
+                    self.unsent.mark_booked(f"unknown {name} {slot}")
                 if not self.booked.has(name):
                     try:
                         when = datetime.fromisoformat(slot)
@@ -587,7 +605,10 @@ class EventHandler:
         return _time.time() - max(self.last_seen, self.quiet_until) > self.stale_after
 
     def check_stale(self) -> None:
-        """Runs every minute: alert when the tab goes quiet, and when it doesn't come back."""
+        """Runs every minute: alert when the tab goes quiet, and when it doesn't come back. Also tries the
+        alerts about bookings again that no channel took (ntfy or the network was down)."""
+        for alert in self.unsent.due():
+            notify(self.cfg.settings, alert)
         with self._locked():
             now = _time.time()
             if self.stale_at is None and self.is_stale():
