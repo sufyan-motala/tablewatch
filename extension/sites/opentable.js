@@ -198,12 +198,14 @@
   // the user is told to check. Not "unclear": that target is watched again after an hour.
   const textMayBeReview = (p) => !TW.confirmedLink(p) &&
     !/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?booking\//i.test(location.pathname);
-  // Outside /booking/ only a whole part of the path counts, as a restaurant's address can hold the word:
-  // /the-confirmation-room. In /r/<name>/... the name never counts, what follows it does: /r/<name>/confirmation.
-  const RE_CONFIRMED_PATH = /\/booking\/(?:view|.*confirm)|\/(?:(?:bookings?|reservations?)-)?confirm(?:ed|ation)?(?:-(?:page|bookings?|reservations?))?(?:\.[a-z]+)?(?:\/|$)/i;
+  // A restaurant's address can hold the word: /r/<name>, or a custom one of the pending restaurant (its slug is in
+  // `p.restaurants`). That part never counts, what follows it does: /r/<name>/confirmation. Any other path with the
+  // word counts, as a real confirmation called unclear could be booked twice.
   const confirmedUrl = (p) => {
-    const path = location.pathname.replace(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?r\/[^/]+/i, "");
-    return RE_CONFIRMED_PATH.test(path) && (!p.signIn || /\/booking\//i.test(path));  // not /account/confirm-email
+    const [start, r, name] = location.pathname.match(/^\/(?:[a-z]{2}(?:-[a-z]{2})?\/)?(r\/)?([^/]+)/i) || [""];
+    const own = r || (p.restaurants || []).some((n) => TW.norm(n) === TW.norm(name));
+    const path = own ? location.pathname.slice(start.length) : location.pathname;
+    return /confirm|\/booking\/view/i.test(path) && (!p.signIn || /\/booking\//i.test(path));  // not /account/confirm-email
   };
   // What confirms the booking on this page: "url", "text", "copy" (only one more of a line the form had), or null.
   // "url" is kept in `p.byUrl`, also once the page moves on: only a refusal shown since then takes it back, for good.

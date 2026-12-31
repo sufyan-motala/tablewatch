@@ -20,7 +20,7 @@ function open(path, pending) {
   window.TW.sleep = (ms) => new Promise((r) => setTimeout(r, Math.min(ms, 10)));
   const bot = {
     mode: "book", active: true, check: {}, outcome: null,
-    pending: pending || { target: "t", slot: "2026-12-20T19:30", restaurants: ["Some Restaurant"], clicked: false },
+    pending,
     ui() {}, async save() {}, async event() {}, brokenPage: () => null, handleBroken() {}, async unconfirm() {},
     async confirming() { bot.pending.clicked = true; return true; },
     failed: async (m) => { bot.outcome = { failed: m }; },
@@ -28,9 +28,11 @@ function open(path, pending) {
   };
   return { site, window, bot };
 }
-const pressed = () => ({ target: "t", slot: "2026-12-20T19:30", restaurants: ["Some Restaurant"], clicked: true });
-async function loaded(path, html) {
-  const t = open(path, pressed());
+// What the bot notes on the restaurant's page at `address`: its slug is one of the names.
+const namesAt = (address) => ["Some Restaurant", ...load("booking-details.html", ORIGIN + address).site.restaurantNames()];
+const pending = (address, clicked) => ({ target: "t", slot: "2026-12-20T19:30", restaurants: namesAt(address), clicked });
+async function loaded(path, html, address = "/r/some-restaurant") {
+  const t = open(path, pending(address, true));
   t.window.document.body.innerHTML = html;
   await t.site.routeBooking(t.bot);
   return t.bot.outcome;
@@ -38,7 +40,7 @@ async function loaded(path, html) {
 
 for (const path of ADDRESSES) {
   test(`${path}: the form open in place stays after the click -> not booked`, async () => {
-    const t = open(DETAILS);
+    const t = open(DETAILS, pending(path, false));
     t.window.history.pushState({}, "", path);
     await t.site.openSlot({ when: t.bot.pending.slot, el: { click() {} } }, t.bot);
     assert.equal(t.bot.pending.clicked, true);
@@ -46,7 +48,7 @@ for (const path of ADDRESSES) {
   });
 
   test(`${path}: reached in place after the click, no confirmation on it -> unclear`, async () => {
-    const t = open(DETAILS);
+    const t = open(DETAILS, pending(path, false));
     t.window.document.querySelector("[data-test='complete-reservation-button']").addEventListener("click", () => {
       t.window.history.pushState({}, "", path);
       t.window.document.body.innerHTML = NOTHING;
@@ -56,12 +58,12 @@ for (const path of ADDRESSES) {
   });
 
   test(`${path}: loaded after the click, no confirmation on it -> unclear`, async () => {
-    const r = await loaded(path, NOTHING);
+    const r = await loaded(path, NOTHING, path);
     assert.match(r.failed || JSON.stringify(r), /unclear result/);
   });
 
   test(`${path}: with a review on it -> booked but unverified`, async () => {
-    assert.deepEqual(await loaded(path, REVIEW), { booked: ORIGIN + path, unverified: true });
+    assert.deepEqual(await loaded(path, REVIEW, path), { booked: ORIGIN + path, unverified: true });
   });
 }
 
@@ -71,8 +73,17 @@ for (const path of ["/booking/confirmation?rid=1", "/booking/view/1", "/en-CA/bo
                     "/confirmation/123", "/reservation/confirmed", "/booking-confirmation", "/reservation-confirmation/123",
                     "/r/some-restaurant/confirmation", "/r/some-restaurant/booking/confirmation", "/r/some-restaurant/booking/view/1",
                     "/en-CA/r/some-restaurant/confirmation", "/r/the-confirmation-room/confirmation", "/confirm-reservation",
-                    "/confirm-booking", "/confirmation-page", "/reservations-confirmation", "/confirmation.html"]) {
+                    "/confirm-booking", "/confirmation-page", "/reservations-confirmation", "/confirmation.html",
+                    "/confirmation-details", "/en-CA/confirmation-details", "/bookingConfirmation", "/experience-confirmation",
+                    "/confirmations/12"]) {
   test(`${path}: a confirmation URL -> booked`, async () => {
     assert.deepEqual(await loaded(path, "<div>Loading</div>"), { booked: ORIGIN + path, unverified: false });
+  });
+}
+
+for (const path of ["/confirmation", "/confirmation-details", "/booking/confirmation", "/the-confirmation-room/confirmation"]) {
+  test(`${path}: a confirmation URL for a restaurant at /the-confirmation-room -> booked`, async () => {
+    assert.deepEqual(await loaded(path, "<div>Loading</div>", "/the-confirmation-room"),
+                     { booked: ORIGIN + path, unverified: false });
   });
 }
