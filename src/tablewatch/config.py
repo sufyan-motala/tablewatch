@@ -244,6 +244,16 @@ class Target:
         """The restaurant page for the party size, at `when` ("YYYY-MM-DDTHH:MM...") if given."""
         return self.site.page_url(self.url, self.party_size, when)
 
+    def release_wants(self, day: date) -> bool:
+        """Whether to go for `day` when a release window opens it. `dates` / `date_range` limit it, unless
+        `next_days` is also set; `weekdays` always does."""
+        if self.weekdays is not None and day.weekday() not in self.weekdays:
+            return False
+        if self.next_days is not None or not (self.dates or self.date_range):
+            return True
+        start, end = self.date_range or (date.max, date.min)
+        return day in self.dates or start <= day <= end
+
     def resolve_dates(self, today: date) -> list[date]:
         """Dates to check today. Re-evaluated every round, so `next_days` rolls forward."""
         days = set(self.dates)

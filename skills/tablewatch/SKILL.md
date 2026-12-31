@@ -103,7 +103,7 @@ its entry from `data/booked.json` and restart (ask first; that re-arms real book
 
 Popular restaurants open Valentine's Day dates 30 to 60 days ahead, usually at a fixed time. The best
 setup is a `release:` block for the restaurant plus `dates: [YYYY-02-14]` (or a `date_range` around it),
-a window like `earliest: "18:00"` / `latest: "21:00"`, and `mode: rehearse` until a rehearsal has shown
+which limits the release to those dates (don't add `next_days`: it lifts the limit), a window like `earliest: "18:00"` / `latest: "21:00"`, and `mode: rehearse` until a rehearsal has shown
 `REHEARSAL OK`. A saved card on the user's booking account helps. Phone alerts via ntfy or a webhook
 matter more than anything else here: ask whether `ntfy_topic` or `webhook_url` is set, and if not, walk
 them through README "Notifications" (`docker compose exec server tablewatch notify-test --all`).

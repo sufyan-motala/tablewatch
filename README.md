@@ -283,7 +283,8 @@ Many restaurants open new dates at a fixed time ("Bookings open 60 days in advan
 slot; if nothing shows yet it retries every `retry_seconds` (default 30, minimum 20) until `for_minutes`
 (default 5, 1–30) is up (about 10 page loads at the defaults, with a 2–4 s gap between pages), then goes
 back to regular checks. A target can have only `release`, or also dates to catch
-cancellations. The server logs the next window at startup.
+cancellations. A release is only checked and booked if `weekdays` allows the new date and, when the target has
+`dates` / `date_range` (without `next_days`), the date is one of them. The server logs the next window at startup.
 
 To check `days_ahead`: before the release, the furthest bookable date should be `days_ahead - 1` days
 out. If it's already `days_ahead` out, use `days_ahead + 1`. A saved card on your account helps: release
