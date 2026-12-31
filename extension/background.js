@@ -99,9 +99,11 @@ async function orphan(which, why) {
   for (const e of lost) await unknownOutcome(e, why);
 }
 // Queued like "booked" until the server has it: it may be a real booking the ledger doesn't know.
-// Booked if its confirmation page was seen (as TW.confirmedLink) and only a refusal still waited for.
+// Booked if its confirmation page was seen (as TW.confirmedLink) and only a refusal still waited for; unverified if
+// it was text that may be something else (`p.byText`).
 async function unknownOutcome({ pending: p }, why) {
   const outcome = p.byUrl && !p.byUrl.refused ? { type: "booked", href: p.byUrl.href, terms: p.terms }
+    : p.byText ? { type: "booked", href: p.byText.href, terms: p.terms, unverified: true }
     : { type: "failed", unknown: true, message: why, clicked_at: p.clickedAt };
   await update("owed", (l) => [...l, { ...outcome, late: true, target: p.target, slot: p.slot }]);
   flushOwed();

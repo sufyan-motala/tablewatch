@@ -67,6 +67,16 @@ test("text in place on the restaurant page the form opened on is booked but unve
   assert.deepEqual(t.bot.outcome, { booked: ORIGIN + RESTAURANT, unverified: true });
 });
 
+for (const ms of [100, 700]) {
+  test(`text in place there, then the confirmation URL ${ms} ms later, is verified`, async () => {
+    const t = await click(RESTAURANT, (w) => {
+      w.document.body.innerHTML = CONFIRMATION;
+      setTimeout(() => w.history.pushState({}, "", "/booking/view/1"), ms);
+    });
+    assert.deepEqual(t.bot.outcome, { booked: `${ORIGIN}/booking/view/1`, unverified: false });
+  });
+}
+
 test("a review back after the form closed in place is booked but unverified", async () => {
   const t = await click(RESTAURANT, (w) => { w.document.body.innerHTML = REVIEW; });
   assert.deepEqual(t.bot.outcome, { booked: ORIGIN + RESTAURANT, unverified: true });
