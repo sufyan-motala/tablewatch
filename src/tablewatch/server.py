@@ -150,7 +150,7 @@ def _times(slots) -> str:
 
 
 # Fields the extension sends (content.js, sites/*.js, background.js), by the type _tab_event expects.
-# Anything else is kept as is: it's only logged.
+# Anything else is kept as is, and some of it changes what the server does (`unknown`, `unverified`, `late`).
 _STR_FIELDS = ("type", "source", "target", "slot", "href", "message", "date", "site", "url", "title",
                "reason", "error", "stack", "terms", "version", "mode", "html", "picked", "reloaded",
                "charge")
