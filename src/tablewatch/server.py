@@ -5,6 +5,7 @@ check, remembers bookings, logs everything (`docker compose logs`) and sends ale
 
   GET  /plan    what to check this round
   POST /event   everything the browser does
+  POST /page-text  the page's text after an unconfirmed booking click: saved to a private file, nothing else
   GET  /status  mode, ledger, last browser activity, `stale`, per-target last poll / last error
                 (read by the extension)
   GET  /health  liveness for the Docker healthcheck (no auth)
@@ -26,7 +27,7 @@ from urllib.parse import urlsplit
 from .config import Config, Release, Target
 from . import sites
 from .notify import DEFAULT, HIGH, LOW, URGENT, Alert, notify
-from .store import AlertStore, BookedStore, fmt_time
+from .store import AlertStore, BookedStore, PageTextStore, fmt_time
 
 log = logging.getLogger("tablewatch")
 blog = logging.getLogger("tablewatch.browser")  # what the extension reports
@@ -672,6 +673,7 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
     booked = BookedStore(cfg.settings.booked_path)
     booked.check_writable()
     events = EventHandler(cfg, booked)
+    page_texts = PageTextStore(booked.path.with_name("page-text"))
 
     class Handler(BaseHTTPRequestHandler):
         timeout = REQUEST_TIMEOUT  # a stalled client must not pin a handler thread forever
@@ -734,7 +736,7 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
         def do_POST(self):  # noqa: N802
             if not self._authorized():
                 return
-            if self.path != "/event":
+            if self.path not in ("/event", "/page-text"):
                 return self._send(404, {"error": "not found"})
             try:
                 length = int(self.headers.get("Content-Length") or "x")
@@ -752,6 +754,12 @@ def make_server(cfg: Config, host: str = "127.0.0.1", port: int = 8765) -> tuple
                 return self._send(400, {"error": "bad json"})
             if not isinstance(ev, dict):
                 return self._send(400, {"error": "event must be a JSON object"})
+            if self.path == "/page-text":  # not an event: it never reaches the logs, alerts or /status
+                text = ev.get("text")
+                if not isinstance(text, str) or not text:
+                    return self._send(400, {"error": "no text"})
+                page_texts.save(text)
+                return self._send(200, {"ok": True})
             result = events.handle(ev)
             # 507: the extension keeps a "booked" queued and resends it, also after a restart.
             self._send(507 if result.get("saved") is False else 200, result)

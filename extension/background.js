@@ -24,7 +24,7 @@ const siteOrigin = (o) => {
   try { const u = new URL(o); return isSite(u.origin + "/") ? u.origin : null; } catch { return null; }
 };
 // What content.js may ask the server for: these and nothing else (path is appended to SERVER).
-const API = { "GET /plan": true, "GET /status": true, "POST /event": true };
+const API = { "GET /plan": true, "GET /status": true, "POST /event": true, "POST /page-text": true };
 // A fresh rotation for the bot tab. Undelivered events (st.unsent: "booked", "failed", ...) carry
 // over: content.js resends them, and while a "booked" is queued it keeps that target out of the plan
 // (TW.withoutBooked). Dropping them would let book mode book the same target again.
