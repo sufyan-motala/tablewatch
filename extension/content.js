@@ -420,6 +420,13 @@
     if (st.plan) st.plan.checks = st.plan.checks.filter((c, i) => i <= st.idx || c.target !== target);
   }
 
+  // The page's text, for the server to save after an unconfirmed click (POST /page-text), so the owner can read what
+  // the site really said. Kept out of the event, which is logged and queued. Never throws, and nobody waits for it.
+  const PAGE_TEXT_MAX = 40000;  // chars; always fits the server's body limit
+  function pageText() {
+    try { return String(document.body.innerText || "").slice(0, PAGE_TEXT_MAX); } catch { return ""; }
+  }
+
   // The final button was pressed and this page can't tell whether it went through: never "book it manually".
   // background.js holds the target and queues the "check your reservations" alert. Keeps `pending` if that
   // fails, so the next page load tries again.
@@ -433,11 +440,13 @@
       dropOtherDates(p.target);  // before the report, which saves `st`
       return void (await reportBooked(link));
     }
+    const text = pageText();  // now: the page may change during the report
     const r = await send({ op: "settle", ev: { type: "failed", target: p.target, slot: p.slot, href: p.href,
                                                url: location.href, message, clicked_at: p.clickedAt } });
     if (!r.ok) throw new Error(r.error);
     dropOtherDates(p.target);
     st.pending = null;
+    if (text) send({ op: "api", path: "/page-text", body: { text } }).catch(() => {});
   }
 
   // Give up on the slot. Before the click the server sends a "book it manually" alert with the link.

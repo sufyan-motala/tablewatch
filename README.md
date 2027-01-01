@@ -223,6 +223,10 @@ with the waits that are left (at least the last one). A late alert says when it'
 sent after a booking was reported for the same target (at any time or date) says so: it may be about another click, so check you don't have two tables.
 After a crash, or if a slow channel delivered it without answering in time, one may arrive more than once.
 
+When a booking click ends unconfirmed with its page still open, the page's visible text is saved in `data/page-text/`, so
+you can read what the site really said. It may hold personal details: only the server's user can read the files, only the
+newest 5 are kept, and the text is never logged or put in an alert. Delete them whenever you like.
+
 ## Use it from Hermes
 
 [Hermes Agent](https://hermes-agent.nousresearch.com) users can drive tablewatch from chat: "watch Carbone

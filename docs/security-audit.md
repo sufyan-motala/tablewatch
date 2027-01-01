@@ -32,7 +32,8 @@ must be added there as well as to `_tab_event`.
 
 - **API proxy allow-list.** The `api` message did `fetch(SERVER + msg.path)` for any path. A path such
   as `@evil.example/` makes that `http://127.0.0.1:8765@evil.example/`, i.e. a request to another
-  host. Only `GET /plan`, `GET /status` and `POST /event` (the three content.js uses) go through now.
+  host. Only `GET /plan`, `GET /status`, `POST /event` and `POST /page-text` (the four content.js uses) go
+  through now.
 - **Resume-origin validation.** `start` stored `msg.origin`, and `relaunch` navigated the bot tab to
   `${origin}/?tablewatch=resume` using the stored origin or the server's `status.origins[0]`. Each must
   now be the origin of a content-script match pattern, otherwise the default site is used.

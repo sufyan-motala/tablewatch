@@ -8,7 +8,7 @@ import os
 import threading
 import time
 from dataclasses import replace
-from datetime import datetime, tzinfo
+from datetime import datetime, timezone, tzinfo
 from pathlib import Path
 
 from .notify import Alert
@@ -111,6 +111,42 @@ class BookedStore:
         self.unsaved = True
         _write(self.path, self.data)
         self.unsaved = False
+
+
+PAGE_TEXT_FILES = 5
+PAGE_TEXT_BYTES = 128 * 1024
+
+
+class PageTextStore:
+    """What the page said after booking clicks that ended unconfirmed, to learn the site's wording from. It may hold
+    personal details: only the owner can read the files, only the newest few are kept, and the text is never logged."""
+
+    def __init__(self, directory: Path):
+        self.dir = directory
+        self.lock = threading.Lock()
+
+    def save(self, text: str) -> None:
+        """Never raises for a disk problem: nothing depends on these files."""
+        data = text.encode("utf-8", "replace")[:PAGE_TEXT_BYTES].decode("utf-8", "ignore").encode()
+        try:
+            with self.lock:
+                self.dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+                # Before writing: if old ones can't be removed, no new one is added.
+                for old in sorted(self.dir.glob("unconfirmed-*.txt"))[:-(PAGE_TEXT_FILES - 1)]:
+                    old.unlink(missing_ok=True)
+                # Named by our clock only: everything from the browser is untrusted.
+                path = self.dir / f"unconfirmed-{datetime.now(timezone.utc):%Y%m%dT%H%M%S.%fZ}.txt"
+                fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+                try:
+                    with os.fdopen(fd, "wb") as f:
+                        f.write(data)
+                except OSError:
+                    path.unlink(missing_ok=True)  # an empty file would count towards the few that are kept
+                    raise
+        except OSError as e:
+            log.warning("saving the page text of an unconfirmed booking failed: %s", e)
+        else:
+            log.info("saved the page text of an unconfirmed booking to %s", path)
 
 
 # Minutes to wait before each new try of an alert that no channel took; then not until the next start. Bounded,
